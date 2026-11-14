@@ -86,7 +86,9 @@ public partial class OrderViewModel
     /// <summary>把规格对话框里的当前组合加入购物车；同一 sku（同一属性组合）合并数量。</summary>
     public void AddCustomizedToCart(OrderCustomizeState state)
     {
-        var existing = Cart.FirstOrDefault(x => string.Equals(x.SkuCode, state.SkuCode, StringComparison.OrdinalIgnoreCase));
+        var existing = Cart.FirstOrDefault(x => x.ProductId == state.ProductId
+            && !string.IsNullOrWhiteSpace(state.SkuCode)
+            && string.Equals(x.SkuCode, state.SkuCode, StringComparison.OrdinalIgnoreCase));
         if (existing is null)
         {
             Cart.Add(new OrderProduct

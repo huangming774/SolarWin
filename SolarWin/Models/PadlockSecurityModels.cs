@@ -336,58 +336,6 @@ public sealed class QrStatusResponse
     public bool IsTerminal => IsApproved || IsDeclined || IsExpired;
 }
 
-// —— Passkey / WebAuthn ——
-
-/// <summary>Opaque WebAuthn options from passkey start endpoints.</summary>
-public sealed class PasskeyCeremonyOptions
-{
-    /// <summary>Raw JSON body (options) for WebAuthn APIs.</summary>
-    public string? RawJson { get; set; }
-
-    [JsonPropertyName("challenge")]
-    public string? Challenge { get; set; }
-
-    [JsonPropertyName("rpId")]
-    public string? RpId { get; set; }
-
-    [JsonPropertyName("timeout")]
-    public long? Timeout { get; set; }
-
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
-}
-
-public sealed class PasskeyCompleteRequest
-{
-    /// <summary>Serialized publicKeyCredential JSON from the authenticator.</summary>
-    [JsonPropertyName("credential")]
-    public JsonElement? Credential { get; set; }
-
-    [JsonPropertyName("response")]
-    public JsonElement? Response { get; set; }
-
-    [JsonPropertyName("id")]
-    public string? Id { get; set; }
-
-    [JsonPropertyName("rawId")]
-    public string? RawId { get; set; }
-
-    [JsonPropertyName("type")]
-    public string? Type { get; set; } = "public-key";
-
-    [JsonPropertyName("clientDataJSON")]
-    public string? ClientDataJson { get; set; }
-
-    [JsonPropertyName("authenticatorData")]
-    public string? AuthenticatorData { get; set; }
-
-    [JsonPropertyName("signature")]
-    public string? Signature { get; set; }
-
-    [JsonPropertyName("userHandle")]
-    public string? UserHandle { get; set; }
-}
-
 // —— Multi-factor login state ——
 
 /// <summary>Raised when password is OK but more challenge steps remain.</summary>

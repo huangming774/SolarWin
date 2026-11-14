@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
@@ -8,11 +7,10 @@ namespace SolarWin.Views;
 
 public sealed partial class ChatEncryptionPage : Page
 {
-    public ChatDetailViewModel ViewModel { get; private set; }
+    public ChatDetailViewModel ViewModel { get; private set; } = null!;
 
     public ChatEncryptionPage()
     {
-        ViewModel = App.Services.GetRequiredService<ChatDetailViewModel>();
         InitializeComponent();
     }
 

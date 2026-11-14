@@ -3,7 +3,7 @@ using Microsoft.Web.WebView2.Core;
 namespace SolarWin.Helpers;
 
 /// <summary>
-/// Shared WebView2 environment for the login-flow dialogs (captcha / WebAuthn).
+/// Shared WebView2 environment for the captcha dialog.
 /// Creating an environment spins up the browser process group; reusing one avoids
 /// paying that cost on every dialog open. Browser processes still exit when the
 /// last WebView using the environment closes, so idle memory stays at zero.

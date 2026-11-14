@@ -41,7 +41,9 @@ public partial class ChatRoomListItem : ObservableObject
         ApplyUnread(summary?.UnreadCount ?? 0);
     }
 
-    public SnChatRoom Room { get; }
+    public SnChatRoom Room { get; private set; }
+
+    internal void RefreshRoom(SnChatRoom room) => Room = room;
 
     public Guid RoomId { get; }
 

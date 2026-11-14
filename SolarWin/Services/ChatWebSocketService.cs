@@ -16,7 +16,10 @@ public sealed class ChatWebSocketService : IChatWebSocketService
     private const int PacketQueueCapacity = 256;
 
     private readonly ITokenStorage _tokenStorage;
+    private readonly Func<ClientWebSocket, Uri, CancellationToken, Task> _connect;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _sendGate = new(1, 1);
     private ClientWebSocket? _socket;
     private CancellationTokenSource? _loopCts;
     private Task? _receiveTask;
@@ -24,10 +27,22 @@ public sealed class ChatWebSocketService : IChatWebSocketService
     private Task? _heartbeatTask;
     private Channel<string>? _packetChannel;
     private int _generation;
+    private readonly object _reconnectSync = new();
+    private CancellationTokenSource _reconnectCts = new();
+    private Task? _reconnectTask;
+    private bool _disposed;
+    private bool _reconnectEnabled;
 
     public ChatWebSocketService(ITokenStorage tokenStorage)
+        : this(tokenStorage, (socket, uri, token) => socket.ConnectAsync(uri, token), Task.Delay) { }
+
+    internal ChatWebSocketService(ITokenStorage tokenStorage,
+        Func<ClientWebSocket, Uri, CancellationToken, Task> connect,
+        Func<TimeSpan, CancellationToken, Task> delay)
     {
         _tokenStorage = tokenStorage;
+        _connect = connect;
+        _delay = delay;
     }
 
     public ChatWsConnectionState State { get; private set; } = ChatWsConnectionState.Disconnected;
@@ -41,6 +56,16 @@ public sealed class ChatWebSocketService : IChatWebSocketService
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            cancellationToken.ThrowIfCancellationRequested();
+            CancellationToken reconnectToken;
+            lock (_reconnectSync)
+            {
+                _reconnectEnabled = true;
+                reconnectToken = _reconnectCts.Token;
+            }
+            using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, reconnectToken);
+            connectTimeout.CancelAfter(TimeSpan.FromSeconds(15));
             if (State is ChatWsConnectionState.Connected or ChatWsConnectionState.Connecting)
             {
                 return;
@@ -64,13 +89,14 @@ public sealed class ChatWebSocketService : IChatWebSocketService
 
             try
             {
-                await _socket.ConnectAsync(new Uri(WsUrl), cancellationToken).ConfigureAwait(false);
+                await _connect(_socket, new Uri(WsUrl), connectTimeout.Token).ConfigureAwait(false);
             }
             catch
             {
                 _socket.Dispose();
                 _socket = null;
                 SetState(ChatWsConnectionState.Error);
+                ScheduleReconnect();
                 throw;
             }
 
@@ -102,11 +128,22 @@ public sealed class ChatWebSocketService : IChatWebSocketService
 
     public async Task DisconnectAsync()
     {
+        lock (_reconnectSync)
+        {
+            _reconnectEnabled = false;
+            _reconnectCts.Cancel();
+        }
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
             await DisconnectCoreAsync().ConfigureAwait(false);
             SetState(ChatWsConnectionState.Disconnected);
+            lock (_reconnectSync)
+            {
+                _reconnectCts.Dispose();
+                _reconnectCts = new CancellationTokenSource();
+                _reconnectTask = null;
+            }
         }
         finally
         {
@@ -116,15 +153,34 @@ public sealed class ChatWebSocketService : IChatWebSocketService
 
     public async Task<bool> TrySendPingAsync(CancellationToken cancellationToken = default)
     {
+        return await TrySendPacketAsync("ping", null, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<bool> TrySendReadReceiptAsync(Guid roomId, CancellationToken cancellationToken = default)
+        => roomId == Guid.Empty
+            ? Task.FromResult(false)
+            : TrySendPacketAsync("messages.read", new { chat_room_id = roomId }, cancellationToken: cancellationToken);
+
+    public async Task<bool> TrySendPacketAsync(
+        string type,
+        object? data,
+        string? endpoint = null,
+        CancellationToken cancellationToken = default)
+    {
         var socket = _socket;
-        if (socket is not { State: WebSocketState.Open })
+        if (socket is not { State: WebSocketState.Open } || string.IsNullOrWhiteSpace(type))
         {
             return false;
         }
 
+        var entered = false;
         try
         {
-            var bytes = Encoding.UTF8.GetBytes("""{"type":"ping","data":null}""");
+            await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            entered = true;
+            if (!ReferenceEquals(socket, _socket) || socket.State != WebSocketState.Open) return false;
+            var json = JsonSerializer.Serialize(new { type, endpoint, data }, JsonDefaults.Options);
+            var bytes = Encoding.UTF8.GetBytes(json);
             await socket.SendAsync(
                     new ArraySegment<byte>(bytes),
                     WebSocketMessageType.Text,
@@ -137,10 +193,12 @@ public sealed class ChatWebSocketService : IChatWebSocketService
         {
             return false;
         }
-        catch
+        catch (Exception ex)
         {
+            Debug.WriteLine($"[ChatWebSocket] Send failed: {ex.GetType().Name}");
             return false;
         }
+        finally { if (entered) _sendGate.Release(); }
     }
 
     private async Task ReceiveLoopAsync(
@@ -150,6 +208,8 @@ public sealed class ChatWebSocketService : IChatWebSocketService
     {
         var buffer = new byte[64 * 1024];
         var sb = new StringBuilder();
+        var decoder = new UTF8Encoding(false, true).GetDecoder();
+        var chars = new char[Encoding.UTF8.GetMaxCharCount(buffer.Length)];
 
         while (!cancellationToken.IsCancellationRequested && generation == _generation)
         {
@@ -162,6 +222,7 @@ public sealed class ChatWebSocketService : IChatWebSocketService
             try
             {
                 sb.Clear();
+                decoder.Reset();
                 WebSocketReceiveResult result;
                 do
                 {
@@ -169,12 +230,17 @@ public sealed class ChatWebSocketService : IChatWebSocketService
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
                         packetWriter.TryComplete();
-                        SetState(ChatWsConnectionState.Disconnected);
-                        _ = TryReconnectAsync();
+                        if (generation == _generation)
+                        {
+                            SetState(ChatWsConnectionState.Disconnected);
+                            ScheduleReconnect();
+                        }
                         return;
                     }
 
-                    sb.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+                    var count = decoder.GetChars(buffer, 0, result.Count, chars, 0, result.EndOfMessage);
+                    sb.Append(chars, 0, count);
+                    if (sb.Length > 4 * 1024 * 1024) throw new InvalidDataException("WebSocket message exceeds size limit.");
                 }
                 while (!result.EndOfMessage);
 
@@ -189,7 +255,7 @@ public sealed class ChatWebSocketService : IChatWebSocketService
                 if (generation == _generation)
                 {
                     SetState(ChatWsConnectionState.Error);
-                    _ = TryReconnectAsync();
+                    ScheduleReconnect();
                 }
 
                 break;
@@ -242,7 +308,13 @@ public sealed class ChatWebSocketService : IChatWebSocketService
                     break;
                 }
 
-                await TrySendPingAsync(cancellationToken).ConfigureAwait(false);
+                if (!await TrySendPingAsync(cancellationToken).ConfigureAwait(false)
+                    && !cancellationToken.IsCancellationRequested && generation == _generation)
+                {
+                    SetState(ChatWsConnectionState.Error);
+                    ScheduleReconnect();
+                    break;
+                }
             }
             catch (OperationCanceledException)
             {
@@ -303,23 +375,42 @@ public sealed class ChatWebSocketService : IChatWebSocketService
         }
     }
 
-    private async Task TryReconnectAsync()
+    private void ScheduleReconnect()
     {
-        await Task.Delay(1500).ConfigureAwait(false);
+        lock (_reconnectSync)
+        {
+            if (_disposed || !_reconnectEnabled || _reconnectCts.IsCancellationRequested
+                || _reconnectTask is { IsCompleted: false }) return;
+            var token = _reconnectCts.Token;
+            _reconnectTask = Task.Run(() => ReconnectLoopAsync(token));
+        }
+    }
+
+    private async Task ReconnectLoopAsync(CancellationToken cancellationToken)
+    {
         try
         {
-            var token = await _tokenStorage.GetAccessTokenAsync().ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(token))
+            for (var attempt = 0; !cancellationToken.IsCancellationRequested; attempt++)
             {
-                return;
+                await _delay(TimeSpan.FromSeconds(Math.Min(30, 1.5 * Math.Pow(2, Math.Min(attempt, 5)))), cancellationToken).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(await _tokenStorage.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false))) return;
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                    await ConnectAsync(timeout.Token).ConfigureAwait(false);
+                    // Stay alive while connected, so an immediate second disconnect cannot lose its retry.
+                    while (State == ChatWsConnectionState.Connected)
+                    {
+                        attempt = -1;
+                        await _delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
+                catch (Exception ex) { Debug.WriteLine($"[WS] reconnect failed: {ex.GetType().Name}"); }
             }
-
-            await ConnectAsync().ConfigureAwait(false);
         }
-        catch
-        {
-            // leave disconnected; UI can manual reconnect
-        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
     private async Task DisconnectCoreAsync()
@@ -384,7 +475,8 @@ public sealed class ChatWebSocketService : IChatWebSocketService
             {
                 if (_socket.State == WebSocketState.Open)
                 {
-                    await _socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None)
+                    using var closeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    await _socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", closeTimeout.Token)
                         .ConfigureAwait(false);
                 }
             }
@@ -411,7 +503,7 @@ public sealed class ChatWebSocketService : IChatWebSocketService
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         await DisconnectAsync().ConfigureAwait(false);
-        _gate.Dispose();
     }
 }

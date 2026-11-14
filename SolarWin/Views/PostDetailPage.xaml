@@ -302,6 +302,18 @@
                         FontWeight="SemiBold"
                         Text="{x:Bind ViewModel.RepliesHeader, Mode=OneWay}" />
 
+                    <Border
+                        Padding="10,8"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                        <StackPanel Spacing="3">
+                            <TextBlock FontWeight="SemiBold" Text="回复区" />
+                            <TextBlock Opacity="0.68" Text="以下仅显示本帖的回复；原帖内容位于上方，嵌套回复按层级缩进。" TextWrapping="WrapWholeWords" />
+                        </StackPanel>
+                    </Border>
+
                     <TextBlock
                         Opacity="0.55"
                         Text="暂无回复"
@@ -313,6 +325,7 @@
                             <DataTemplate x:DataType="vm:PostItemViewModel">
                                 <Border
                                     MaxWidth="680"
+                                    Margin="{x:Bind ReplyIndent}"
                                     Padding="0,10"
                                     HorizontalAlignment="Center"
                                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"

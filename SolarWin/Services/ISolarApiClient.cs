@@ -8,6 +8,8 @@ namespace SolarWin.Services;
 /// </summary>
 public interface ISolarApiClient
 {
+    Task<TokenExchangeResponse> RefreshAccessTokenAsync(CancellationToken cancellationToken = default);
+
     Task SetBearerTokenAsync(string? accessToken, CancellationToken cancellationToken = default);
 
     Task<TResponse> GetAsync<TResponse>(string relativePath, CancellationToken cancellationToken = default);
@@ -90,6 +92,13 @@ public interface ISolarApiClient
     Task MarkAllChatRoomsReadAsync(CancellationToken cancellationToken = default);
 
     Task SendMessageAsync(string roomId, SendMessageRequest request, CancellationToken cancellationToken = default);
+
+    Task<ChatThreadResponse> GetChatThreadAsync(
+        Guid roomId,
+        Guid messageId,
+        int offset = 0,
+        int take = 20,
+        CancellationToken cancellationToken = default);
 
     Task EditMessageAsync(Guid roomId, Guid messageId, SendMessageRequest request, CancellationToken cancellationToken = default);
 
@@ -293,6 +302,36 @@ public interface ISolarApiClient
     /// <summary>POST /ring/notifications/all/read</summary>
     Task MarkAllNotificationsReadAsync(CancellationToken cancellationToken = default);
 
+    Task<List<NotificationPreference>> GetNotificationPreferencesAsync(CancellationToken cancellationToken = default);
+
+    Task<NotificationPreference> GetNotificationPreferenceAsync(string topic, CancellationToken cancellationToken = default);
+
+    Task<NotificationPreference> SetNotificationPreferenceAsync(
+        string topic,
+        NotificationPreferenceLevel preference,
+        CancellationToken cancellationToken = default);
+
+    Task ResetNotificationPreferenceAsync(string topic, CancellationToken cancellationToken = default);
+
+    Task<List<NotificationPushSubscription>> GetNotificationPushSubscriptionsAsync(CancellationToken cancellationToken = default);
+
+    Task<NotificationPushSubscription> RegisterNotificationPushSubscriptionAsync(
+        NotificationPushSubscriptionRequest request,
+        bool force = false,
+        CancellationToken cancellationToken = default);
+
+    Task<NotificationPushSubscription?> GetCurrentNotificationPushSubscriptionAsync(CancellationToken cancellationToken = default);
+
+    Task<NotificationPushSubscription?> RegisterSopNotificationSubscriptionAsync(CancellationToken cancellationToken = default);
+
+    Task DeleteNotificationPushSubscriptionAsync(Guid subscriptionId, CancellationToken cancellationToken = default);
+
+    Task<List<PostWatchPreference>> GetPostWatchPreferencesAsync(CancellationToken cancellationToken = default);
+
+    Task<List<PostWatchPreference>> UpdatePostWatchPreferencesAsync(
+        PostWatchPreferencesRequest request,
+        CancellationToken cancellationToken = default);
+
     // —— Drive / DysonFS ——
 
     /// <summary>
@@ -347,25 +386,25 @@ public interface ISolarApiClient
     /// <summary>Download remote file bytes (authenticated when needed).</summary>
     Task DownloadToStreamAsync(string url, Stream destination, IProgress<double>? progress, CancellationToken cancellationToken = default);
 
-    /// <summary>GET /wallet/wallets/all — all wallets available to the current account.</summary>
+    /// <summary>GET /stargate/wallets/all — all wallets available to the current account.</summary>
     Task<List<SnWallet>> GetWalletsAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>GET /wallet/wallets — current default wallet.</summary>
+    /// <summary>GET /stargate/wallets — current default wallet.</summary>
     Task<SnWallet?> GetWalletAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>POST /wallet/wallets — create a personal wallet.</summary>
+    /// <summary>POST /stargate/wallets — create a personal wallet.</summary>
     Task<SnWallet> CreateWalletAsync(CreateWalletRequest request, CancellationToken cancellationToken = default);
 
-    /// <summary>POST /wallet/wallets/{id}/default — set the default wallet.</summary>
+    /// <summary>POST /stargate/wallets/{id}/default — set the default wallet.</summary>
     Task SetDefaultWalletAsync(Guid walletId, CancellationToken cancellationToken = default);
 
-    /// <summary>POST /wallet/wallets/{id}/public-id/(enable|disable) — change public ID availability.</summary>
+    /// <summary>POST /stargate/wallets/{id}/public-id/(enable|disable) — change public ID availability.</summary>
     Task<SnWallet> SetWalletPublicIdEnabledAsync(Guid walletId, bool enabled, CancellationToken cancellationToken = default);
 
-    /// <summary>GET /wallet/wallets/stats — filtered wallet statistics.</summary>
+    /// <summary>GET /stargate/wallets/stats — filtered wallet statistics.</summary>
     Task<SnWalletStats> GetWalletStatsAsync(Guid walletId, string currency, int period = 30, CancellationToken cancellationToken = default);
 
-    /// <summary>GET /wallet/wallets/transactions — transaction history.</summary>
+    /// <summary>GET /stargate/wallets/transactions — transaction history.</summary>
     Task<List<SnWalletTransaction>> GetTransactionsAsync(
         Guid walletId,
         int offset,
@@ -374,22 +413,22 @@ public interface ISolarApiClient
         string? type = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>POST /wallet/wallets/transfer — transfer wallet funds.</summary>
+    /// <summary>POST /stargate/wallets/transfer — transfer wallet funds.</summary>
     Task<SnWalletTransaction> TransferWalletAsync(WalletTransferRequest request, CancellationToken cancellationToken = default);
 
-    /// <summary>GET /wallet/wallets/transactions/{id} — transaction details.</summary>
+    /// <summary>GET /stargate/wallets/transactions/{id} — transaction details.</summary>
     Task<SnWalletTransaction> GetWalletTransactionAsync(Guid transactionId, CancellationToken cancellationToken = default);
 
-    /// <summary>POST /wallet/wallets/transactions/{id}/confirm — accept a pending transaction.</summary>
+    /// <summary>POST /stargate/wallets/transactions/{id}/confirm — accept a pending transaction.</summary>
     Task<SnWalletTransaction> ConfirmWalletTransactionAsync(Guid transactionId, CancellationToken cancellationToken = default);
 
-    /// <summary>POST /wallet/wallets/transactions/{id}/reject — reject and refund a pending transaction.</summary>
+    /// <summary>POST /stargate/wallets/transactions/{id}/reject — reject and refund a pending transaction.</summary>
     Task<SnWalletTransaction> RejectWalletTransactionAsync(Guid transactionId, CancellationToken cancellationToken = default);
 
-    /// <summary>GET /wallet/subscriptions/groups/solian.stellar — current Stellar plan and catalog.</summary>
+    /// <summary>GET /stargate/subscriptions/groups/solian.stellar — current Stellar plan and catalog.</summary>
     Task<SnStellarSubscriptionGroup> GetStellarSubscriptionGroupAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>POST /wallet/subscriptions/{identifier}/cancel — cancel an active wallet subscription.</summary>
+    /// <summary>POST /stargate/subscriptions/{identifier}/cancel — cancel an active wallet subscription.</summary>
     Task<SnStellarSubscription> CancelStellarSubscriptionAsync(string identifier, CancellationToken cancellationToken = default);
 
     // —— Sphere / Feed ——
@@ -866,14 +905,6 @@ public interface ISolarApiClient
 
     Task DeleteFactorAsync(Guid factorId, CancellationToken cancellationToken = default);
 
-    Task<string> StartPasskeyRegistrationAsync(CancellationToken cancellationToken = default);
-
-    Task CompletePasskeyRegistrationAsync(string credentialJson, CancellationToken cancellationToken = default);
-
-    Task<string> StartPasskeyAuthenticationAsync(Guid challengeId, CancellationToken cancellationToken = default);
-
-    Task<SnAuthChallenge> CompletePasskeyAuthenticationAsync(Guid challengeId, string credentialJson, CancellationToken cancellationToken = default);
-
     Task<QrGenerateResponse> GenerateQrLoginAsync(CancellationToken cancellationToken = default);
 
     Task<QrStatusResponse> GetQrLoginStatusAsync(Guid qrChallengeId, CancellationToken cancellationToken = default);
@@ -901,7 +932,7 @@ public interface ISolarApiClient
 
     Task<SnAuthChallenge> SubmitChallengeFactorAsync(Guid challengeId, Guid factorId, string secret, CancellationToken cancellationToken = default);
 
-    // —— Account register / recover / captcha / passkey login / social ——
+    // —— Account register / recover / captcha ——
 
     Task<CaptchaConfigResponse> GetCaptchaConfigAsync(CancellationToken cancellationToken = default);
 
@@ -910,22 +941,6 @@ public interface ISolarApiClient
     Task<SnAccount> RegisterAccountAsync(AccountCreateRequest request, CancellationToken cancellationToken = default);
 
     Task<TokenExchangeResponse> RecoverAccountAsync(RecoveryRequest request, CancellationToken cancellationToken = default);
-
-    Task<PasskeyLoginStartResponse> StartPasskeyLoginAsync(CancellationToken cancellationToken = default);
-
-    Task<SnAuthChallenge> CompletePasskeyLoginAsync(
-        Guid authChallengeId,
-        PasskeyAuthenticationCompleteRequest request,
-        CancellationToken cancellationToken = default);
-
-    Task<string> StartPasskeyRegistrationWithDeviceAsync(CancellationToken cancellationToken = default);
-
-    Task CompletePasskeyRegistrationDetailedAsync(
-        PasskeyRegistrationCompleteRequest request,
-        CancellationToken cancellationToken = default);
-
-    /// <summary>Absolute URL for browser OIDC: GET /stargate/auth/login/{provider}.</summary>
-    string BuildSocialLoginUrl(string provider, string returnUrl, string deviceId);
 
     // —— Sphere surveys ——
     Task<List<SnSurvey>> GetMySurveysAsync(CancellationToken cancellationToken = default);

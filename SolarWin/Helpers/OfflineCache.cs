@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace SolarWin.Helpers;
 
@@ -28,7 +30,16 @@ public static class OfflineCache
             Payload = JsonSerializer.Serialize(value, JsonOptions),
         };
         var path = PathFor(key);
-        File.WriteAllText(path, JsonSerializer.Serialize(envelope, JsonOptions));
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, JsonSerializer.Serialize(envelope, JsonOptions));
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
     }
 
     public static bool TryGetJson<T>(string key, out T? value, bool allowExpired = false)
@@ -119,8 +130,9 @@ public static class OfflineCache
 
     private static string PathFor(string key)
     {
-        var safe = string.Concat(key.Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? ch : '_'));
-        return Path.Combine(AppPaths.CacheDirectory, safe + ".json");
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        var name = "v2-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        return Path.Combine(AppPaths.CacheDirectory, name + ".json");
     }
 
     private sealed class CacheEnvelope

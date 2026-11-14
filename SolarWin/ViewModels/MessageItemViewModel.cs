@@ -255,7 +255,38 @@ public partial class MessageItemViewModel : ObservableObject
 
     public bool IsPending { get; }
 
-    public string DeliveryStatusText { get; }
+    [ObservableProperty]
+    public partial string DeliveryStatusText { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FailedVisibility))]
+    public partial bool IsSendFailed { get; private set; }
+
+    public Visibility FailedVisibility => IsSendFailed ? Visibility.Visible : Visibility.Collapsed;
+
+    public void MarkSendFailed()
+    {
+        IsSendFailed = true;
+        DeliveryStatusText = "发送失败";
+    }
+
+    public void MarkSendRetrying()
+    {
+        IsSendFailed = false;
+        DeliveryStatusText = "重试中";
+    }
+
+    public void MarkDelivered()
+    {
+        IsSendFailed = false;
+        DeliveryStatusText = "已送达";
+    }
+
+    public void MarkRead()
+    {
+        IsSendFailed = false;
+        DeliveryStatusText = "已读";
+    }
 
     public Visibility MineChromeVisibility => IsMine ? Visibility.Visible : Visibility.Collapsed;
 
@@ -269,6 +300,7 @@ public partial class MessageItemViewModel : ObservableObject
     /// flashes briefly to draw the eye.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HighlightOverlayVisibility))]
     public partial bool IsHighlighted { get; set; }
 
     public Visibility HighlightOverlayVisibility =>
@@ -307,6 +339,12 @@ public partial class MessageItemViewModel : ObservableObject
 
     public Visibility ForwardedPreviewVisibility =>
         HasForwardedPreview ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ThreadButtonVisibility =>
+        Message.Id == Guid.Empty ? Visibility.Collapsed : Visibility.Visible;
+
+    public string ThreadRepliesText =>
+        Message.ThreadRepliesCount > 0 ? $"线程 {Message.ThreadRepliesCount}" : "线程";
 
     public string ForwardedSenderName { get; }
 

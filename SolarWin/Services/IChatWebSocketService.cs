@@ -26,6 +26,10 @@ public interface IChatWebSocketService : IAsyncDisposable
     Task DisconnectAsync();
 
     Task<bool> TrySendPingAsync(CancellationToken cancellationToken = default);
+
+    Task<bool> TrySendPacketAsync(string type, object? data, string? endpoint = null, CancellationToken cancellationToken = default);
+
+    Task<bool> TrySendReadReceiptAsync(Guid roomId, CancellationToken cancellationToken = default);
 }
 
 public sealed class ChatWsPacket

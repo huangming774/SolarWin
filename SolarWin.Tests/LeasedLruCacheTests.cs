@@ -40,7 +40,7 @@ public sealed class LeasedLruCacheTests
     }
 
     [Fact]
-    public void ClearInvalidatesLeaseAndDisposesImmediately()
+    public void ClearDetachesEntryButKeepsActiveLeaseAlive()
     {
         using var cache = new LeasedLruCache<string, TrackedDisposable>(10);
         var value = new TrackedDisposable();
@@ -48,9 +48,12 @@ public sealed class LeasedLruCacheTests
 
         cache.Clear();
 
-        Assert.True(value.IsDisposed);
-        Assert.False(lease.TryGetValue(out _));
+        Assert.False(value.IsDisposed);
+        Assert.True(lease.TryGetValue(out _));
+        Assert.False(cache.TryAcquire("value", out _));
         Assert.Equal(0, cache.TotalBytes);
+        lease.Dispose();
+        Assert.True(value.IsDisposed);
     }
 
     [Fact]

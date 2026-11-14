@@ -41,6 +41,8 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
     private Channel<ChatWriteOp>? _channel;
     private CancellationTokenSource? _cts;
     private Task? _consumer;
+    private bool _disposed;
+    private bool _accepting = true;
     private Guid? _evictionScheduledForAccount;
 
     private long _enqueuedTotal;
@@ -80,6 +82,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
     {
         lock (_lifecycle)
         {
+            _accepting = true;
             StartConsumer_NoLock();
         }
     }
@@ -120,6 +123,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         {
             try
             {
+                _accepting = false;
                 // Complete writer so the consumer drains remaining items then exits.
                 _channel?.Writer.TryComplete();
             }
@@ -158,11 +162,13 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        lock (_lifecycle) _disposed = true;
         await CompleteAndDrainAsync().ConfigureAwait(false);
     }
 
     private void StartConsumer_NoLock()
     {
+        if (_disposed || !_accepting) return;
         if (_consumer is { IsCompleted: false })
         {
             return;
@@ -184,7 +190,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         var cts = new CancellationTokenSource();
         _channel = channel;
         _cts = cts;
-        _consumer = ConsumeAsync(channel.Reader, cts.Token);
+        _consumer = ConsumeAsync(channel.Reader, _dbFactory.BoundAccountId, cts.Token);
 
         // One-shot full eviction after this account's migrate gate opens.
         ScheduleEvictionIfNeeded_NoLock(channel.Writer);
@@ -210,7 +216,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         }
     }
 
-    private async Task ConsumeAsync(ChannelReader<ChatWriteOp> reader, CancellationToken cancellationToken)
+    private async Task ConsumeAsync(ChannelReader<ChatWriteOp> reader, Guid? accountId, CancellationToken cancellationToken)
     {
         try
         {
@@ -248,7 +254,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                     continue;
                 }
 
-                await RunBatchCountedAsync(CoalesceBatch(batch), cancellationToken).ConfigureAwait(false);
+                await RunBatchCountedAsync(CoalesceBatch(batch), accountId, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -275,7 +281,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 
             if (tail.Count > 0)
             {
-                await RunBatchCountedAsync(CoalesceBatch(tail), CancellationToken.None).ConfigureAwait(false);
+                await RunBatchCountedAsync(CoalesceBatch(tail), accountId, CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -284,11 +290,11 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         }
     }
 
-    private async Task RunBatchCountedAsync(List<ChatWriteOp> batch, CancellationToken cancellationToken)
+    private async Task RunBatchCountedAsync(List<ChatWriteOp> batch, Guid? accountId, CancellationToken cancellationToken)
     {
         try
         {
-            await ProcessBatchAsync(batch, cancellationToken).ConfigureAwait(false);
+            await ProcessBatchAsync(batch, accountId, cancellationToken).ConfigureAwait(false);
             Interlocked.Increment(ref _batchesSucceeded);
         }
         catch (Exception ex)
@@ -406,24 +412,25 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             : 1;
     }
 
-    private async Task ProcessBatchAsync(List<ChatWriteOp> batch, CancellationToken cancellationToken)
+    private async Task ProcessBatchAsync(List<ChatWriteOp> batch, Guid? accountId, CancellationToken cancellationToken)
     {
-        if (_dbFactory.BoundAccountId is null)
+        if (accountId is null || _dbFactory.BoundAccountId != accountId)
         {
-            return;
+            Interlocked.Add(ref _droppedTotal, batch.Count);
+            throw new InvalidOperationException("No account database is bound.");
         }
 
         try
         {
             await _dbFactory.WaitUntilReadyAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch
         {
-            Debug.WriteLine($"[ChatWritePump] DB not ready: {ex.Message}");
-            return;
+            Interlocked.Add(ref _droppedTotal, batch.Count);
+            throw;
         }
 
-        await using var db = _dbFactory.CreateDbContext();
+        await using var db = _dbFactory.CreateDbContext(accountId.Value);
         var runFullEviction = batch.Any(static op => op is RunFullEvictionOp);
         var writeOps = batch.Where(static op => op is not RunFullEvictionOp).ToList();
 

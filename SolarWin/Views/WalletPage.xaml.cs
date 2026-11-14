@@ -17,6 +17,13 @@ public sealed partial class WalletPage : Page
     {
         ViewModel = App.Services.GetRequiredService<WalletViewModel>();
         InitializeComponent();
+        VisualStateManager.GoToState(this, "Narrow", false);
+    }
+
+    private void WalletContent_OnSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Use the content width in effective pixels, after navigation and page padding.
+        VisualStateManager.GoToState(this, e.NewSize.Width >= 900 ? "Wide" : "Narrow", false);
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)

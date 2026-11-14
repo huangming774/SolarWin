@@ -51,6 +51,9 @@ public sealed class AccountSessionService : IAccountSessionService
             return;
         }
 
+        if (_accountDb.BoundAccountId != account.Id)
+            await _writePump.CompleteAndDrainAsync(cancellationToken).ConfigureAwait(false);
+
         // Move current active tokens into per-account vault slot.
         if (_tokens is IMultiAccountTokenStorage multi)
         {
@@ -177,6 +180,7 @@ public sealed class AccountSessionService : IAccountSessionService
 
     public async Task OnLoggedOutAsync(bool removeProfile, CancellationToken cancellationToken = default)
     {
+        await _writePump.CompleteAndDrainAsync(cancellationToken).ConfigureAwait(false);
         var id = ActiveAccountId;
         await _tokens.ClearAsync(cancellationToken).ConfigureAwait(false);
         if (_tokens is IMultiAccountTokenStorage multi && id is { } aid && aid != Guid.Empty)

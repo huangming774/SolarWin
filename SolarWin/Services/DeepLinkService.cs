@@ -9,6 +9,10 @@ public sealed class DeepLinkService : IDeepLinkService
 
     public void EnsureProtocolRegistered()
     {
+        // Packaged activation is declared in Package.appxmanifest; a HKCU override
+        // would shadow the package handler and survive package updates.
+        try { _ = Windows.ApplicationModel.Package.Current.Id; return; }
+        catch (InvalidOperationException) { }
         try
         {
             // Unpackaged: register HKCU protocol handler pointing at this exe.

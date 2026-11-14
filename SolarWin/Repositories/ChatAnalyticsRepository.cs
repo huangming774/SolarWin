@@ -240,7 +240,7 @@ public sealed class ChatAnalyticsRepository : IChatAnalyticsRepository
               AND m.IsEncrypted = 0
               AND m.Content IS NOT NULL
               AND trim(m.Content) != ''
-            ORDER BY m.CreatedAt DESC
+            ORDER BY julianday(m.CreatedAt) DESC
             LIMIT @maximumMessageCount;
             """;
 
@@ -265,8 +265,8 @@ public sealed class ChatAnalyticsRepository : IChatAnalyticsRepository
             "m.Type = @textMessageType",
             "m.DeletedAt IS NULL",
             "m.CreatedAt IS NOT NULL",
-            "m.CreatedAt >= @startTime",
-            "m.CreatedAt < @endTime",
+            "julianday(m.CreatedAt) >= julianday(@startTime)",
+            "julianday(m.CreatedAt) < julianday(@endTime)",
         };
 
         // Only fixed, program-owned SQL fragments are selected here. Values remain parameters.

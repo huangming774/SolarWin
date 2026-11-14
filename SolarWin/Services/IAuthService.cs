@@ -44,15 +44,6 @@ public interface IAuthService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// OAuth 2.0 Device Code login (third-party / desktop friendly).
-    /// Requires a registered public client_id. Reports user_code via <paramref name="onUserCode"/>.
-    /// </summary>
-    Task<TokenExchangeResponse> LoginWithDeviceCodeAsync(
-        string clientId,
-        Action<DeviceAuthorizationResponse> onUserCode,
-        CancellationToken cancellationToken = default);
-
-    /// <summary>
     /// QR login: generate challenge → report QR payload → poll until phone approves → token exchange.
     /// </summary>
     Task<TokenExchangeResponse> LoginWithQrAsync(
@@ -64,18 +55,6 @@ public interface IAuthService
 
     /// <summary>POST /stargate/auth/recover with recovery code + captcha → tokens.</summary>
     Task<TokenExchangeResponse> RecoverAsync(RecoveryRequest request, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Passkey login: start options → <paramref name="runCeremony"/> returns assertion JSON → complete → token.
-    /// </summary>
-    Task<TokenExchangeResponse> LoginWithPasskeyAsync(
-        Func<string, CancellationToken, Task<string?>> runCeremony,
-        CancellationToken cancellationToken = default);
-
-    /// <summary>OIDC social login via browser + loopback (github/google/…).</summary>
-    Task<TokenExchangeResponse> LoginWithSocialAsync(
-        string provider,
-        CancellationToken cancellationToken = default);
 
     /// <summary>Refresh using stored refresh_token (grant_type=refresh_token).</summary>
     Task<TokenExchangeResponse> RefreshTokenAsync(CancellationToken cancellationToken = default);

@@ -20,6 +20,12 @@ public sealed class SendMessageRequest
     [JsonPropertyName("forwarded_message_id")]
     public Guid? ForwardedMessageId { get; set; }
 
+    [JsonPropertyName("thread_id")]
+    public Guid? ThreadId { get; set; }
+
+    [JsonPropertyName("is_thread_root")]
+    public bool IsThreadRoot { get; set; }
+
     [JsonPropertyName("attachments_id")]
     public List<string>? AttachmentsId { get; set; }
 
@@ -57,4 +63,37 @@ public sealed class SyncResponse
 
     [JsonPropertyName("total_count")]
     public int TotalCount { get; set; }
+}
+
+public sealed class ChatThreadResponse
+{
+    [JsonPropertyName("root")]
+    public SnChatMessage? Root { get; set; }
+
+    [JsonPropertyName("replies")]
+    public List<ChatThreadReplyNode>? Replies { get; set; }
+}
+
+public sealed class ChatThreadReplyNode
+{
+    [JsonPropertyName("message")]
+    public SnChatMessage? Message { get; set; }
+
+    [JsonPropertyName("depth")]
+    public int Depth { get; set; }
+}
+
+public sealed class ChatReadReceipt
+{
+    [JsonPropertyName("chat_room_id")]
+    public Guid ChatRoomId { get; set; }
+
+    [JsonPropertyName("account_id")]
+    public Guid AccountId { get; set; }
+
+    [JsonPropertyName("member_id")]
+    public Guid MemberId { get; set; }
+
+    [JsonPropertyName("last_read_at")]
+    public DateTimeOffset? LastReadAt { get; set; }
 }

@@ -393,10 +393,23 @@ public sealed class ChatDataCache : IChatDataCache
             return false;
         }
 
-        if (_messages.TryGetValue(roomId, out var found) && found.Messages.Count > 0)
+        if (_messages.TryGetValue(roomId, out var found))
         {
-            entry = found;
-            return true;
+            lock (found)
+            {
+                if (found.Messages.Count > 0)
+                {
+                    entry = new ChatRoomMessageCacheEntry
+                    {
+                        RoomId = found.RoomId, LastSyncTimestamp = found.LastSyncTimestamp,
+                        LastSyncMessageId = found.LastSyncMessageId, HasMore = found.HasMore,
+                        Offset = found.Offset, UpdatedAt = found.UpdatedAt,
+                    };
+                    entry.Messages.AddRange(found.Messages);
+                    entry.KnownIds.UnionWith(found.KnownIds);
+                    return true;
+                }
+            }
         }
 
         entry = new ChatRoomMessageCacheEntry { RoomId = roomId };

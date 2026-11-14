@@ -215,20 +215,29 @@ internal sealed class LeasedLruCache<TKey, TValue> : IDisposable
             return null;
         }
 
-        entry.Value = null;
         _totalBytes -= entry.EstimatedBytes;
+        entry.Detached = true;
+        if (entry.LeaseCount > 0) return null;
+        entry.Value = null;
         return value;
     }
 
     private void Release(Entry entry)
     {
+        TValue? disposal = null;
         lock (_gate)
         {
             if (entry.LeaseCount > 0)
             {
                 entry.LeaseCount--;
             }
+            if (entry.LeaseCount == 0 && entry.Detached)
+            {
+                disposal = entry.Value;
+                entry.Value = null;
+            }
         }
+        disposal?.Dispose();
     }
 
     private bool TryGetValue(Entry entry, out TValue? value)
@@ -277,6 +286,7 @@ internal sealed class LeasedLruCache<TKey, TValue> : IDisposable
         public long EstimatedBytes { get; } = estimatedBytes;
 
         public int LeaseCount { get; set; }
+        public bool Detached { get; set; }
 
         public LinkedListNode<Entry>? Node { get; set; }
     }

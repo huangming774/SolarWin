@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using SolarWin.Helpers;
 
@@ -101,20 +102,44 @@ public sealed class MlsNativeEngine : IMlsNativeEngine
         try
         {
             if (_handle == 0) throw new ObjectDisposedException(nameof(MlsNativeEngine));
-            var requestJson = JsonSerializer.Serialize(request, JsonDefaults.Options);
-            var responseJson = await Task.Run(() =>
+            var serialized = JsonSerializer.SerializeToUtf8Bytes(request, JsonDefaults.Options);
+            var requestJson = new byte[serialized.Length + 1]; // C ABI expects NUL-terminated UTF-8.
+            serialized.CopyTo(requestJson, 0);
+            CryptographicOperations.ZeroMemory(serialized);
+            byte[]? responseJson = null;
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var pointer = NativeMethods.Call(_handle, operation, requestJson);
-                if (pointer == 0) throw new MlsNativeException("MLS 原生桥接未返回结果。");
-                try { return Marshal.PtrToStringUTF8(pointer) ?? string.Empty; }
-                finally { NativeMethods.FreeString(pointer); }
-            }, cancellationToken).ConfigureAwait(false);
+                responseJson = await Task.Run(() =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var pointer = NativeMethods.Call(_handle, operation, requestJson);
+                    if (pointer == 0) throw new MlsNativeException("MLS 原生桥接未返回结果。");
+                    var length = 0;
+                    try
+                    {
+                        while (Marshal.ReadByte(pointer, length) != 0) length++;
+                        var bytes = new byte[length];
+                        Marshal.Copy(pointer, bytes, 0, length);
+                        return bytes;
+                    }
+                    finally
+                    {
+                        // CString::from_raw reconstructs allocation length from the NUL;
+                        // do not alter its bytes before the owning Rust allocator frees it.
+                        NativeMethods.FreeString(pointer);
+                    }
+                }, cancellationToken).ConfigureAwait(false);
 
             var response = JsonSerializer.Deserialize<BridgeResponse<TValue>>(responseJson, JsonDefaults.Options)
                 ?? throw new MlsNativeException("MLS 原生桥接返回了无效 JSON。");
             if (!response.Ok) throw new MlsNativeException(response.Error ?? "MLS 操作失败。");
             return response.Value ?? throw new MlsNativeException("MLS 原生桥接响应缺少 value。");
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(requestJson);
+                if (responseJson is not null) CryptographicOperations.ZeroMemory(responseJson);
+            }
         }
         finally
         {
@@ -160,7 +185,7 @@ public sealed class MlsNativeEngine : IMlsNativeEngine
         internal static extern nint Call(
             nint engine,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string operation,
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
+            [In] byte[] requestJson);
 
         [DllImport(LibraryName, EntryPoint = "sw_mls_close", CallingConvention = CallingConvention.Cdecl)]
         internal static extern void Close(nint engine);

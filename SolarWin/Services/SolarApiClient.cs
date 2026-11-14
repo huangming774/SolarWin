@@ -21,18 +21,20 @@ public sealed class SolarApiClient : ISolarApiClient
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ITokenStorage _tokenStorage;
     private readonly IMlsDeviceIdProvider _mlsDeviceIdProvider;
-    private readonly SemaphoreSlim _refreshLock = new(1, 1);
+    private readonly AuthSessionGate _session;
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private string? _overrideBearer;
-    private bool _refreshing;
+
 
     public SolarApiClient(
         IHttpClientFactory httpClientFactory,
         ITokenStorage tokenStorage,
-        IMlsDeviceIdProvider mlsDeviceIdProvider)
+        IMlsDeviceIdProvider mlsDeviceIdProvider, AuthSessionGate session)
     {
         _httpClientFactory = httpClientFactory;
         _tokenStorage = tokenStorage;
         _mlsDeviceIdProvider = mlsDeviceIdProvider;
+        _session = session;
     }
 
     public Task SetBearerTokenAsync(string? accessToken, CancellationToken cancellationToken = default)
@@ -110,10 +112,13 @@ public sealed class SolarApiClient : ISolarApiClient
         HttpContent? content = null,
         CancellationToken cancellationToken = default)
     {
+        var version = _session.Version;
         using var response = await SendCoreAsync(method, relativePath, content, allowRefresh: true, cancellationToken)
             .ConfigureAwait(false);
         await EnsureSuccessAsync(response).ConfigureAwait(false);
-        return await ReadResponseAsync<TResponse>(response, cancellationToken).ConfigureAwait(false);
+        var result = await ReadResponseAsync<TResponse>(response, cancellationToken).ConfigureAwait(false);
+        _session.ThrowIfChanged(version);
+        return result;
     }
 
     /// <summary>SendAsync for callers that re-create their body per retry attempt (large uploads).</summary>
@@ -123,10 +128,13 @@ public sealed class SolarApiClient : ISolarApiClient
         Func<HttpContent> contentFactory,
         CancellationToken cancellationToken)
     {
+        var version = _session.Version;
         using var response = await SendCoreAsync(method, relativePath, contentFactory, allowRefresh: true, cancellationToken)
             .ConfigureAwait(false);
         await EnsureSuccessAsync(response).ConfigureAwait(false);
-        return await ReadResponseAsync<TResponse>(response, cancellationToken).ConfigureAwait(false);
+        var result = await ReadResponseAsync<TResponse>(response, cancellationToken).ConfigureAwait(false);
+        _session.ThrowIfChanged(version);
+        return result;
     }
 
     // —— Business ——
@@ -289,33 +297,16 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<int> GetChatUnreadCountAsync(CancellationToken cancellationToken = default)
     {
-        try
-        {
-            return await GetAsync<int>("/messager/chat/unread", cancellationToken).ConfigureAwait(false);
-        }
-        catch (SolarApiException)
-        {
-            // Some deployments wrap: { "count": n } / { "data": n }
-            var json = await GetStringAsync("/messager/chat/unread", cancellationToken).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            if (root.ValueKind == JsonValueKind.Number && root.TryGetInt32(out var n))
-            {
-                return n;
-            }
-
+        var json = await GetStringAsync("/messager/chat/unread", cancellationToken).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (root.ValueKind == JsonValueKind.Number && root.TryGetInt32(out var count)) return count;
+        if (root.ValueKind == JsonValueKind.Object)
             foreach (var key in new[] { "count", "unread", "data", "total" })
-            {
-                if (root.TryGetProperty(key, out var p) && p.TryGetInt32(out var v))
-                {
-                    return v;
-                }
-            }
-
-            return 0;
-        }
+                if (root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out count))
+                    return count;
+        throw new SolarApiException("Unread count response has an unsupported shape.");
     }
-
     public Task MarkAllChatRoomsReadAsync(CancellationToken cancellationToken = default)
         => PostAsync("/messager/chat/read-all", cancellationToken);
 
@@ -325,6 +316,20 @@ public sealed class SolarApiClient : ISolarApiClient
         ArgumentNullException.ThrowIfNull(request);
         var path = $"/messager/chat/{Uri.EscapeDataString(roomId)}/messages";
         return PostAsync(path, request, cancellationToken);
+    }
+
+    public Task<ChatThreadResponse> GetChatThreadAsync(
+        Guid roomId,
+        Guid messageId,
+        int offset = 0,
+        int take = 20,
+        CancellationToken cancellationToken = default)
+    {
+        offset = Math.Max(0, offset);
+        take = take <= 0 ? 20 : Math.Min(take, 100);
+        return GetAsync<ChatThreadResponse>(
+            $"/messager/chat/{roomId:D}/messages/{messageId:D}/thread?offset={offset}&take={take}",
+            cancellationToken);
     }
 
     public Task EditMessageAsync(Guid roomId, Guid messageId, SendMessageRequest request, CancellationToken cancellationToken = default)
@@ -1075,6 +1080,123 @@ public sealed class SolarApiClient : ISolarApiClient
     public Task MarkAllNotificationsReadAsync(CancellationToken cancellationToken = default)
         => PostAsync("/ring/notifications/all/read", cancellationToken);
 
+    public async Task<List<NotificationPreference>> GetNotificationPreferencesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var json = await GetStringAsync("/ring/notifications/preferences", cancellationToken)
+            .ConfigureAwait(false);
+        return JsonListParser.ParseList<NotificationPreference>(json);
+    }
+
+    public Task<NotificationPreference> GetNotificationPreferenceAsync(
+        string topic,
+        CancellationToken cancellationToken = default)
+        => GetAsync<NotificationPreference>(
+            $"/ring/notifications/preferences/{Uri.EscapeDataString(topic.Trim())}",
+            cancellationToken);
+
+    public Task<NotificationPreference> SetNotificationPreferenceAsync(
+        string topic,
+        NotificationPreferenceLevel preference,
+        CancellationToken cancellationToken = default)
+        => SendAsync<NotificationPreference>(
+            HttpMethod.Put,
+            $"/ring/notifications/preferences/{Uri.EscapeDataString(topic.Trim())}",
+            JsonContent.Create(new NotificationPreferenceRequest { Preference = preference }, options: JsonDefaults.Options),
+            cancellationToken);
+
+    public Task ResetNotificationPreferenceAsync(
+        string topic,
+        CancellationToken cancellationToken = default)
+        => DeleteAsync($"/ring/notifications/preferences/{Uri.EscapeDataString(topic.Trim())}", cancellationToken);
+
+    public async Task<List<NotificationPushSubscription>> GetNotificationPushSubscriptionsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var json = await GetStringAsync("/ring/notifications/subscription", cancellationToken)
+            .ConfigureAwait(false);
+        return JsonListParser.ParseList<NotificationPushSubscription>(json);
+    }
+
+    public Task<NotificationPushSubscription> RegisterNotificationPushSubscriptionAsync(
+        NotificationPushSubscriptionRequest request,
+        bool force = false,
+        CancellationToken cancellationToken = default)
+        => SendAsync<NotificationPushSubscription>(
+            HttpMethod.Put,
+            $"/ring/notifications/subscription?force={(force ? "true" : "false")}",
+            JsonContent.Create(request, options: JsonDefaults.Options),
+            cancellationToken);
+
+    public async Task<NotificationPushSubscription?> GetCurrentNotificationPushSubscriptionAsync(
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await GetAsync<NotificationPushSubscription>(
+                "/ring/notifications/subscription/current", cancellationToken).ConfigureAwait(false);
+        }
+        catch (SolarApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    public async Task<NotificationPushSubscription?> RegisterSopNotificationSubscriptionAsync(
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var response = await SendCoreAsync(
+                HttpMethod.Post,
+                "/ring/notifications/sop/subscription",
+                content: null,
+                allowRefresh: true,
+                cancellationToken).ConfigureAwait(false);
+            await EnsureSuccessAsync(response).ConfigureAwait(false);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("subscription", out var subscription))
+            {
+                return subscription.Deserialize<NotificationPushSubscription>(JsonDefaults.Options);
+            }
+
+            return JsonSerializer.Deserialize<NotificationPushSubscription>(json, JsonDefaults.Options);
+        }
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+        {
+            return null;
+        }
+    }
+
+    public Task DeleteNotificationPushSubscriptionAsync(
+        Guid subscriptionId,
+        CancellationToken cancellationToken = default)
+        => DeleteAsync($"/ring/notifications/subscription/{subscriptionId:D}", cancellationToken);
+
+    public async Task<List<PostWatchPreference>> GetPostWatchPreferencesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var json = await GetStringAsync("/sphere/posts/watch", cancellationToken).ConfigureAwait(false);
+        return JsonListParser.ParseList<PostWatchPreference>(json);
+    }
+
+    public async Task<List<PostWatchPreference>> UpdatePostWatchPreferencesAsync(
+        PostWatchPreferencesRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendCoreAsync(
+            HttpMethod.Put,
+            "/sphere/posts/watch",
+            JsonContent.Create(request, options: JsonDefaults.Options),
+            allowRefresh: true,
+            cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(response).ConfigureAwait(false);
+        var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        return JsonListParser.ParseList<PostWatchPreference>(json);
+    }
+
     // —— Drive ——
 
     public async Task<List<SnCloudFile>> GetMyFilesAsync(
@@ -1219,7 +1341,7 @@ public sealed class SolarApiClient : ISolarApiClient
             return await SendAsync<SnCloudFile>(HttpMethod.Post, "/drive/files/upload/direct", BuildMultipart, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
             return await SendAsync<SnCloudFile>(HttpMethod.Post, "/api/files/upload/direct", BuildMultipart, cancellationToken)
                 .ConfigureAwait(false);
@@ -1283,7 +1405,7 @@ public sealed class SolarApiClient : ISolarApiClient
                     cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
             try
             {
@@ -1293,7 +1415,7 @@ public sealed class SolarApiClient : ISolarApiClient
                         cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (SolarApiException)
+            catch (SolarApiException fallbackEx) when (fallbackEx.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
             {
                 // Gateway may not expose chunked create — fall back to direct.
                 return await UploadFileDirectAsync(content, fileName, contentType, fileSize, parentId, progress, cancellationToken)
@@ -1312,7 +1434,7 @@ public sealed class SolarApiClient : ISolarApiClient
                         cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (SolarApiException)
+            catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
             {
                 return new SnCloudFile
                 {
@@ -1363,7 +1485,7 @@ public sealed class SolarApiClient : ISolarApiClient
                     cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
             return await PostAsync<SnCloudFile>(
                     $"/api/files/upload/complete/{Uri.EscapeDataString(task.TaskId)}",
@@ -1390,7 +1512,7 @@ public sealed class SolarApiClient : ISolarApiClient
                 .ConfigureAwait(false);
             await EnsureSuccessAsync(response).ConfigureAwait(false);
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
             var apiPath = $"/api/files/upload/chunk/{Uri.EscapeDataString(taskId)}/{chunkIndex}";
             using var response = await SendCoreAsync(HttpMethod.Post, apiPath, BuildMultipart, allowRefresh: true, cancellationToken)
@@ -1409,7 +1531,7 @@ public sealed class SolarApiClient : ISolarApiClient
         {
             await PostAsync(drivePath, body, cancellationToken).ConfigureAwait(false);
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
             await PostAsync(apiPath, body, cancellationToken).ConfigureAwait(false);
         }
@@ -1437,7 +1559,9 @@ public sealed class SolarApiClient : ISolarApiClient
 
         var client = _httpClientFactory.CreateClient(HttpClientName);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        await AttachBearerAsync(request, cancellationToken).ConfigureAwait(false);
+        var target = request.RequestUri!.IsAbsoluteUri ? request.RequestUri : new Uri(client.BaseAddress!, request.RequestUri);
+        if (TrustedMediaOrigin.IsTrusted(target.AbsoluteUri))
+            await AttachBearerAsync(request, cancellationToken).ConfigureAwait(false);
 
         using var response = await client
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
@@ -1555,7 +1679,7 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         try
         {
-            var json = await GetStringAsync("/wallet/wallets", cancellationToken).ConfigureAwait(false);
+            var json = await GetStringAsync("/stargate/wallets", cancellationToken).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(json))
             {
                 return null;
@@ -1571,7 +1695,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnWallet>> GetWalletsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/wallet/wallets/all", cancellationToken).ConfigureAwait(false);
+        var json = await GetStringAsync("/stargate/wallets/all", cancellationToken).ConfigureAwait(false);
         return JsonListParser.ParseList<SnWallet>(json);
     }
 
@@ -1580,18 +1704,18 @@ public sealed class SolarApiClient : ISolarApiClient
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return PostAsync<CreateWalletRequest, SnWallet>("/wallet/wallets", request, cancellationToken);
+        return PostAsync<CreateWalletRequest, SnWallet>("/stargate/wallets", request, cancellationToken);
     }
 
     public Task SetDefaultWalletAsync(Guid walletId, CancellationToken cancellationToken = default)
-        => PostAsync($"/wallet/wallets/{walletId:D}/default", cancellationToken);
+        => PostAsync($"/stargate/wallets/{walletId:D}/default", cancellationToken);
 
     public Task<SnWallet> SetWalletPublicIdEnabledAsync(
         Guid walletId,
         bool enabled,
         CancellationToken cancellationToken = default)
         => PostAsync<SnWallet>(
-            $"/wallet/wallets/{walletId:D}/public-id/{(enabled ? "enable" : "disable")}",
+            $"/stargate/wallets/{walletId:D}/public-id/{(enabled ? "enable" : "disable")}",
             cancellationToken);
 
     public Task<SnWalletStats> GetWalletStatsAsync(
@@ -1602,7 +1726,7 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(currency);
         period = Math.Clamp(period, 1, 366);
-        var path = $"/wallet/wallets/stats?period={period}&wallets={walletId:D}&currencies={Uri.EscapeDataString(currency.Trim())}";
+        var path = $"/stargate/wallets/stats?period={period}&wallets={walletId:D}&currencies={Uri.EscapeDataString(currency.Trim())}";
         return GetAsync<SnWalletStats>(path, cancellationToken);
     }
 
@@ -1616,7 +1740,7 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         take = take <= 0 ? 20 : take;
         offset = Math.Max(0, offset);
-        var path = $"/wallet/wallets/transactions?wallet={walletId:D}&offset={offset}&take={take}";
+        var path = $"/stargate/wallets/transactions?wallet={walletId:D}&offset={offset}&take={take}";
         if (!string.IsNullOrWhiteSpace(direction))
         {
             path += $"&direction={Uri.EscapeDataString(direction.Trim())}";
@@ -1637,7 +1761,7 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         ArgumentNullException.ThrowIfNull(request);
         return PostAsync<WalletTransferRequest, SnWalletTransaction>(
-            "/wallet/wallets/transfer",
+            "/stargate/wallets/transfer",
             request,
             cancellationToken);
     }
@@ -1646,27 +1770,27 @@ public sealed class SolarApiClient : ISolarApiClient
         Guid transactionId,
         CancellationToken cancellationToken = default)
         => GetAsync<SnWalletTransaction>(
-            $"/wallet/wallets/transactions/{transactionId:D}",
+            $"/stargate/wallets/transactions/{transactionId:D}",
             cancellationToken);
 
     public Task<SnWalletTransaction> ConfirmWalletTransactionAsync(
         Guid transactionId,
         CancellationToken cancellationToken = default)
         => PostAsync<SnWalletTransaction>(
-            $"/wallet/wallets/transactions/{transactionId:D}/confirm",
+            $"/stargate/wallets/transactions/{transactionId:D}/confirm",
             cancellationToken);
 
     public Task<SnWalletTransaction> RejectWalletTransactionAsync(
         Guid transactionId,
         CancellationToken cancellationToken = default)
         => PostAsync<SnWalletTransaction>(
-            $"/wallet/wallets/transactions/{transactionId:D}/reject",
+            $"/stargate/wallets/transactions/{transactionId:D}/reject",
             cancellationToken);
 
     public Task<SnStellarSubscriptionGroup> GetStellarSubscriptionGroupAsync(
         CancellationToken cancellationToken = default)
         => GetAsync<SnStellarSubscriptionGroup>(
-            "/wallet/subscriptions/groups/solian.stellar",
+            "/stargate/subscriptions/groups/solian.stellar",
             cancellationToken);
 
     public Task<SnStellarSubscription> CancelStellarSubscriptionAsync(
@@ -1675,7 +1799,7 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identifier);
         return PostAsync<SnStellarSubscription>(
-            $"/wallet/subscriptions/{Uri.EscapeDataString(identifier.Trim())}/cancel",
+            $"/stargate/subscriptions/{Uri.EscapeDataString(identifier.Trim())}/cancel",
             cancellationToken);
     }
 
@@ -3002,7 +3126,10 @@ public sealed class SolarApiClient : ISolarApiClient
         // This endpoint is permission-protected in some deployments, while
         // /passport/ip-check/geo remains anonymous. Return null so the home
         // card can display the location-only result rather than a false error.
-        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Unauthorized)
+        catch (SolarApiException ex) when (
+            ex.StatusCode is HttpStatusCode.NotFound
+                or HttpStatusCode.Unauthorized
+                or HttpStatusCode.Forbidden)
         {
             return null;
         }
@@ -3014,7 +3141,10 @@ public sealed class SolarApiClient : ISolarApiClient
         {
             return await GetAsync<GeoIpResponse>("/passport/ip-check/geo", cancellationToken).ConfigureAwait(false);
         }
-        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound)
+        catch (SolarApiException ex) when (
+            ex.StatusCode is HttpStatusCode.NotFound
+                or HttpStatusCode.Unauthorized
+                or HttpStatusCode.Forbidden)
         {
             return null;
         }
@@ -3306,7 +3436,7 @@ public sealed class SolarApiClient : ISolarApiClient
             try
             {
                 using var doc = JsonDocument.Parse(payload);
-                var root = doc.RootElement;
+                var root = doc.RootElement; if (root.ValueKind != JsonValueKind.Object) continue;
                 var ev = eventName ?? string.Empty;
 
                 if (ev is "message.delta" or "text.delta" or "content.delta")
@@ -3567,39 +3697,6 @@ public sealed class SolarApiClient : ISolarApiClient
     public Task DeleteFactorAsync(Guid factorId, CancellationToken cancellationToken = default)
         => DeleteAsync($"/stargate/factors/{factorId:D}", cancellationToken);
 
-    public async Task<string> StartPasskeyRegistrationAsync(CancellationToken cancellationToken = default)
-    {
-        // POST /stargate/factors/passkey/start → WebAuthn creation options JSON
-        return await GetStringViaPostAsync("/stargate/factors/passkey/start", cancellationToken).ConfigureAwait(false);
-    }
-
-    public Task CompletePasskeyRegistrationAsync(string credentialJson, CancellationToken cancellationToken = default)
-    {
-        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(credentialJson) ? "{}" : credentialJson);
-        return PostAsync("/stargate/factors/passkey/complete", doc.RootElement.Clone(), cancellationToken);
-    }
-
-    public async Task<string> StartPasskeyAuthenticationAsync(
-        Guid challengeId,
-        CancellationToken cancellationToken = default)
-    {
-        return await GetStringViaPostAsync(
-            $"/stargate/auth/challenge/{challengeId:D}/passkey/start",
-            cancellationToken).ConfigureAwait(false);
-    }
-
-    public Task<SnAuthChallenge> CompletePasskeyAuthenticationAsync(
-        Guid challengeId,
-        string credentialJson,
-        CancellationToken cancellationToken = default)
-    {
-        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(credentialJson) ? "{}" : credentialJson);
-        return PostAsync<JsonElement, SnAuthChallenge>(
-            $"/stargate/auth/challenge/{challengeId:D}/passkey/complete",
-            doc.RootElement.Clone(),
-            cancellationToken);
-    }
-
     public Task<QrGenerateResponse> GenerateQrLoginAsync(CancellationToken cancellationToken = default)
     {
         var body = new QrGenerateRequest
@@ -3693,70 +3790,6 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         ArgumentNullException.ThrowIfNull(request);
         return PostAsync<RecoveryRequest, TokenExchangeResponse>("/stargate/auth/recover", request, cancellationToken);
-    }
-
-    public Task<PasskeyLoginStartResponse> StartPasskeyLoginAsync(CancellationToken cancellationToken = default)
-    {
-        var body = new PasskeyLoginStartRequest
-        {
-            DeviceId = DeviceInfoHelper.GetDeviceId(),
-            DeviceName = DeviceInfoHelper.GetDeviceName(),
-            Platform = ClientPlatform.Windows,
-        };
-        return PostAsync<PasskeyLoginStartRequest, PasskeyLoginStartResponse>(
-            "/stargate/auth/passkey/start",
-            body,
-            cancellationToken);
-    }
-
-    public Task<SnAuthChallenge> CompletePasskeyLoginAsync(
-        Guid authChallengeId,
-        PasskeyAuthenticationCompleteRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        return PostAsync<PasskeyAuthenticationCompleteRequest, SnAuthChallenge>(
-            $"/stargate/auth/passkey/{authChallengeId:D}/complete",
-            request,
-            cancellationToken);
-    }
-
-    public async Task<string> StartPasskeyRegistrationWithDeviceAsync(CancellationToken cancellationToken = default)
-    {
-        var body = new PasskeyRegistrationStartRequest
-        {
-            DeviceId = DeviceInfoHelper.GetDeviceId(),
-            DeviceName = DeviceInfoHelper.GetDeviceName(),
-        };
-        using var response = await SendCoreAsync(
-            HttpMethod.Post,
-            "/stargate/factors/passkey/start",
-            JsonContent.Create(body, options: JsonDefaults.Options),
-            allowRefresh: true,
-            cancellationToken).ConfigureAwait(false);
-        await EnsureSuccessAsync(response).ConfigureAwait(false);
-        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    public Task CompletePasskeyRegistrationDetailedAsync(
-        PasskeyRegistrationCompleteRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        return PostAsync("/stargate/factors/passkey/complete", request, cancellationToken);
-    }
-
-    public string BuildSocialLoginUrl(string provider, string returnUrl, string deviceId)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
-        ArgumentException.ThrowIfNullOrWhiteSpace(returnUrl);
-        ArgumentException.ThrowIfNullOrWhiteSpace(deviceId);
-        var p = Uri.EscapeDataString(provider.Trim().ToLowerInvariant());
-        var q =
-            $"returnUrl={Uri.EscapeDataString(returnUrl)}"
-            + $"&deviceId={Uri.EscapeDataString(deviceId)}"
-            + "&flow=login";
-        return $"{BaseUrl.TrimEnd('/')}/stargate/auth/login/{p}?{q}";
     }
 
     // —— Sphere surveys ——
@@ -4080,18 +4113,6 @@ public sealed class SolarApiClient : ISolarApiClient
         return JsonListParser.ParseList<SnPost>(json);
     }
 
-    private async Task<string> GetStringViaPostAsync(string relativePath, CancellationToken cancellationToken)
-    {
-        using var response = await SendCoreAsync(
-            HttpMethod.Post,
-            relativePath,
-            content: null,
-            allowRefresh: true,
-            cancellationToken).ConfigureAwait(false);
-        await EnsureSuccessAsync(response).ConfigureAwait(false);
-        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-    }
-
     // —— Transport ——
 
     private async Task<HttpResponseMessage> SendCoreAsync(
@@ -4130,12 +4151,17 @@ public sealed class SolarApiClient : ISolarApiClient
         bool allowRefresh,
         CancellationToken cancellationToken)
     {
+        var sessionVersion = _session.Version;
         Exception? lastException = null;
         var didRefresh = false;
+        // Without a verified idempotency key contract, mutation requests must never
+        // be replayed after an ambiguous timeout, network failure or server error.
+        var canRetry = method == HttpMethod.Get || method == HttpMethod.Head || method == HttpMethod.Options;
 
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            _session.ThrowIfChanged(sessionVersion);
 
             var client = _httpClientFactory.CreateClient(HttpClientName);
             using var request = new HttpRequestMessage(method, NormalizePath(relativePath));
@@ -4144,7 +4170,20 @@ public sealed class SolarApiClient : ISolarApiClient
                 request.Content = contentFactory();
             }
 
-            await AttachBearerAsync(request, cancellationToken).ConfigureAwait(false);
+            if (allowRefresh)
+            {
+                await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    _session.ThrowIfChanged(sessionVersion);
+                    await AttachBearerAsync(request, cancellationToken).ConfigureAwait(false);
+                }
+                finally { _session.Mutex.Release(); }
+            }
+            else
+            {
+                await AttachBearerAsync(request, cancellationToken).ConfigureAwait(false);
+            }
             await MlsRequestHeaders
                 .AttachDeviceIdAsync(request, relativePath, _mlsDeviceIdProvider, cancellationToken)
                 .ConfigureAwait(false);
@@ -4155,11 +4194,17 @@ public sealed class SolarApiClient : ISolarApiClient
                     .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                     .ConfigureAwait(false);
 
-                // 401 → refresh once, then retry same attempt budget
-                if (response.StatusCode == HttpStatusCode.Unauthorized && allowRefresh && !didRefresh && !_refreshing)
+                if (sessionVersion != _session.Version)
                 {
                     response.Dispose();
-                    var refreshed = await TryRefreshAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+                    _session.ThrowIfChanged(sessionVersion);
+                }
+
+                // 401 → join the shared refresh, then retry with the new token.
+                if (response.StatusCode == HttpStatusCode.Unauthorized && allowRefresh && !didRefresh)
+                {
+                    response.Dispose();
+                    var refreshed = await TryRefreshAccessTokenAsync(request.Headers.Authorization?.Parameter, sessionVersion, cancellationToken).ConfigureAwait(false);
                     if (refreshed)
                     {
                         didRefresh = true;
@@ -4171,16 +4216,17 @@ public sealed class SolarApiClient : ISolarApiClient
                 }
 
                 // 429 → wait Retry-After
-                if (response.StatusCode == HttpStatusCode.TooManyRequests && attempt < MaxAttempts)
+                if (canRetry && response.StatusCode == HttpStatusCode.TooManyRequests && attempt < MaxAttempts)
                 {
                     var delay = GetRetryAfterDelay(response) ?? TimeSpan.FromSeconds(attempt);
+                    if (delay > TimeSpan.FromSeconds(30)) return response;
                     response.Dispose();
                     await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 
                 // 5xx → retry
-                if (IsServerError(response.StatusCode) && attempt < MaxAttempts)
+                if (canRetry && IsServerError(response.StatusCode) && attempt < MaxAttempts)
                 {
                     response.Dispose();
                     await DelayBeforeRetryAsync(attempt, cancellationToken).ConfigureAwait(false);
@@ -4193,10 +4239,10 @@ public sealed class SolarApiClient : ISolarApiClient
             {
                 throw;
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && sessionVersion == _session.Version && !_session.IsTransitioning)
             {
                 lastException = new SolarApiException("Request timed out.");
-                if (attempt >= MaxAttempts)
+                if (!canRetry || attempt >= MaxAttempts)
                 {
                     break;
                 }
@@ -4206,7 +4252,7 @@ public sealed class SolarApiClient : ISolarApiClient
             catch (HttpRequestException ex)
             {
                 lastException = new SolarApiException("Network error while calling Solar API.", inner: ex);
-                if (attempt >= MaxAttempts)
+                if (!canRetry || attempt >= MaxAttempts)
                 {
                     break;
                 }
@@ -4222,82 +4268,82 @@ public sealed class SolarApiClient : ISolarApiClient
     /// Refresh using vault refresh_token without re-entering 401 handling (allowRefresh=false).
     /// Does not log token values.
     /// </summary>
-    private async Task<bool> TryRefreshAccessTokenAsync(CancellationToken cancellationToken)
+    public async Task<TokenExchangeResponse> RefreshAccessTokenAsync(CancellationToken cancellationToken = default)
     {
-        await _refreshLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var version = _session.Version;
+        var access = _overrideBearer ?? await _tokenStorage.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+        return await RefreshAccessTokenCoreAsync(access, version, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryRefreshAccessTokenAsync(string? rejectedToken, long version, CancellationToken cancellationToken)
+    {
+        // Preserve network/5xx failures so AuthService does not mistake them for revoked credentials.
+        await RefreshAccessTokenCoreAsync(rejectedToken, version, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task<TokenExchangeResponse> RefreshAccessTokenCoreAsync(string? rejectedToken, long version, CancellationToken cancellationToken)
+    {
+        // Only refresh callers wait across network I/O. Normal requests and logout
+        // need the session mutex only while reading or committing credentials.
+        await _refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_refreshing)
-            {
-                return false;
-            }
-
-            _refreshing = true;
-            var refresh = await _tokenStorage.GetRefreshTokenAsync(cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(refresh))
-            {
-                return false;
-            }
-
-            var body = new TokenExchangeRequest
-            {
-                GrantType = "refresh_token",
-                RefreshToken = refresh,
-            };
-
+            string? refresh;
+            await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                TokenExchangeResponse tokens;
-                try
+                _session.ThrowIfChanged(version);
+                var current = _overrideBearer ?? await _tokenStorage.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+                refresh = await _tokenStorage.GetRefreshTokenAsync(cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(current) && current != rejectedToken)
                 {
-                    using var response = await SendCoreAsync(
-                            HttpMethod.Post,
-                            "/stargate/auth/refresh",
-                            JsonContent.Create(body, options: JsonDefaults.Options),
-                            allowRefresh: false,
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                    await EnsureSuccessAsync(response).ConfigureAwait(false);
-                    tokens = await ReadResponseAsync<TokenExchangeResponse>(response, cancellationToken).ConfigureAwait(false);
+                    var expiry = await _tokenStorage.GetAccessTokenExpiresAtAsync(cancellationToken).ConfigureAwait(false);
+                    return new TokenExchangeResponse
+                    {
+                        Token = current, RefreshToken = refresh,
+                        ExpiresIn = expiry is { } at ? Math.Max(0, (int)(at - DateTimeOffset.UtcNow).TotalSeconds) : 0,
+                    };
                 }
-                catch (SolarApiException)
-                {
-                    using var response = await SendCoreAsync(
-                            HttpMethod.Post,
-                            "/stargate/auth/token",
-                            JsonContent.Create(body, options: JsonDefaults.Options),
-                            allowRefresh: false,
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                    await EnsureSuccessAsync(response).ConfigureAwait(false);
-                    tokens = await ReadResponseAsync<TokenExchangeResponse>(response, cancellationToken).ConfigureAwait(false);
-                }
-
-                if (string.IsNullOrWhiteSpace(tokens.Token))
-                {
-                    return false;
-                }
-
-                DateTimeOffset? expiresAt = tokens.ExpiresIn > 0
-                    ? DateTimeOffset.UtcNow.AddSeconds(tokens.ExpiresIn)
-                    : null;
-
-                await _tokenStorage
-                    .SaveTokensAsync(tokens.Token, tokens.RefreshToken ?? refresh, expiresAt, cancellationToken)
-                    .ConfigureAwait(false);
-                _overrideBearer = tokens.Token;
-                return true;
             }
-            catch (SolarApiException)
+            finally { _session.Mutex.Release(); }
+            if (string.IsNullOrWhiteSpace(refresh))
+                throw new SolarApiException("没有可用的 refresh_token，请重新登录。", HttpStatusCode.Unauthorized);
+
+            var body = new TokenExchangeRequest { GrantType = "refresh_token", RefreshToken = refresh };
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            TokenExchangeResponse tokens;
+            try
             {
-                return false;
+                tokens = await ExchangeRefreshAsync("/stargate/auth/refresh", body, timeout.Token).ConfigureAwait(false);
             }
+            catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+            {
+                _session.ThrowIfChanged(version);
+                tokens = await ExchangeRefreshAsync("/stargate/auth/token", body, timeout.Token).ConfigureAwait(false);
+            }
+            if (string.IsNullOrWhiteSpace(tokens.Token))
+                throw new SolarApiException("令牌刷新返回了空的 access token。");
+            await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                _session.ThrowIfChanged(version);
+                DateTimeOffset? expiresAt = tokens.ExpiresIn > 0 ? DateTimeOffset.UtcNow.AddSeconds(tokens.ExpiresIn) : null;
+                await _tokenStorage.SaveTokensAsync(tokens.Token, tokens.RefreshToken ?? refresh, expiresAt, cancellationToken).ConfigureAwait(false);
+                _overrideBearer = tokens.Token;
+                return tokens;
+            }
+            finally { _session.Mutex.Release(); }
         }
-        finally
-        {
-            _refreshing = false;
-            _refreshLock.Release();
-        }
+        finally { _refreshGate.Release(); }
+    }
+    private async Task<TokenExchangeResponse> ExchangeRefreshAsync(string path, TokenExchangeRequest body, CancellationToken cancellationToken)
+    {
+        using var response = await SendCoreAsync(HttpMethod.Post, path,
+            JsonContent.Create(body, options: JsonDefaults.Options), allowRefresh: false, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(response).ConfigureAwait(false);
+        return await ReadResponseAsync<TokenExchangeResponse>(response, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task AttachBearerAsync(HttpRequestMessage request, CancellationToken cancellationToken)

@@ -95,6 +95,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
             await RefillKeyPackagesLockedAsync(context, force: context.IsNewIdentity, cancellationToken).ConfigureAwait(false);
             await ProcessPendingLockedAsync(context, cancellationToken).ConfigureAwait(false);
             var groupBytes = Encoding.UTF8.GetBytes(groupId);
+            ThrowIfGroupBlocked(context, groupId);
             if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false))
             {
                 await BootstrapOrRecoverLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
@@ -123,6 +124,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
             var context = await EnsureContextLockedAsync(cancellationToken).ConfigureAwait(false);
             await ProcessPendingLockedAsync(context, cancellationToken).ConfigureAwait(false);
             var groupBytes = Encoding.UTF8.GetBytes(groupId);
+            ThrowIfGroupBlocked(context, groupId);
             if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false))
             {
                 await BootstrapOrRecoverLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
@@ -187,7 +189,9 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         {
             if (message.Id != Guid.Empty && _processedMessages.Contains(message.Id)) return !string.IsNullOrEmpty(message.Content);
             var context = await EnsureContextLockedAsync(cancellationToken).ConfigureAwait(false);
-            await ProcessPendingLockedAsync(context, cancellationToken).ConfigureAwait(false);
+            if (DateTimeOffset.UtcNow - context.LastPendingPoll > TimeSpan.FromSeconds(2))
+                await ProcessPendingLockedAsync(context, cancellationToken).ConfigureAwait(false);
+            ThrowIfGroupBlocked(context, groupId);
             var groupBytes = Encoding.UTF8.GetBytes(groupId);
             if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false)) return false;
 
@@ -260,15 +264,27 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         var stored = await _secureStore.LoadAsync(accountId, cancellationToken).ConfigureAwait(false);
         var isNew = stored is null;
         var databaseKey = stored?.DatabaseKey ?? RandomNumberGenerator.GetBytes(32);
-        var engine = await MlsNativeEngine.OpenAsync(_secureStore.GetDatabasePath(accountId), databaseKey, cancellationToken).ConfigureAwait(false);
-        if (stored is null)
+        IMlsNativeEngine? engine = null;
+        try
         {
-            var identity = await engine.GenerateIdentityAsync(cancellationToken).ConfigureAwait(false);
-            stored = new MlsSecureIdentity(databaseKey, identity.Signer, identity.PublicKey);
-            await _secureStore.SaveAsync(accountId, stored, cancellationToken).ConfigureAwait(false);
+            var journal = new MlsEnvelopeJournal(Path.Combine(Path.GetDirectoryName(_secureStore.GetDatabasePath(accountId))!, "envelope-receipts.json"));
+            engine = await MlsNativeEngine.OpenAsync(_secureStore.GetDatabasePath(accountId), databaseKey, cancellationToken).ConfigureAwait(false);
+            if (stored is null)
+            {
+                var identity = await engine.GenerateIdentityAsync(cancellationToken).ConfigureAwait(false);
+                stored = new MlsSecureIdentity(databaseKey, identity.Signer, identity.PublicKey);
+                await _secureStore.SaveAsync(accountId, stored, cancellationToken).ConfigureAwait(false);
+            }
+            _context = new Context(accountId, stored, engine, isNew, journal);
+            return _context;
         }
-        _context = new Context(accountId, stored, engine, isNew);
-        return _context;
+        catch
+        {
+            if (engine is not null) await engine.DisposeAsync().ConfigureAwait(false);
+            if (stored is not null) ZeroIdentity(stored);
+            else CryptographicOperations.ZeroMemory(databaseKey);
+            throw;
+        }
     }
 
     private async Task RefillKeyPackagesLockedAsync(Context context, bool force, CancellationToken cancellationToken)
@@ -383,39 +399,72 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
     {
         var pending = await _api.GetPendingMlsEnvelopesAsync(500, cancellationToken).ConfigureAwait(false);
         var applied = 0;
+        var blockedGroups = new HashSet<string>(StringComparer.Ordinal);
         foreach (var envelope in pending.OrderBy(x => x.Sequence))
         {
-            if (envelope.Id == Guid.Empty || string.IsNullOrWhiteSpace(envelope.GroupId) || envelope.Ciphertext is not { Length: > 0 }) continue;
+            if (string.IsNullOrWhiteSpace(envelope.GroupId)) continue;
+            if (blockedGroups.Contains(envelope.GroupId)) continue;
+            if (envelope.Id == Guid.Empty || envelope.Ciphertext is not { Length: > 0 })
+            {
+                blockedGroups.Add(envelope.GroupId);
+                continue;
+            }
             try
             {
                 var groupBytes = Encoding.UTF8.GetBytes(envelope.GroupId);
+                if (context.Journal.IsUncertain(envelope.Id))
+                    throw new MlsClientException("MLS 信封在状态更新期间中断，需要群组恢复；未重复执行或确认。", recoverable: true);
+                if (!context.Journal.IsApplied(envelope.Id))
+                {
+                    if (envelope.Type is not (4 or 5 or 7))
+                    {
+                        blockedGroups.Add(envelope.GroupId);
+                        continue;
+                    }
+                    context.Journal.Mark(envelope.Id, applied: false);
                 switch (envelope.Type)
                 {
                     case 5:
                         await context.Engine.JoinWelcomeAsync(context.Identity.Signer, envelope.Ciphertext, null, cancellationToken).ConfigureAwait(false);
-                        var epoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
-                        var deviceId = await _deviceIds.GetDeviceIdAsync(cancellationToken).ConfigureAwait(false);
-                        await _api.AddMlsDeviceMembershipAsync(deviceId, new AddMlsDeviceMembershipBody { GroupId = envelope.GroupId, Epoch = epoch }, cancellationToken).ConfigureAwait(false);
-                        await PublishGroupInfoLockedAsync(context, envelope.GroupId, cancellationToken).ConfigureAwait(false);
                         break;
                     case 4:
                     case 7:
                         await context.Engine.ProcessAsync(groupBytes, envelope.Ciphertext, cancellationToken).ConfigureAwait(false);
-                        await PublishGroupInfoLockedAsync(context, envelope.GroupId, cancellationToken).ConfigureAwait(false);
                         break;
                     default:
                         continue;
                 }
+                    context.Journal.Mark(envelope.Id, applied: true);
+                }
+                if (envelope.Type == 5)
+                {
+                    var epoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
+                    var deviceId = await _deviceIds.GetDeviceIdAsync(cancellationToken).ConfigureAwait(false);
+                    await _api.AddMlsDeviceMembershipAsync(deviceId, new AddMlsDeviceMembershipBody { GroupId = envelope.GroupId, Epoch = epoch }, cancellationToken).ConfigureAwait(false);
+                }
+                await PublishGroupInfoLockedAsync(context, envelope.GroupId, cancellationToken).ConfigureAwait(false);
                 await _api.AckMlsEnvelopeAsync(envelope.Id, cancellationToken).ConfigureAwait(false);
+                context.Journal.Remove(envelope.Id);
                 applied++;
             }
-            catch (Exception ex) when (ex is MlsNativeException or SolarApiException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is MlsNativeException or MlsClientException or SolarApiException
+                or System.Net.Http.HttpRequestException or OperationCanceledException or IOException)
             {
-                // Ordered state transitions are intentionally left unacknowledged for retry.
-                break;
+                // Preserve ordering inside this group without starving other groups.
+                blockedGroups.Add(envelope.GroupId);
+                System.Diagnostics.Debug.WriteLine($"[MLS] pending group blocked: {ex.GetType().Name}");
             }
         }
+        context.LastPendingPoll = DateTimeOffset.UtcNow;
+        context.BlockedGroups = blockedGroups;
         return applied;
+    }
+
+    private static void ThrowIfGroupBlocked(Context context, string groupId)
+    {
+        if (context.BlockedGroups.Contains(groupId))
+            throw new MlsClientException("此群组的 MLS 状态尚未同步完成，请稍后重试或在加密设置中恢复。", recoverable: true);
     }
 
     private async Task PublishGroupInfoLockedAsync(Context context, string groupId, CancellationToken cancellationToken)
@@ -451,12 +500,16 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
 
     private static void ApplyPlaintextEnvelope(SnChatMessage message, byte[] plaintext)
     {
+        try
+        {
         using var document = JsonDocument.Parse(plaintext);
         var root = document.RootElement;
         if (root.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String) message.Content = content.GetString();
         if (root.TryGetProperty("client_message_id", out var client) && client.ValueKind == JsonValueKind.String) message.ClientMessageId ??= client.GetString();
-        if (root.TryGetProperty("replied_message_id", out var replied) && Guid.TryParse(replied.GetString(), out var repliedId)) message.RepliedMessageId ??= repliedId;
-        if (root.TryGetProperty("forwarded_message_id", out var forwarded) && Guid.TryParse(forwarded.GetString(), out var forwardedId)) message.ForwardedMessageId ??= forwardedId;
+        if (root.TryGetProperty("replied_message_id", out var replied) && replied.ValueKind == JsonValueKind.String && Guid.TryParse(replied.GetString(), out var repliedId)) message.RepliedMessageId ??= repliedId;
+        if (root.TryGetProperty("forwarded_message_id", out var forwarded) && forwarded.ValueKind == JsonValueKind.String && Guid.TryParse(forwarded.GetString(), out var forwardedId)) message.ForwardedMessageId ??= forwardedId;
+        }
+        finally { CryptographicOperations.ZeroMemory(plaintext); }
     }
 
     private static void ZeroIdentity(MlsSecureIdentity identity)
@@ -480,19 +533,23 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
     {
         if (_context is not null)
         {
-            await _context.Engine.DisposeAsync().ConfigureAwait(false);
-            ZeroIdentity(_context.Identity);
+            var context = _context;
             _context = null;
+            try { await context.Engine.DisposeAsync().ConfigureAwait(false); }
+            finally { ZeroIdentity(context.Identity); }
         }
         _processedMessages.Clear();
     }
 
-    private sealed class Context(Guid accountId, MlsSecureIdentity identity, IMlsNativeEngine engine, bool isNewIdentity)
+    private sealed class Context(Guid accountId, MlsSecureIdentity identity, IMlsNativeEngine engine, bool isNewIdentity, MlsEnvelopeJournal journal)
     {
         public Guid AccountId { get; } = accountId;
         public MlsSecureIdentity Identity { get; } = identity;
         public IMlsNativeEngine Engine { get; } = engine;
         public bool IsNewIdentity { get; set; } = isNewIdentity;
+        public MlsEnvelopeJournal Journal { get; } = journal;
+        public DateTimeOffset LastPendingPoll { get; set; }
+        public HashSet<string> BlockedGroups { get; set; } = new(StringComparer.Ordinal);
     }
 }
 

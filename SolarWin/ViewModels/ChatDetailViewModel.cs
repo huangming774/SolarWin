@@ -79,6 +79,9 @@ public partial class ChatDetailViewModel : ObservableObject
     private bool _requiresUnavailableMlsState;
     private bool _mlsReady;
     private SnChatRoom? _room;
+    private CancellationTokenSource? _typingCts;
+    private CancellationTokenSource? _presenceCts;
+    private readonly Dictionary<Guid, string> _typingNames = [];
 
     // Stored delegates so transient VMs can detach from singleton services (see Unhook).
     private readonly EventHandler _callStateHandler;
@@ -146,6 +149,37 @@ public partial class ChatDetailViewModel : ObservableObject
     public ObservableCollection<ChatBotCommandItem> BotCommands { get; } = [];
 
     public ObservableCollection<ChatMemberItemViewModel> Members { get; } = [];
+
+    public ObservableCollection<ThreadReplyItemViewModel> ThreadReplies { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ThreadPanelVisibility))]
+    public partial bool IsThreadPanelOpen { get; set; }
+
+    [ObservableProperty]
+    public partial string ThreadTitle { get; set; } = "消息线程";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSendThreadReply))]
+    public partial string ThreadDraft { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string ThreadStatusText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSendThreadReply))]
+    public partial bool IsThreadBusy { get; set; }
+
+    [ObservableProperty]
+    public partial string ReadReceiptStatusText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string TypingStatusText { get; set; } = string.Empty;
+
+    private SnChatMessage? _threadRoot;
+
+    public bool CanSendThreadReply =>
+        !IsThreadBusy && !string.IsNullOrWhiteSpace(ThreadDraft) && _threadRoot is not null;
 
     public ObservableCollection<CallParticipantItemViewModel> CallParticipants { get; } = [];
 
@@ -407,7 +441,12 @@ public partial class ChatDetailViewModel : ObservableObject
     public Microsoft.UI.Xaml.Visibility CallPanelVisibility =>
         IsCallPanelOpen ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
+    public Microsoft.UI.Xaml.Visibility ThreadPanelVisibility =>
+        IsThreadPanelOpen ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+
     public event EventHandler? ScrollToBottomRequested;
+    public event EventHandler? IncomingMessageScrollRequested;
+    public event EventHandler? OlderMessagesInserting;
     public event EventHandler? OlderMessagesLoaded;
     public event EventHandler<MessageAttachmentViewModel>? OpenImageRequested;
 
@@ -454,6 +493,14 @@ public partial class ChatDetailViewModel : ObservableObject
         CallParticipants.Clear();
         IsMembersPanelOpen = false;
         IsCallPanelOpen = false;
+        IsThreadPanelOpen = false;
+        _threadRoot = null;
+        ThreadReplies.Clear();
+        ThreadDraft = string.Empty;
+        ThreadStatusText = string.Empty;
+        ReadReceiptStatusText = string.Empty;
+        TypingStatusText = string.Empty;
+        _typingNames.Clear();
         _activeCall = null;
         _ = HangUpInternalAsync(showToast: false);
         CallStatusText = "未加入通话";
@@ -528,6 +575,98 @@ public partial class ChatDetailViewModel : ObservableObject
     {
         UpdateCanSend();
         _ = RefreshSuggestionsAsync(value);
+        _ = SendTypingIndicatorAsync(value);
+    }
+
+    private async Task SendTypingIndicatorAsync(string value)
+    {
+        if (RoomId == Guid.Empty || _ws.State != ChatWsConnectionState.Connected)
+        {
+            return;
+        }
+
+        try
+        {
+            await _ws.TrySendPacketAsync(
+                "messages.typing",
+                new
+                {
+                    chat_room_id = RoomId,
+                    ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    type = string.IsNullOrWhiteSpace(value) ? "typing" : "typing",
+                },
+                "DysonNetwork.Messager").ConfigureAwait(false);
+        }
+        catch
+        {
+            // Typing is transient and must never affect message composition.
+        }
+    }
+
+    private void ApplyTypingPacket(System.Text.Json.JsonElement data)
+    {
+        if (!data.TryGetProperty("room_id", out var room)
+            && !data.TryGetProperty("chat_room_id", out room))
+        {
+            return;
+        }
+
+        if (!Guid.TryParse(room.GetString(), out var roomId) || roomId != RoomId)
+        {
+            return;
+        }
+
+        var senderId = Guid.Empty;
+        if (data.TryGetProperty("sender_id", out var sender) && sender.ValueKind == System.Text.Json.JsonValueKind.String)
+        {
+            Guid.TryParse(sender.GetString(), out senderId);
+        }
+
+        var name = data.TryGetProperty("sender", out var senderObject)
+            && senderObject.ValueKind == System.Text.Json.JsonValueKind.Object
+            && senderObject.TryGetProperty("nick", out var nick)
+            ? nick.GetString()
+            : null;
+        if (string.IsNullOrWhiteSpace(name) && senderId != Guid.Empty)
+        {
+            name = Members.FirstOrDefault(x => x.AccountId == senderId)?.DisplayName;
+        }
+
+        name ??= "有人";
+        if (senderId != Guid.Empty)
+        {
+            _typingNames[senderId] = name;
+        }
+        else
+        {
+            _typingNames[Guid.NewGuid()] = name;
+        }
+
+        var names = _typingNames.Values.Distinct(StringComparer.Ordinal).ToList();
+        TypingStatusText = names.Count switch
+        {
+            0 => string.Empty,
+            1 => $"{names[0]} 正在输入…",
+            _ => $"{names[0]} 等 {names.Count} 人正在输入…",
+        };
+
+        _typingCts?.Cancel();
+        _typingCts?.Dispose();
+        _typingCts = new CancellationTokenSource();
+        var token = _typingCts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
+                await RunOnUiAsync(() =>
+                {
+                    _typingNames.Clear();
+                    TypingStatusText = string.Empty;
+                }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+        });
     }
 
     partial void OnIsSendingChanged(bool value) => UpdateCanSend();
@@ -1385,6 +1524,7 @@ public partial class ChatDetailViewModel : ObservableObject
             }).ConfigureAwait(false);
         }
 
+        List<SnChatMember>? presenceMembers = null;
         try
         {
             var online = await _api.GetOnlineMembersAsync(roomId, cancellationToken).ConfigureAwait(false);
@@ -1394,8 +1534,35 @@ public partial class ChatDetailViewModel : ObservableObject
             }
 
             var text = online.OnlineCount > 0
-                ? $"在线 {online.OnlineCount}"
-                : "在线 —";
+                ? $"在线 {online.OnlineCount} 人"
+                : "无人在线";
+
+            if (_room?.Type == ChatRoomType.Direct)
+            {
+                try
+                {
+                    presenceMembers = await _api.GetChatMembersAsync(roomId, cancellationToken).ConfigureAwait(false);
+                    var me = _authService.CurrentAccount?.Id;
+                    var peerIds = presenceMembers
+                        .Where(member => me is null || member.AccountId != me.Value)
+                        .Select(member => member.AccountId)
+                        .Where(id => id != Guid.Empty)
+                        .ToHashSet();
+                    var peerOnline = online.OnlineAccounts is { Count: > 0 }
+                        && online.OnlineAccounts.Any(account => peerIds.Contains(account.Id));
+                    text = peerIds.Count == 0
+                        ? (online.OnlineCount > 0 ? "对方在线" : "对方离线")
+                        : (peerOnline ? "对方在线" : "对方离线");
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    text = online.OnlineCount > 0 ? "对方在线" : "对方离线";
+                }
+            }
             await RunOnUiAsync(() =>
             {
                 if (!IsStaleLoad(generation, roomId, cancellationToken))
@@ -1421,7 +1588,8 @@ public partial class ChatDetailViewModel : ObservableObject
 
         try
         {
-            var members = await _api.GetChatMembersAsync(roomId, cancellationToken).ConfigureAwait(false);
+            var members = presenceMembers
+                ?? await _api.GetChatMembersAsync(roomId, cancellationToken).ConfigureAwait(false);
             if (IsStaleLoad(generation, roomId, cancellationToken))
             {
                 return;
@@ -1726,6 +1894,104 @@ public partial class ChatDetailViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private async Task OpenThreadAsync(MessageItemViewModel? item)
+    {
+        if (item is null || item.MessageId == Guid.Empty || RoomId == Guid.Empty)
+        {
+            _toast.Show("该消息尚未同步，暂时无法打开线程");
+            return;
+        }
+
+        IsThreadPanelOpen = true;
+        _threadRoot = item.Message;
+        ThreadTitle = $"线程 · {TruncatePreview(item.Content)}";
+        ThreadReplies.Clear();
+        ThreadStatusText = "正在加载线程…";
+        IsThreadBusy = true;
+        try
+        {
+            var response = await _api.GetChatThreadAsync(RoomId, item.MessageId).ConfigureAwait(true);
+            _threadRoot = response.Root ?? item.Message;
+            foreach (var node in response.Replies ?? [])
+            {
+                if (node.Message is not null)
+                {
+                    ThreadReplies.Add(new ThreadReplyItemViewModel(
+                        node.Message, node.Depth, _authService.CurrentAccount?.Id));
+                }
+            }
+
+            ThreadStatusText = ThreadReplies.Count == 0 ? "还没有线程回复" : $"{ThreadReplies.Count} 条线程回复";
+        }
+        catch (SolarApiException ex)
+        {
+            ThreadStatusText = $"线程加载失败：{ex.ApiMessage ?? ex.Message}";
+        }
+        finally
+        {
+            IsThreadBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void CloseThread()
+    {
+        IsThreadPanelOpen = false;
+        _threadRoot = null;
+        ThreadReplies.Clear();
+        ThreadDraft = string.Empty;
+    }
+
+    [RelayCommand]
+    private async Task SendThreadReplyAsync()
+    {
+        var root = _threadRoot;
+        var content = ThreadDraft?.Trim();
+        if (root is null || root.Id == Guid.Empty || RoomId == Guid.Empty || string.IsNullOrWhiteSpace(content))
+        {
+            return;
+        }
+
+        if (RejectPlaintextSendWhenEncrypted(mlsSupported: true))
+        {
+            return;
+        }
+
+        try
+        {
+            IsThreadBusy = true;
+            await _api.SendMessageAsync(RoomId.ToString("D"), new SendMessageRequest
+            {
+                Content = content,
+                ClientMessageId = Guid.NewGuid().ToString("N"),
+                Nonce = Guid.NewGuid().ToString("N")[..16],
+                ThreadId = root.Id,
+                IsThreadRoot = false,
+            }).ConfigureAwait(true);
+            ThreadDraft = string.Empty;
+            var response = await _api.GetChatThreadAsync(RoomId, root.Id).ConfigureAwait(true);
+            ThreadReplies.Clear();
+            foreach (var node in response.Replies ?? [])
+            {
+                if (node.Message is not null)
+                {
+                    ThreadReplies.Add(new ThreadReplyItemViewModel(
+                        node.Message, node.Depth, _authService.CurrentAccount?.Id));
+                }
+            }
+            ThreadStatusText = $"{ThreadReplies.Count} 条线程回复";
+        }
+        catch (SolarApiException ex)
+        {
+            ThreadStatusText = $"发送失败：{ex.ApiMessage ?? ex.Message}";
+        }
+        finally
+        {
+            IsThreadBusy = false;
+        }
+    }
+
+    [RelayCommand]
     private async Task RefreshMembersAsync()
     {
         if (RoomId == Guid.Empty)
@@ -1769,6 +2035,8 @@ public partial class ChatDetailViewModel : ObservableObject
                 MembersSummaryText = $"成员 {Members.Count}";
             }).ConfigureAwait(false);
 
+            _ = RefreshMemberPresenceAsync(list, CancellationToken.None);
+
             try
             {
                 var me = await _api.GetMyChatMembershipAsync(roomId).ConfigureAwait(false);
@@ -1809,6 +2077,44 @@ public partial class ChatDetailViewModel : ObservableObject
         {
             Members.Add(item);
         }
+    }
+
+    private async Task RefreshMemberPresenceAsync(
+        IReadOnlyList<SnChatMember> members,
+        CancellationToken cancellationToken)
+    {
+        var accountIds = members
+            .Select(member => member.AccountId)
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .Take(24)
+            .ToList();
+
+        var results = await Task.WhenAll(accountIds.Select(async accountId =>
+        {
+            try
+            {
+                var status = await _api.GetAccountStatusAsync(
+                    members.First(member => member.AccountId == accountId).Username
+                    ?? members.First(member => member.AccountId == accountId).Account?.Name
+                    ?? string.Empty,
+                    cancellationToken).ConfigureAwait(false);
+                return (accountId, status, online: status?.IsOnline == true);
+            }
+            catch
+            {
+                return (accountId, status: (SnAccountStatus?)null, online: false);
+            }
+        })).ConfigureAwait(false);
+
+        await RunOnUiAsync(() =>
+        {
+            foreach (var (accountId, status, online) in results)
+            {
+                Members.FirstOrDefault(member => member.AccountId == accountId)
+                    ?.ApplyPresence(online, status);
+            }
+        }).ConfigureAwait(false);
     }
 
     [RelayCommand]
@@ -2688,6 +2994,34 @@ public partial class ChatDetailViewModel : ObservableObject
                 return;
             }
 
+            if (string.Equals(packet.Type, "messages.read", StringComparison.OrdinalIgnoreCase))
+            {
+                if (packet.Data is { } receiptData
+                    && receiptData.ValueKind == System.Text.Json.JsonValueKind.Object)
+                {
+                    var receipt = System.Text.Json.JsonSerializer.Deserialize<ChatReadReceipt>(
+                        receiptData.GetRawText(), JsonDefaults.Options);
+                    if (receipt?.ChatRoomId == RoomId
+                        && receipt.AccountId != _authService.CurrentAccount?.Id)
+                    {
+                        var member = Members.FirstOrDefault(x => x.AccountId == receipt.AccountId);
+                        ReadReceiptStatusText = member is null ? "有人已读" : $"{member.DisplayName} 已读";
+                    }
+                }
+
+                return;
+            }
+
+            if (string.Equals(packet.Type, "messages.typing", StringComparison.OrdinalIgnoreCase))
+            {
+                if (packet.Data is { } typingData && typingData.ValueKind == System.Text.Json.JsonValueKind.Object)
+                {
+                    ApplyTypingPacket(typingData);
+                }
+
+                return;
+            }
+
             if (packet.Data is not { } data || data.ValueKind != System.Text.Json.JsonValueKind.Object)
             {
                 // still trigger a soft sync
@@ -2744,7 +3078,7 @@ public partial class ChatDetailViewModel : ObservableObject
 
                 if (AddMessageInternal(msg, append: true))
                 {
-                    ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
+                    IncomingMessageScrollRequested?.Invoke(this, EventArgs.Empty);
                     _ = LoadMediaAsync();
                 }
             }
@@ -2796,7 +3130,7 @@ public partial class ChatDetailViewModel : ObservableObject
             }
             if (AddMessageInternal(message, append: true))
             {
-                ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
+                IncomingMessageScrollRequested?.Invoke(this, EventArgs.Empty);
                 _ = LoadMediaAsync();
             }
         }).ConfigureAwait(false);
@@ -3376,6 +3710,9 @@ public partial class ChatDetailViewModel : ObservableObject
 
     private async Task RefreshSuggestionsAsync(string? draft)
     {
+        _suggestCts?.Cancel();
+        _suggestCts?.Dispose();
+        _suggestCts = null;
         var raw = draft ?? string.Empty;
         var text = raw.Trim();
         if (RoomId == Guid.Empty || text.Length == 0)
@@ -3386,7 +3723,6 @@ public partial class ChatDetailViewModel : ObservableObject
             return;
         }
 
-        _suggestCts?.Cancel();
         _suggestCts = new CancellationTokenSource();
         var token = _suggestCts.Token;
 
@@ -3559,6 +3895,7 @@ public partial class ChatDetailViewModel : ObservableObject
         }
 
         _markedRead = true;
+        _ = _ws.TrySendReadReceiptAsync(RoomId);
         try
         {
             await _chatList.MarkRoomReadAsync(RoomId).ConfigureAwait(true);
@@ -3723,6 +4060,7 @@ public partial class ChatDetailViewModel : ObservableObject
 
                 if (fresh.Count > 0)
                 {
+                    OlderMessagesInserting?.Invoke(this, EventArgs.Empty);
                     Messages.InsertRange(0, fresh);
                     paintedAny = true;
                     RefreshOldestLoadedCursor();
@@ -4129,7 +4467,50 @@ public partial class ChatDetailViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is SolarApiException or MlsClientException or MlsNativeException)
         {
-            RemovePendingEcho(clientMessageId);
+            var failed = Messages.FirstOrDefault(item =>
+                string.Equals(item.Message.ClientMessageId, clientMessageId, StringComparison.Ordinal));
+            failed?.MarkSendFailed();
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsSending = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task RetryMessageAsync(MessageItemViewModel? item)
+    {
+        if (item is null || item.Message.Id != Guid.Empty || IsSending || RoomId == Guid.Empty)
+        {
+            return;
+        }
+
+        var attachmentIds = item.Message.Attachments?
+            .Select(attachment => attachment.Id)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id!)
+            .ToList();
+
+        item.MarkSendRetrying();
+        try
+        {
+            IsSending = true;
+            await _api.SendMessageAsync(RoomId.ToString("D"), new SendMessageRequest
+            {
+                Content = item.Message.Content,
+                ClientMessageId = item.Message.ClientMessageId,
+                Nonce = item.Message.Nonce ?? Guid.NewGuid().ToString("N")[..16],
+                RepliedMessageId = item.Message.RepliedMessageId,
+                ThreadId = item.Message.ThreadId,
+                AttachmentsId = attachmentIds is { Count: > 0 } ? attachmentIds : null,
+            }).ConfigureAwait(true);
+            item.MarkDelivered();
+            _ = ReconcileAfterSendAsync();
+        }
+        catch (Exception ex) when (ex is SolarApiException or MlsClientException or MlsNativeException)
+        {
+            item.MarkSendFailed();
             ErrorMessage = ex.Message;
         }
         finally
@@ -4315,6 +4696,7 @@ public partial class ChatDetailViewModel : ObservableObject
     public void StartPolling()
     {
         _realtimeSyncActive = true;
+        EnsurePresencePolling();
         if (_ws.State == ChatWsConnectionState.Connected)
         {
             StopFallbackPolling();
@@ -4330,6 +4712,7 @@ public partial class ChatDetailViewModel : ObservableObject
     public void StopPolling()
     {
         _realtimeSyncActive = false;
+        StopPresencePolling();
         // Leaving conversation → allow notifications for this room again
         if (_messageNotifier.ActiveRoomId == RoomId)
         {
@@ -4359,6 +4742,99 @@ public partial class ChatDetailViewModel : ObservableObject
         _suggestCts?.Cancel();
 
         StopFallbackPolling();
+    }
+
+    private void EnsurePresencePolling()
+    {
+        if (!_realtimeSyncActive || RoomId == Guid.Empty || _presenceCts is not null)
+        {
+            return;
+        }
+
+        _presenceCts = new CancellationTokenSource();
+        _ = PresencePollingLoopAsync(_presenceCts.Token);
+    }
+
+    private void StopPresencePolling()
+    {
+        var cts = Interlocked.Exchange(ref _presenceCts, null);
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        cts.Dispose();
+    }
+
+    private async Task PresencePollingLoopAsync(CancellationToken cancellationToken)
+    {
+        // Refresh once immediately, then keep the title/member presence current
+        // while the detail page remains open.
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await RefreshOnlineStatusAsync(cancellationToken).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    private async Task RefreshOnlineStatusAsync(CancellationToken cancellationToken)
+    {
+        var roomId = RoomId;
+        if (roomId == Guid.Empty)
+        {
+            return;
+        }
+
+        var online = await _api.GetOnlineMembersAsync(roomId, cancellationToken).ConfigureAwait(false);
+        var text = online.OnlineCount > 0 ? $"在线 {online.OnlineCount} 人" : "无人在线";
+        if (_room?.Type == ChatRoomType.Direct)
+        {
+            var me = _authService.CurrentAccount?.Id;
+            var peerIds = Members
+                .Where(member => me is null || member.AccountId != me.Value)
+                .Select(member => member.AccountId)
+                .Where(id => id != Guid.Empty)
+                .ToHashSet();
+            var peerOnline = online.OnlineAccounts is { Count: > 0 }
+                && online.OnlineAccounts.Any(account => peerIds.Contains(account.Id));
+            text = peerIds.Count == 0
+                ? (online.OnlineCount > 0 ? "对方在线" : "对方离线")
+                : (peerOnline ? "对方在线" : "对方离线");
+        }
+
+        await RunOnUiAsync(() =>
+        {
+            if (RoomId == roomId && _realtimeSyncActive)
+            {
+                OnlineStatusText = text;
+            }
+        }).ConfigureAwait(false);
     }
 
     private void EnsureFallbackPolling()
@@ -4763,7 +5239,7 @@ public partial class ChatDetailViewModel : ObservableObject
         if (append && _hasDetachedNewer)
         {
             _cache.UpsertRoomMessage(RoomId, message);
-            return true;
+            return false;
         }
 
         if (message.Id != Guid.Empty)

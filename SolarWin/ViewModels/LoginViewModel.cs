@@ -4,12 +4,10 @@ using System.Net.Http;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
-using SolarWin.Views;
 
 namespace SolarWin.ViewModels;
 
@@ -24,11 +22,7 @@ public partial class LoginViewModel : ObservableObject
     public LoginViewModel(IAuthService authService)
     {
         _authService = authService;
-        OAuthClientId = OAuthSettings.GetClientId();
     }
-
-    /// <summary>Set by LoginPage for WebAuthn dialogs.</summary>
-    public XamlRoot? XamlRoot { get; set; }
 
     public event EventHandler? NavigateToRegister;
     public event EventHandler? NavigateToRecover;
@@ -38,15 +32,6 @@ public partial class LoginViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string Password { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial string OAuthClientId { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial string? DeviceUserCode { get; set; }
-
-    [ObservableProperty]
-    public partial string? DeviceVerificationUrl { get; set; }
 
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
@@ -103,7 +88,7 @@ public partial class LoginViewModel : ObservableObject
     [ObservableProperty]
     public partial BitmapImage? QrImage { get; set; }
 
-    /// <summary>Primary password/OAuth form visible when not in MFA / QR mode.</summary>
+    /// <summary>Primary password form visible when not in MFA / QR mode.</summary>
     public bool ShowPasswordForm => !IsMfaRequired && !IsQrMode;
 
     public event EventHandler? LoginSucceeded;
@@ -113,8 +98,6 @@ public partial class LoginViewModel : ObservableObject
     {
         ErrorMessage = null;
         StatusMessage = null;
-        DeviceUserCode = null;
-        DeviceVerificationUrl = null;
         ClearQrUi();
 
         if (string.IsNullOrWhiteSpace(Account) || string.IsNullOrWhiteSpace(Password))
@@ -129,6 +112,7 @@ public partial class LoginViewModel : ObservableObject
             StatusMessage = "正在登录（Padlock 挑战）…";
 
             _ = await _authService.LoginAsync(Account.Trim(), Password, cts.Token).ConfigureAwait(true);
+            if (!OwnsOperation(cts)) return;
 
             StatusMessage = "登录成功";
             Password = string.Empty;
@@ -136,30 +120,36 @@ public partial class LoginViewModel : ObservableObject
         }
         catch (MultiFactorRequiredException mfa)
         {
+            if (!OwnsOperation(cts)) return;
             EnterMfa(mfa);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = "已取消登录。";
             StatusMessage = null;
         }
         catch (SolarApiException ex)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = MapApiError(ex);
             StatusMessage = null;
         }
         catch (HttpRequestException)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = "网络错误，请检查网络连接后重试。";
             StatusMessage = null;
         }
         catch (OperationCanceledException)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = "请求超时，请稍后重试。";
             StatusMessage = null;
         }
         catch (Exception)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = "登录失败，请稍后重试。";
             StatusMessage = null;
         }
@@ -193,6 +183,7 @@ public partial class LoginViewModel : ObservableObject
             _ = await _authService
                 .CompleteFactorAsync(_mfaChallengeId, _selectedFactorId, FactorCode.Trim(), cts.Token)
                 .ConfigureAwait(true);
+            if (!OwnsOperation(cts)) return;
 
             ClearMfa();
             Password = string.Empty;
@@ -201,21 +192,25 @@ public partial class LoginViewModel : ObservableObject
         }
         catch (MultiFactorRequiredException mfa)
         {
+            if (!OwnsOperation(cts)) return;
             EnterMfa(mfa);
             StatusMessage = "还需要一步验证。";
         }
         catch (OperationCanceledException)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = "已取消。";
             StatusMessage = null;
         }
         catch (SolarApiException ex)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = MapApiError(ex);
             StatusMessage = null;
         }
         catch (Exception)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = "验证失败，请重试。";
             StatusMessage = null;
         }
@@ -240,15 +235,18 @@ public partial class LoginViewModel : ObservableObject
             StatusMessage = "正在发送验证码…";
             await _authService.RequestFactorCodeAsync(_mfaChallengeId, _selectedFactorId, cts.Token)
                 .ConfigureAwait(true);
+            if (!OwnsOperation(cts)) return;
             StatusMessage = "验证码已发送，请查收邮箱或短信。";
         }
         catch (SolarApiException ex)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = MapApiError(ex);
             StatusMessage = null;
         }
         catch (Exception)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = "发送验证码失败。";
             StatusMessage = null;
         }
@@ -273,6 +271,7 @@ public partial class LoginViewModel : ObservableObject
             StatusMessage = "请在已登录的设备上批准本次登录…";
             _ = await _authService.WaitForChallengeCompletionAsync(_mfaChallengeId, cts.Token)
                 .ConfigureAwait(true);
+            if (!OwnsOperation(cts)) return;
 
             ClearMfa();
             Password = string.Empty;
@@ -281,16 +280,19 @@ public partial class LoginViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = "已取消等待。";
             StatusMessage = null;
         }
         catch (SolarApiException ex)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = MapApiError(ex);
             StatusMessage = null;
         }
         catch (Exception)
         {
+            if (!OwnsOperation(cts)) return;
             ErrorMessage = "等待确认失败。";
             StatusMessage = null;
         }
@@ -321,77 +323,16 @@ public partial class LoginViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task LoginWithOAuthAsync()
-    {
-        ErrorMessage = null;
-        StatusMessage = null;
-        DeviceUserCode = null;
-        DeviceVerificationUrl = null;
-        ClearMfa();
-        ClearQrUi();
-
-        if (string.IsNullOrWhiteSpace(OAuthClientId))
-        {
-            ErrorMessage = "请先填写 OAuth client_id（在 Padlock 注册的公共客户端）。";
-            return;
-        }
-
-        OAuthSettings.SetClientId(OAuthClientId);
-
-        using var cts = BeginBusy();
-        try
-        {
-            StatusMessage = "正在申请设备码…";
-
-            _ = await _authService.LoginWithDeviceCodeAsync(
-                    OAuthClientId.Trim(),
-                    OnDeviceCodeIssued,
-                    cts.Token).ConfigureAwait(true);
-
-            StatusMessage = "OAuth 登录成功";
-            LoginSucceeded?.Invoke(this, EventArgs.Empty);
-        }
-        catch (OperationCanceledException)
-        {
-            ErrorMessage = "已取消 OAuth 登录。";
-            StatusMessage = null;
-        }
-        catch (SolarApiException ex)
-        {
-            ErrorMessage = MapApiError(ex);
-            StatusMessage = null;
-        }
-        catch (HttpRequestException)
-        {
-            ErrorMessage = "网络错误，请检查网络连接后重试。";
-            StatusMessage = null;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = string.IsNullOrWhiteSpace(ex.Message) ? "OAuth 登录失败。" : ex.Message;
-            StatusMessage = null;
-        }
-        finally
-        {
-            EndBusy(cts);
-            DeviceUserCode = null;
-            DeviceVerificationUrl = null;
-        }
-    }
-
-    [RelayCommand]
     private async Task LoginWithQrAsync()
     {
         ErrorMessage = null;
         StatusMessage = null;
-        DeviceUserCode = null;
-        DeviceVerificationUrl = null;
         ClearMfa();
 
         using var cts = BeginBusy();
         try
         {
-            RunOnUi(() =>
+            await UiDispatcher.RunAsync(() =>
             {
                 IsQrMode = true;
                 QrImage = null;
@@ -400,18 +341,24 @@ public partial class LoginViewModel : ObservableObject
                 StatusMessage = "请使用已登录的手机 Solar / Solian App 扫描二维码";
             });
 
-            _ = await _authService.LoginWithQrAsync(OnQrGenerated, cts.Token).ConfigureAwait(true);
-
-            RunOnUi(() =>
+            _ = await _authService.LoginWithQrAsync(qr =>
             {
+                if (OwnsOperation(cts)) OnQrGenerated(qr);
+            }, cts.Token).ConfigureAwait(true);
+            if (!OwnsOperation(cts)) return;
+
+            await UiDispatcher.RunAsync(() =>
+            {
+                if (!OwnsOperation(cts)) return;
                 ClearQrUi();
                 StatusMessage = "扫码登录成功";
+                LoginSucceeded?.Invoke(this, EventArgs.Empty);
             });
-            LoginSucceeded?.Invoke(this, EventArgs.Empty);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
-            RunOnUi(() =>
+            if (!OwnsOperation(cts)) return;
+            await UiDispatcher.RunAsync(() =>
             {
                 ErrorMessage = "已取消扫码登录。";
                 StatusMessage = null;
@@ -420,7 +367,8 @@ public partial class LoginViewModel : ObservableObject
         }
         catch (SolarApiException ex)
         {
-            RunOnUi(() =>
+            if (!OwnsOperation(cts)) return;
+            await UiDispatcher.RunAsync(() =>
             {
                 ErrorMessage = MapApiError(ex);
                 StatusMessage = null;
@@ -429,7 +377,8 @@ public partial class LoginViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            RunOnUi(() =>
+            if (!OwnsOperation(cts)) return;
+            await UiDispatcher.RunAsync(() =>
             {
                 ErrorMessage = string.IsNullOrWhiteSpace(ex.Message) ? "扫码登录失败。" : ex.Message;
                 StatusMessage = null;
@@ -445,9 +394,11 @@ public partial class LoginViewModel : ObservableObject
     [RelayCommand]
     private void CancelLogin()
     {
+        var canceled = _loginCts;
+        _loginCts = null;
         try
         {
-            _loginCts?.Cancel();
+            canceled?.Cancel();
         }
         catch
         {
@@ -456,8 +407,6 @@ public partial class LoginViewModel : ObservableObject
 
         ClearMfa();
         ClearQrUi();
-        DeviceUserCode = null;
-        DeviceVerificationUrl = null;
         StatusMessage = null;
         ErrorMessage = "已取消。";
         IsBusy = false;
@@ -469,114 +418,6 @@ public partial class LoginViewModel : ObservableObject
     [RelayCommand]
     private void GoRecover() => NavigateToRecover?.Invoke(this, EventArgs.Empty);
 
-    [RelayCommand]
-    private async Task LoginWithPasskeyAsync()
-    {
-        ErrorMessage = null;
-        StatusMessage = null;
-        ClearMfa();
-        ClearQrUi();
-
-        if (XamlRoot is null)
-        {
-            ErrorMessage = "界面未就绪，无法打开 Passkey。";
-            return;
-        }
-
-        using var cts = BeginBusy();
-        try
-        {
-            StatusMessage = "Passkey 登录：准备 WebAuthn…";
-            _ = await _authService.LoginWithPasskeyAsync(RunPasskeyGetCeremonyAsync, cts.Token)
-                .ConfigureAwait(true);
-            StatusMessage = "Passkey 登录成功";
-            LoginSucceeded?.Invoke(this, EventArgs.Empty);
-        }
-        catch (MultiFactorRequiredException mfa)
-        {
-            EnterMfa(mfa);
-            StatusMessage = "Passkey 通过，还需额外验证。";
-        }
-        catch (OperationCanceledException)
-        {
-            ErrorMessage = "已取消 Passkey 登录。";
-            StatusMessage = null;
-        }
-        catch (SolarApiException ex)
-        {
-            ErrorMessage = MapApiError(ex);
-            StatusMessage = null;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = string.IsNullOrWhiteSpace(ex.Message) ? "Passkey 登录失败。" : ex.Message;
-            StatusMessage = null;
-        }
-        finally
-        {
-            EndBusy(cts);
-        }
-    }
-
-    [RelayCommand]
-    private async Task LoginWithSocialAsync(string? provider)
-    {
-        if (string.IsNullOrWhiteSpace(provider))
-        {
-            return;
-        }
-
-        ErrorMessage = null;
-        StatusMessage = null;
-        ClearMfa();
-        ClearQrUi();
-
-        using var cts = BeginBusy();
-        try
-        {
-            StatusMessage = $"正在打开 {SocialLoginProviders.DisplayName(provider)} 登录…请在浏览器完成授权。";
-            _ = await _authService.LoginWithSocialAsync(provider, cts.Token).ConfigureAwait(true);
-            StatusMessage = "社交登录成功";
-            LoginSucceeded?.Invoke(this, EventArgs.Empty);
-        }
-        catch (OperationCanceledException)
-        {
-            ErrorMessage = "已取消社交登录。";
-            StatusMessage = null;
-        }
-        catch (SolarApiException ex)
-        {
-            ErrorMessage = MapApiError(ex);
-            StatusMessage = null;
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-            StatusMessage = null;
-        }
-        finally
-        {
-            EndBusy(cts);
-        }
-    }
-
-    private async Task<string?> RunPasskeyGetCeremonyAsync(string optionsJson, CancellationToken cancellationToken)
-    {
-        if (XamlRoot is null)
-        {
-            return null;
-        }
-
-        var dialog = new WebAuthnDialog("get", optionsJson) { XamlRoot = XamlRoot };
-        _ = await dialog.ShowAsync().AsTask(cancellationToken).ConfigureAwait(true);
-        if (!string.IsNullOrWhiteSpace(dialog.ErrorMessage) && string.IsNullOrWhiteSpace(dialog.ResultJson))
-        {
-            throw new SolarApiException(dialog.ErrorMessage);
-        }
-
-        return dialog.ResultJson;
-    }
-
     private void EnterMfa(MultiFactorRequiredException mfa)
     {
         IsMfaRequired = true;
@@ -586,6 +427,11 @@ public partial class LoginViewModel : ObservableObject
 
         foreach (var f in mfa.Factors)
         {
+            if (f.Type is AccountAuthFactorType.Passkey)
+            {
+                continue;
+            }
+
             FactorOptions.Add(new FactorOptionItem(f));
         }
 
@@ -704,80 +550,18 @@ public partial class LoginViewModel : ObservableObject
         }
     }
 
-    private static void RunOnUi(Action action)
+    private static async void RunOnUi(Action action)
     {
-        var dq = App.DispatcherQueue;
-        if (dq is null || dq.HasThreadAccess)
-        {
-            action();
-            return;
-        }
-
-        // Prefer sync wait so callers that just finished ConfigureAwait(false) still get UI updated
-        // before the next line. Fall back to fire-and-forget if queue is busy.
-        var done = new ManualResetEventSlim(false);
-        Exception? error = null;
-        if (!dq.TryEnqueue(DispatcherQueuePriority.Normal, () =>
-            {
-                try
-                {
-                    action();
-                }
-                catch (Exception ex)
-                {
-                    error = ex;
-                }
-                finally
-                {
-                    done.Set();
-                }
-            }))
-        {
-            action();
-            return;
-        }
-
-        if (!done.Wait(TimeSpan.FromSeconds(5)))
-        {
-            // Timed out waiting for UI — run inline as last resort.
-            action();
-            return;
-        }
-
-        if (error is not null)
-        {
-            throw error;
-        }
-    }
-
-    private void OnDeviceCodeIssued(DeviceAuthorizationResponse device)
-    {
-        DeviceUserCode = device.UserCode;
-        DeviceVerificationUrl = device.VerificationUriComplete
-            ?? device.VerificationUri
-            ?? "https://id.solian.app";
-        StatusMessage =
-            $"请在浏览器打开：{DeviceVerificationUrl}\n输入代码：{DeviceUserCode}\n等待授权中…";
-
-        // Best-effort open browser
-        try
-        {
-            var url = DeviceVerificationUrl;
-            if (!string.IsNullOrWhiteSpace(url))
-            {
-                _ = Windows.System.Launcher.LaunchUriAsync(new Uri(url));
-            }
-        }
-        catch
-        {
-            // ignore
-        }
+        try { await UiDispatcher.RunAsync(action); }
+        catch (OperationCanceledException) { /* dispatcher is shutting down */ }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
     }
 
     private CancellationTokenSource BeginBusy()
     {
         _loginCts?.Cancel();
-        _loginCts?.Dispose();
+        // Each operation owns disposal through its using scope. A superseded operation
+        // may still be registering cancellation callbacks while it unwinds.
         _loginCts = new CancellationTokenSource();
         IsBusy = true;
         return _loginCts;
@@ -787,9 +571,13 @@ public partial class LoginViewModel : ObservableObject
     {
         if (ReferenceEquals(_loginCts, cts))
         {
+            _loginCts = null;
             IsBusy = false;
         }
     }
+
+    private bool OwnsOperation(CancellationTokenSource cts) =>
+        ReferenceEquals(_loginCts, cts) && !cts.IsCancellationRequested;
 
     private static string MapApiError(SolarApiException ex)
     {
@@ -809,12 +597,6 @@ public partial class LoginViewModel : ObservableObject
                 || server.Contains("AUTH_FACTOR", StringComparison.OrdinalIgnoreCase))
             {
                 return $"密码错误或验证失败。\n{server}";
-            }
-
-            if (server.Contains("Client not found", StringComparison.OrdinalIgnoreCase)
-                || server.Contains("unauthorized_client", StringComparison.OrdinalIgnoreCase))
-            {
-                return "OAuth client_id 无效：客户端未注册。请到 Padlock 创建公共应用并填写正确的 client_id。";
             }
 
             // Full message including HTTP context when useful
@@ -840,7 +622,7 @@ public partial class LoginViewModel : ObservableObject
 
         if (ex.StatusCode is HttpStatusCode.BadRequest)
         {
-            return "请求被拒绝 (400)。请检查账号密码，或改用扫码 / OAuth 登录。";
+            return "请求被拒绝 (400)。请检查账号密码，或改用扫码登录。";
         }
 
         if (ex.StatusCode is HttpStatusCode.BadGateway

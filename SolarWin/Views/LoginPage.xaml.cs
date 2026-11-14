@@ -25,7 +25,6 @@ public sealed partial class LoginPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        ViewModel.XamlRoot = XamlRoot;
         if (e.Parameter is string account && !string.IsNullOrWhiteSpace(account))
         {
             ViewModel.Account = account;
