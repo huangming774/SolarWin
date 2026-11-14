@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace SolarWin.Models;
 
-/// <summary>GET /wallet/subscriptions/groups/solian.stellar.</summary>
+/// <summary>GET /stargate/subscriptions/groups/solian.stellar.</summary>
 public sealed class SnStellarSubscriptionGroup
 {
     [JsonPropertyName("group_identifier")]

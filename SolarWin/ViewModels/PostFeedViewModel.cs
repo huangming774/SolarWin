@@ -171,6 +171,7 @@ public partial class PostFeedViewModel : ObservableObject
     [RelayCommand]
     private async Task LoadAsync()
     {
+        if (IsBusy || IsLoadingMore) return;
         if (_args is null)
         {
             return;
@@ -193,7 +194,10 @@ public partial class PostFeedViewModel : ObservableObject
             ct.ThrowIfCancellationRequested();
             foreach (var post in list)
             {
-                Items.Add(new PostItemViewModel(post, _imageLoader));
+                if (post.RepliedPostId is null && post.RepliedPost is null)
+                {
+                    Items.Add(new PostItemViewModel(post, _imageLoader));
+                }
             }
 
             StatusText = $"{Items.Count} 条";
@@ -241,7 +245,10 @@ public partial class PostFeedViewModel : ObservableObject
             ct.ThrowIfCancellationRequested();
             foreach (var post in list)
             {
-                Items.Add(new PostItemViewModel(post, _imageLoader));
+                if (post.RepliedPostId is null && post.RepliedPost is null)
+                {
+                    Items.Add(new PostItemViewModel(post, _imageLoader));
+                }
             }
 
             TrimFeedWindow();

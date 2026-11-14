@@ -28,6 +28,7 @@ public partial class SettingsViewModel : ObservableObject
     private readonly IChatWritePump _writePump;
     private readonly IChatDataCache _chatCache;
     private readonly DysonFileImageLoader _imageLoader;
+    private readonly ISolarApiClient _api;
     private bool _wallpaperReady;
     private bool _mcpReady;
 
@@ -42,7 +43,8 @@ public partial class SettingsViewModel : ObservableObject
         IAccountDbContextFactory accountDb,
         IChatWritePump writePump,
         IChatDataCache chatCache,
-        DysonFileImageLoader imageLoader)
+        DysonFileImageLoader imageLoader,
+        ISolarApiClient api)
     {
         _authService = authService;
         _toast = toast;
@@ -55,6 +57,7 @@ public partial class SettingsViewModel : ObservableObject
         _writePump = writePump;
         _chatCache = chatCache;
         _imageLoader = imageLoader;
+        _api = api;
         VersionText = ResolveVersion();
         SelectedThemeIndex = ThemeHelper.GetSavedTheme() switch
         {
@@ -79,12 +82,38 @@ public partial class SettingsViewModel : ObservableObject
         RefreshTrayStatus();
         _wallpaperReady = true;
         _mcpReady = true;
+        _ = LoadNotificationSettingsAsync();
     }
 
     public ObservableCollection<SavedAccountProfile> SavedAccounts { get; } = [];
 
+    public ObservableCollection<NotificationPreferenceRowViewModel> NotificationPreferences { get; } = [];
+
+    public ObservableCollection<PostWatchPreferenceRowViewModel> PostWatchPreferences { get; } = [];
+
+    public ObservableCollection<NotificationPushSubscriptionRowViewModel> PushSubscriptions { get; } = [];
+
     [ObservableProperty]
-    public partial string VersionText { get; set; } = "2.0.0";
+    public partial bool IsLoadingNotificationSettings { get; set; }
+
+    [ObservableProperty]
+    public partial string NotificationSettingsStatus { get; set; } = string.Empty;
+
+    private static readonly (string Topic, string Description)[] NotificationTopics =
+    [
+        ("posts.mentions.new", "帖子提及"),
+        ("post.replies", "帖子回复"),
+        ("posts.reactions.new", "帖子互动"),
+        ("posts.awards.new", "帖子打赏"),
+        ("posts.watch.reactions", "关注帖子的新互动"),
+        ("posts.watch.replies", "关注帖子的回复"),
+        ("posts.watch.chains", "关注帖子的串联"),
+        ("posts.watch.forwards", "关注帖子的转发"),
+        ("posts.watch.edits", "关注帖子的编辑"),
+    ];
+
+    [ObservableProperty]
+    public partial string VersionText { get; set; } = "2.0.1";
 
     [ObservableProperty]
     public partial string ThemeLabel { get; set; } = "跟随系统";
@@ -297,8 +326,7 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
 
-        WallpaperHelper.OpacityPercent = value;
-        PersistWallpaperAndApply();
+        ScheduleWallpaperSliders();
     }
 
     partial void OnWallpaperBlurChanged(double value)
@@ -308,8 +336,7 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
 
-        WallpaperHelper.BlurPercent = value;
-        PersistWallpaperAndApply();
+        ScheduleWallpaperSliders();
     }
 
     partial void OnWallpaperEffectIndexChanged(int value)
@@ -387,6 +414,29 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
+    private CancellationTokenSource? _wallpaperSliderCts;
+
+    private async void ScheduleWallpaperSliders()
+    {
+        _wallpaperSliderCts?.Cancel();
+        using var cts = new CancellationTokenSource();
+        _wallpaperSliderCts = cts;
+        try
+        {
+            await Task.Delay(180, cts.Token);
+            await UiDispatcher.RunAsync(() =>
+            {
+                if (!ReferenceEquals(_wallpaperSliderCts, cts) || cts.IsCancellationRequested) return;
+                WallpaperHelper.OpacityPercent = WallpaperOpacity;
+                WallpaperHelper.BlurPercent = WallpaperBlur;
+                PersistWallpaperAndApply();
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Wallpaper settings: {ex.GetType().Name}"); }
+        finally { if (ReferenceEquals(_wallpaperSliderCts, cts)) _wallpaperSliderCts = null; }
+    }
+
     [RelayCommand]
     private async Task PickWallpaperAsync()
     {
@@ -457,6 +507,140 @@ public partial class SettingsViewModel : ObservableObject
         ThemeLabel = ThemeHelper.ToDisplayName(theme);
         StatusMessage = $"主题已切换为：{ThemeLabel}";
         _toast.Success(StatusMessage);
+    }
+
+    [RelayCommand]
+    private async Task LoadNotificationSettingsAsync()
+    {
+        if (IsLoadingNotificationSettings)
+        {
+            return;
+        }
+
+        IsLoadingNotificationSettings = true;
+        try
+        {
+            var preferenceTask = _api.GetNotificationPreferencesAsync();
+            var watchTask = _api.GetPostWatchPreferencesAsync();
+            var pushTask = _api.GetNotificationPushSubscriptionsAsync();
+            await Task.WhenAll(preferenceTask, watchTask, pushTask).ConfigureAwait(true);
+
+            var custom = (await preferenceTask.ConfigureAwait(true))
+                .ToDictionary(x => x.Topic, StringComparer.OrdinalIgnoreCase);
+            NotificationPreferences.Clear();
+            foreach (var (topic, description) in NotificationTopics)
+            {
+                NotificationPreferences.Add(new NotificationPreferenceRowViewModel(
+                    topic,
+                    description,
+                    custom.TryGetValue(topic, out var value)
+                        ? value.Preference
+                        : NotificationPreferenceLevel.Normal));
+            }
+
+            PostWatchPreferences.Clear();
+            foreach (var item in await watchTask.ConfigureAwait(true))
+            {
+                PostWatchPreferences.Add(new PostWatchPreferenceRowViewModel(item));
+            }
+
+            PushSubscriptions.Clear();
+            foreach (var item in await pushTask.ConfigureAwait(true))
+            {
+                PushSubscriptions.Add(new NotificationPushSubscriptionRowViewModel(item));
+            }
+
+            NotificationSettingsStatus = "通知设置已刷新";
+        }
+        catch (Exception ex)
+        {
+            NotificationSettingsStatus = "通知设置暂不可用：" + ex.Message;
+        }
+        finally
+        {
+            IsLoadingNotificationSettings = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task SaveNotificationPreferenceAsync(NotificationPreferenceRowViewModel? row)
+    {
+        if (row is null) return;
+        try
+        {
+            await _api.SetNotificationPreferenceAsync(
+                row.Topic,
+                (NotificationPreferenceLevel)Math.Clamp(row.LevelIndex, 0, 2)).ConfigureAwait(true);
+            NotificationSettingsStatus = $"已更新 {row.Description}";
+        }
+        catch (SolarApiException ex)
+        {
+            NotificationSettingsStatus = $"更新失败：{ex.ApiMessage ?? ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task SavePostWatchPreferencesAsync()
+    {
+        try
+        {
+            var request = new PostWatchPreferencesRequest();
+            foreach (var row in PostWatchPreferences)
+            {
+                var filters = new PostWatchFiltersRequest
+                {
+                    Reactions = row.NotifyReactions,
+                    Replies = row.NotifyReplies,
+                    Chains = row.NotifyChains,
+                    Forwards = row.NotifyForwards,
+                    Edits = row.NotifyEdits,
+                };
+                switch (row.Source)
+                {
+                    case "bookmark": request.Bookmark = filters; break;
+                    case "reaction": request.Reaction = filters; break;
+                    case "reply": request.Reply = filters; break;
+                }
+            }
+
+            await _api.UpdatePostWatchPreferencesAsync(request).ConfigureAwait(true);
+            NotificationSettingsStatus = "帖子 Watch 设置已保存";
+        }
+        catch (SolarApiException ex)
+        {
+            NotificationSettingsStatus = $"帖子 Watch 保存失败：{ex.ApiMessage ?? ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task RegisterSopPushAsync()
+    {
+        try
+        {
+            await _api.RegisterSopNotificationSubscriptionAsync().ConfigureAwait(true);
+            await LoadNotificationSettingsAsync().ConfigureAwait(true);
+            NotificationSettingsStatus = "SOP 推送订阅已注册";
+        }
+        catch (SolarApiException ex)
+        {
+            NotificationSettingsStatus = $"SOP 注册失败：{ex.ApiMessage ?? ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeletePushSubscriptionAsync(NotificationPushSubscriptionRowViewModel? row)
+    {
+        if (row is null) return;
+        try
+        {
+            await _api.DeleteNotificationPushSubscriptionAsync(row.Id).ConfigureAwait(true);
+            PushSubscriptions.Remove(row);
+            NotificationSettingsStatus = "推送订阅已删除";
+        }
+        catch (SolarApiException ex)
+        {
+            NotificationSettingsStatus = $"删除订阅失败：{ex.ApiMessage ?? ex.Message}";
+        }
     }
 
     [RelayCommand]
@@ -787,7 +971,7 @@ public partial class SettingsViewModel : ObservableObject
             var av = Assembly.GetExecutingAssembly().GetName().Version;
             if (av is null)
             {
-                return "2.0.0";
+                return "2.0.1";
             }
 
             return av.Revision == 0

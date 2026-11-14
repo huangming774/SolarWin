@@ -58,7 +58,7 @@ public sealed class VideoMediaCache
         if (IsUsable(outputPath)) return Touch(outputPath);
 
         return await RunSharedAsync(
-            $"thumb:{key}:{width}x{height}",
+            $"thumb:{thumbnailDirectory}:{key}:{width}x{height}",
             async sharedToken =>
             {
                 if (IsUsable(outputPath)) return Touch(outputPath);
@@ -108,7 +108,7 @@ public sealed class VideoMediaCache
         var outputPath = Path.Combine(GetScopedDirectory(_videoRoot), key + extension);
         if (IsUsable(outputPath)) return Touch(outputPath);
 
-        return await RunSharedAsync("video:" + key, async sharedToken =>
+        return await RunSharedAsync("video:" + outputPath, async sharedToken =>
         {
             if (IsUsable(outputPath)) return Touch(outputPath);
             var tempPath = outputPath + ".download-" + Guid.NewGuid().ToString("N");
@@ -149,6 +149,7 @@ public sealed class VideoMediaCache
                 output.Close();
                 if (total == 0) return null;
                 File.Move(tempPath, outputPath, overwrite: true);
+                MaintainCache();
                 return outputPath;
             }
             finally
@@ -174,7 +175,17 @@ public sealed class VideoMediaCache
             candidate.DisposeUnused();
         }
 
-        return await operation.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await operation.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && operation.IsAbandoned)
+        {
+            // A previous last waiter canceled this shared operation just before this
+            // caller joined. Remove only that instance and join a fresh operation.
+            _inflight.TryRemove(new KeyValuePair<string, SharedOperation>(key, operation));
+            return await RunSharedAsync(key, factory, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private async Task<string?> RunAndRemoveAsync(
@@ -204,6 +215,8 @@ public sealed class VideoMediaCache
         private readonly Lazy<Task<string?>> _task;
         private int _waiterCount;
         private int _completed;
+        private int _abandoned;
+        public bool IsAbandoned => Volatile.Read(ref _abandoned) != 0;
 
         public SharedOperation(Func<CancellationToken, Task<string?>> factory)
         {
@@ -225,6 +238,7 @@ public sealed class VideoMediaCache
                 if (Interlocked.Decrement(ref _waiterCount) == 0
                     && Volatile.Read(ref _completed) == 0)
                 {
+                    Interlocked.Exchange(ref _abandoned, 1);
                     try { _cancellation.Cancel(); }
                     catch (ObjectDisposedException) { }
                 }
@@ -283,6 +297,7 @@ public sealed class VideoMediaCache
         {
             var files = new DirectoryInfo(_videoRoot).EnumerateFiles("*", SearchOption.AllDirectories)
                 .Concat(new DirectoryInfo(_thumbnailRoot).EnumerateFiles("*", SearchOption.AllDirectories))
+                .Where(f => !f.Name.Contains(".download-", StringComparison.Ordinal))
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .ToList();
             long retained = 0;

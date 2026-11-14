@@ -147,6 +147,12 @@ public partial class PostItemViewModel : ObservableObject
 
     public Thickness ReplyIndent => new(Math.Min(Depth, 6) * 16, 0, 0, 0);
 
+    public string ThreadRepliesLabel =>
+        Post.ThreadRepliesCount > 0 ? $"线程回复 {Post.ThreadRepliesCount}" : string.Empty;
+
+    public Visibility ThreadRepliesVisibility =>
+        Post.ThreadRepliesCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
     partial void OnIsLikedChanged(bool value)
     {
         OnPropertyChanged(nameof(LikeLabel));

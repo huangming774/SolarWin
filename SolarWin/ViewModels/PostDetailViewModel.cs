@@ -296,6 +296,7 @@ public partial class PostDetailViewModel : ObservableObject
     [RelayCommand]
     private async Task LoadAsync()
     {
+        if (IsBusy || IsLoadingReplies) return;
         if (_postId == Guid.Empty)
         {
             return;
@@ -557,7 +558,7 @@ public partial class PostDetailViewModel : ObservableObject
     [RelayCommand]
     private async Task LoadMoreRepliesAsync()
     {
-        if (IsLoadingReplies || !HasMoreReplies)
+        if (IsBusy || IsLoadingReplies || !HasMoreReplies)
         {
             return;
         }
@@ -860,11 +861,26 @@ public partial class PostDetailViewModel : ObservableObject
                 .GetPostRepliesAsync(_postId, _replyOffset, ReplyPageSize, cancellationToken)
                 .ConfigureAwait(true);
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (var reply in list)
+
+            // The replies route should only return posts belonging to this
+            // thread, but some deployments have returned regular timeline
+            // posts in the same envelope. Keep only items that carry reply
+            // linkage so a top-level post cannot appear as a comment.
+            var hasReplyLinkage = list.Any(reply =>
+                reply.RepliedPostId is not null || reply.RepliedPost is not null);
+            var replies = hasReplyLinkage
+                ? list.Where(reply => reply.RepliedPostId is not null || reply.RepliedPost is not null).ToList()
+                : list;
+            foreach (var reply in replies)
             {
-                Replies.Add(new PostItemViewModel(reply, _imageLoader, bindCachedImages: false));
+                Replies.Add(new PostItemViewModel(reply, _imageLoader, bindCachedImages: false)
+                {
+                    Depth = GetReplyDepth(reply),
+                });
             }
 
+            // Advance by the server page size, including discarded malformed
+            // items, so a bad record cannot make pagination loop forever.
             _replyOffset += list.Count;
             HasMoreReplies = list.Count >= ReplyPageSize && Replies.Count < MaxReplies;
             RepliesHeader = RepliesCount > 0 ? $"回复 ({RepliesCount})" : "回复";
@@ -885,6 +901,19 @@ public partial class PostDetailViewModel : ObservableObject
                 IsLoadingReplies = false;
             }
         }
+    }
+
+    private static int GetReplyDepth(SnPost reply)
+    {
+        var depth = 0;
+        var current = reply.RepliedPost;
+        while (current is not null && depth < 6)
+        {
+            depth++;
+            current = current.RepliedPost;
+        }
+
+        return depth;
     }
 
     private void ApplyHeader(PostItemViewModel item)

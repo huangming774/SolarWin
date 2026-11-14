@@ -19,7 +19,7 @@
             <TextBlock
                 Opacity="0.7"
                 Style="{StaticResource BodyTextBlockStyle}"
-                Text="密码 · MFA · 扫码 · Passkey · 社交登录 · 注册 / 恢复码"
+                Text="密码 · MFA · 扫码 · 注册 / 恢复码"
                 TextWrapping="WrapWholeWords" />
 
             <!-- Password login -->
@@ -69,63 +69,6 @@
                     Command="{x:Bind ViewModel.LoginWithQrCommand}"
                     Content="扫码登录（手机 App 确认）"
                     IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}" />
-
-                <Button
-                    HorizontalAlignment="Stretch"
-                    Command="{x:Bind ViewModel.LoginWithPasskeyCommand}"
-                    Content="Passkey / Windows Hello 登录"
-                    IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}" />
-
-                <TextBlock Margin="0,4,0,0" Opacity="0.75" Text="—— 社交登录 ——" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button
-                        Command="{x:Bind ViewModel.LoginWithSocialCommand}"
-                        CommandParameter="github"
-                        Content="GitHub"
-                        IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}" />
-                    <Button
-                        Command="{x:Bind ViewModel.LoginWithSocialCommand}"
-                        CommandParameter="google"
-                        Content="Google"
-                        IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}" />
-                    <Button
-                        Command="{x:Bind ViewModel.LoginWithSocialCommand}"
-                        CommandParameter="discord"
-                        Content="Discord"
-                        IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}" />
-                    <Button
-                        Command="{x:Bind ViewModel.LoginWithSocialCommand}"
-                        CommandParameter="microsoft"
-                        Content="Microsoft"
-                        IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}" />
-                </StackPanel>
-
-                <TextBlock
-                    Margin="0,8,0,0"
-                    Opacity="0.75"
-                    Text="—— 或使用 OAuth 设备码 ——" />
-
-                <TextBox
-                    Header="OAuth client_id"
-                    IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}"
-                    PlaceholderText="在 Padlock 注册的公共客户端 ID"
-                    Text="{x:Bind ViewModel.OAuthClientId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-
-                <Button
-                    HorizontalAlignment="Stretch"
-                    Command="{x:Bind ViewModel.LoginWithOAuthCommand}"
-                    Content="OAuth 设备码登录"
-                    IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}" />
-
-                <TextBlock
-                    FontFamily="Consolas"
-                    FontSize="20"
-                    FontWeight="Bold"
-                    Text="{x:Bind ViewModel.DeviceUserCode, Mode=OneWay}" />
-                <TextBlock
-                    Opacity="0.8"
-                    Text="{x:Bind ViewModel.DeviceVerificationUrl, Mode=OneWay}"
-                    TextWrapping="Wrap" />
             </StackPanel>
 
             <!-- Multi-factor -->

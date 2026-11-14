@@ -238,7 +238,7 @@
                                 <Border
                                     Background="{ThemeResource NotificationUnreadCardBrush}"
                                     CornerRadius="15"
-                                    Opacity="{x:Bind UnreadOpacity}" />
+                                    Opacity="{x:Bind UnreadOpacity, Mode=OneWay}" />
 
                                 <Grid Padding="14,13" ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -254,7 +254,7 @@
                                         VerticalAlignment="Center"
                                         Background="{ThemeResource AccentFillColorDefaultBrush}"
                                         CornerRadius="2"
-                                        Opacity="{x:Bind UnreadOpacity}" />
+                                        Opacity="{x:Bind UnreadOpacity, Mode=OneWay}" />
 
                                     <Grid
                                         Grid.Column="1"
@@ -321,12 +321,12 @@
                                             HorizontalAlignment="Right"
                                             Background="{ThemeResource AccentFillColorSecondaryBrush}"
                                             CornerRadius="8"
-                                            Opacity="{x:Bind UnreadOpacity}">
+                                            Opacity="{x:Bind UnreadOpacity, Mode=OneWay}">
                                             <TextBlock
                                                 FontSize="11"
                                                 FontWeight="SemiBold"
                                                 Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                                Text="未读" />
+                                                Text="{x:Bind UnreadLabel, Mode=OneWay}" />
                                         </Border>
                                     </StackPanel>
                                 </Grid>

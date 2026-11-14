@@ -191,77 +191,31 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Really quit (from tray menu).</summary>
-    public void ForceClose()
-    {
-        _forceClose = true;
-        _isInTray = false;
-        DisposeBackgroundServices();
-        Close();
+    private bool _shutdownStarted;
 
-        // H.NotifyIcon's second-window menu owns a helper HWND. Closing only the
-        // main window can therefore leave the WinUI dispatcher (and process)
-        // alive. Explicitly end the application after disposing that helper.
-        Application.Current.Exit();
+    public async void ForceClose()
+    {
+        if (_shutdownStarted) return;
+        _shutdownStarted = true;
+        _isInTray = false;
+        try { await App.ShutdownAsync(); }
+        finally
+        {
+            _forceClose = true;
+            Close();
+            Application.Current.Exit();
+        }
     }
 
     private void AppWindow_OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_forceClose)
+        if (_forceClose) return;
+        args.Cancel = true;
+        if (AppSettings.CloseToTray && !_shutdownStarted)
         {
-            return;
+            if (App.DispatcherQueue?.TryEnqueue(() => HideToTray()) == true) return;
         }
-
-        if (AppSettings.CloseToTray)
-        {
-            args.Cancel = true;
-            // Defer hide so Closing completes cancel first
-            if (App.DispatcherQueue?.TryEnqueue(() => HideToTray()) == true)
-            {
-                return;
-            }
-
-            // The dispatcher is already unavailable. Do not leave a cancelled,
-            // invisible close operation holding the process open.
-            args.Cancel = false;
-            _forceClose = true;
-            _isInTray = false;
-            DisposeBackgroundServices();
-            return;
-        }
-
-        // TaskbarIcon uses a helper window for its context menu. If it is left alive,
-        // closing the main window can leave both the tray icon and process running.
-        _forceClose = true;
-        _isInTray = false;
-        DisposeBackgroundServices();
-    }
-
-    private static void DisposeBackgroundServices()
-    {
-        try
-        {
-            if (App.Services.GetService(typeof(ITrayService)) is ITrayService tray)
-            {
-                tray.Dispose();
-            }
-        }
-        catch
-        {
-            // Window shutdown must continue even if the shell already removed the icon.
-        }
-
-        try
-        {
-            if (App.Services.GetService(typeof(IMcpBridgeService)) is IMcpBridgeService mcp)
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                mcp.StopAsync(timeout.Token).GetAwaiter().GetResult();
-            }
-        }
-        catch
-        {
-            // Do not let a local integration server block application shutdown.
-        }
+        ForceClose();
     }
 
     private void AppWindow_OnChanged(AppWindow sender, AppWindowChangedEventArgs args)

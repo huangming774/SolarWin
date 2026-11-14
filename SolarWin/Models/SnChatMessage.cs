@@ -90,6 +90,15 @@ public sealed class SnChatMessage
     [JsonPropertyName("forwarded_message")]
     public SnChatMessage? ForwardedMessage { get; set; }
 
+    [JsonPropertyName("thread_id")]
+    public Guid? ThreadId { get; set; }
+
+    [JsonPropertyName("is_thread_root")]
+    public bool IsThreadRoot { get; set; }
+
+    [JsonPropertyName("thread_replies_count")]
+    public int ThreadRepliesCount { get; set; }
+
     [JsonPropertyName("sender_id")]
     public Guid SenderId { get; set; }
 

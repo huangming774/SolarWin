@@ -38,22 +38,11 @@ public static class JsonListParser
                 }
             }
 
-            // Single object mistaken for list
-            try
-            {
-                var one = root.Deserialize<T>(JsonDefaults.Options);
-                if (one is not null)
-                {
-                    return [one];
-                }
-            }
-            catch (JsonException)
-            {
-                // ignore
-            }
+            throw new JsonException("Expected an array or a supported list envelope; the object does not contain a recognized array property.");
         }
 
-        return [];
+        if (root.ValueKind == JsonValueKind.Null) return [];
+        throw new JsonException("Expected a list payload.");
     }
 
     /// <summary>

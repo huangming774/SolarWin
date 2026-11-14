@@ -29,6 +29,7 @@
 
   <!-- Link pure helper / mapper sources (no WinUI / Windows Runtime package identity) -->
   <ItemGroup>
+    <Compile Include="..\SolarWin\Services\MlsEnvelopeJournal.cs" Link="Services\MlsEnvelopeJournal.cs" />
     <Compile Include="..\SolarWin\Collections\ObservableRangeCollection.cs" Link="Collections\ObservableRangeCollection.cs" />
     <Compile Include="..\SolarWin\Helpers\ApiErrorParser.cs" Link="Helpers\ApiErrorParser.cs" />
     <Compile Include="..\SolarWin\Helpers\ImagePreviewLayout.cs" Link="Helpers\ImagePreviewLayout.cs" />
@@ -127,4 +128,20 @@
     </Content>
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Remove="..\SolarWin\Models\**\*.cs" />
+    <Compile Include="..\SolarWin\Models\**\*.cs" LinkBase="Models" />
+    <Compile Include="..\SolarWin\Services\SolarApiClient.cs" Link="Services\SolarApiClient.cs" />
+    <Compile Include="..\SolarWin\Services\ISolarApiClient.cs" Link="Services\ISolarApiClient.cs" />
+    <Compile Include="..\SolarWin\Services\ITokenStorage.cs" Link="Services\ITokenStorage.cs" />
+    <Compile Include="..\SolarWin\Services\AuthSessionGate.cs" Link="Services\AuthSessionGate.cs" />
+    <Compile Include="..\SolarWin\Services\SolarApiException.cs" Link="Services\SolarApiException.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="SolarApiOriginTestStub.cs" />
+    <Compile Include="../SolarWin/Services/ChatWebSocketService.cs" Link="Services/ChatWebSocketService.cs" />
+    <Compile Include="../SolarWin/Services/IChatWebSocketService.cs" Link="Services/IChatWebSocketService.cs" />
+    <Compile Include="../SolarWin/Helpers/ProgressStream.cs" Link="Helpers/ProgressStream.cs" />
+    <Compile Include="../SolarWin/Helpers/TimelinePostExtractor.cs" Link="Helpers/TimelinePostExtractor.cs" />
+  </ItemGroup>
 </Project>

@@ -171,19 +171,8 @@
             <TextBlock
                 Opacity="0.7"
                 Style="{StaticResource CaptionTextBlockStyle}"
-                Text="可启用/禁用已有因素。Passkey 通过 WebView2 + solian.app 域名完成 Windows Hello / 安全密钥注册。"
+                Text="可启用、禁用或删除已有因素。"
                 TextWrapping="WrapWholeWords" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBox
-                    Width="180"
-                    Header="Passkey 标签"
-                    Text="{x:Bind ViewModel.PasskeyLabel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                <Button
-                    VerticalAlignment="Bottom"
-                    Command="{x:Bind ViewModel.RegisterPasskeyCommand}"
-                    Content="注册 Passkey"
-                    IsEnabled="{x:Bind ViewModel.IsNotBusy, Mode=OneWay}" />
-            </StackPanel>
             <ListView
                 IsItemClickEnabled="False"
                 ItemsSource="{x:Bind ViewModel.Factors, Mode=OneWay}"

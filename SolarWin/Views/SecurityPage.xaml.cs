@@ -21,7 +21,6 @@ public sealed partial class SecurityPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        ViewModel.XamlRoot = XamlRoot;
         if (ViewModel.LoadCommand.CanExecute(null))
         {
             ViewModel.LoadCommand.Execute(null);

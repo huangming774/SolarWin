@@ -90,6 +90,7 @@ public partial class MainViewModel : ObservableObject
         {
             UnreadNotificationCount = Math.Max(0, await _api.GetNotificationCountAsync().ConfigureAwait(true));
         }
+        catch (OperationCanceledException) { /* session changed */ }
         catch (SolarApiException)
         {
             // Keep previous badge value on transient failure.
@@ -155,6 +156,7 @@ public partial class MainViewModel : ObservableObject
                 // The account endpoint may already contain enough profile data.
             }
 
+            if (accountId != _authService.CurrentAccount?.Id || !_authService.IsAuthenticated) return;
             ApplyAccount(me);
             if (me.Id != Guid.Empty)
             {
@@ -173,6 +175,7 @@ public partial class MainViewModel : ObservableObject
 
             await RefreshNotificationBadgeAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException) { /* session changed */ }
         catch (SolarApiException ex)
         {
             StatusText = ex.Message;

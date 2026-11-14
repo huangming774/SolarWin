@@ -5,6 +5,23 @@ namespace SolarWin.Tests;
 public class OfflineCacheTests
 {
     [Fact]
+    public void DistinctKeysThatPreviouslySanitizedIdenticallyDoNotCollide()
+    {
+        var prefix = Guid.NewGuid().ToString("N");
+        var first = prefix + "/account";
+        var second = prefix + "_account";
+        try
+        {
+            OfflineCache.SetJson(first, "first", TimeSpan.FromMinutes(1));
+            OfflineCache.SetJson(second, "second", TimeSpan.FromMinutes(1));
+            Assert.True(OfflineCache.TryGetJson<string>(first, out var a));
+            Assert.True(OfflineCache.TryGetJson<string>(second, out var b));
+            Assert.Equal("first", a);
+            Assert.Equal("second", b);
+        }
+        finally { OfflineCache.Remove(first); OfflineCache.Remove(second); }
+    }
+    [Fact]
     public void SetGet_RoundTrip()
     {
         var key = "test_" + Guid.NewGuid().ToString("N");

@@ -10,7 +10,7 @@ namespace SolarWin.Services;
 /// Padlock challenge-response auth for Solar Network.
 /// Flow matches official Solian web client:
 /// POST challenge → factors → PATCH password → (optional MFA) → POST token (grant_type=authorization_code).
-/// Also supports OAuth device code and QR login. Tokens live in PasswordVault only.
+/// Also supports QR login. Tokens live in PasswordVault only.
 /// </summary>
 public sealed class AuthService : IAuthService
 {
@@ -22,32 +22,33 @@ public sealed class AuthService : IAuthService
 
     private readonly ISolarApiClient _api;
     private readonly ITokenStorage _tokenStorage;
-    private readonly SocialLoginService _socialLogin;
     private readonly IAccountSessionService _sessions;
     private readonly IAccountDbContextFactory _accountDb;
     private readonly IChatWritePump _writePump;
     private readonly IMlsClientService _mls;
     private readonly IHttpClientFactory _httpClientFactory;
     private DateTimeOffset? _accessExpiresAt;
+    private readonly AuthSessionGate _session;
+    private readonly IChatWebSocketService _ws;
 
     public AuthService(
         ISolarApiClient api,
         ITokenStorage tokenStorage,
-        SocialLoginService socialLogin,
         IAccountSessionService sessions,
         IAccountDbContextFactory accountDb,
         IChatWritePump writePump,
         IMlsClientService mls,
-        IHttpClientFactory httpClientFactory)
+        IHttpClientFactory httpClientFactory, AuthSessionGate session, IChatWebSocketService ws)
     {
         _api = api;
         _tokenStorage = tokenStorage;
-        _socialLogin = socialLogin;
         _sessions = sessions;
         _accountDb = accountDb;
         _writePump = writePump;
         _mls = mls;
         _httpClientFactory = httpClientFactory;
+        _session = session;
+        _ws = ws;
     }
 
     public bool IsAuthenticated { get; private set; }
@@ -58,6 +59,7 @@ public sealed class AuthService : IAuthService
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
+        var version = _session.Version;
         _accessExpiresAt = await _tokenStorage.GetAccessTokenExpiresAtAsync(cancellationToken).ConfigureAwait(false);
         var token = await GetTokenAsync(cancellationToken).ConfigureAwait(false);
 
@@ -65,7 +67,7 @@ public sealed class AuthService : IAuthService
         {
             IsAuthenticated = false;
             CurrentAccount = null;
-            RaiseAuthChanged();
+            await RaiseAuthChangedAsync().ConfigureAwait(false);
             return;
         }
 
@@ -83,11 +85,19 @@ public sealed class AuthService : IAuthService
         }
         catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
-            await _tokenStorage.ClearAsync(cancellationToken).ConfigureAwait(false);
-            await _api.SetBearerTokenAsync(null, cancellationToken).ConfigureAwait(false);
-            _accessExpiresAt = null;
-            IsAuthenticated = false;
-            CurrentAccount = null;
+            await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                _session.ThrowIfChanged(version);
+                var current = await _tokenStorage.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+                if (current != token) return;
+                await _tokenStorage.ClearAsync(cancellationToken).ConfigureAwait(false);
+                await _api.SetBearerTokenAsync(null, cancellationToken).ConfigureAwait(false);
+                _accessExpiresAt = null;
+                IsAuthenticated = false;
+                CurrentAccount = null;
+            }
+            finally { _session.Mutex.Release(); }
         }
         catch (SolarApiException)
         {
@@ -107,7 +117,8 @@ public sealed class AuthService : IAuthService
             }
         }
 
-        RaiseAuthChanged();
+        _session.ThrowIfChanged(version);
+        await RaiseAuthChangedAsync().ConfigureAwait(false);
     }
 
     public async Task<TokenExchangeResponse> LoginAsync(
@@ -253,112 +264,6 @@ public sealed class AuthService : IAuthService
         }
 
         return await FinishLoginAsync(challenge.Id, cancellationToken).ConfigureAwait(false);
-    }
-
-    public async Task<TokenExchangeResponse> LoginWithDeviceCodeAsync(
-        string clientId,
-        Action<DeviceAuthorizationResponse> onUserCode,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
-        ArgumentNullException.ThrowIfNull(onUserCode);
-
-        // RFC 8628 via Padlock OIDC:
-        //   POST /stargate/auth/open/device/code  (form: client_id, scope)
-        //   POST /stargate/auth/open/token        (form: grant_type=device_code, ...)
-        using var http = _httpClientFactory.CreateClient(AnonymousHttpClientName);
-
-        var deviceBody = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["client_id"] = clientId.Trim(),
-            ["scope"] = "openid profile email",
-        });
-
-        using var deviceResp = await http.PostAsync("padlock/auth/open/device/code", deviceBody, cancellationToken)
-            .ConfigureAwait(false);
-        var deviceJson = await deviceResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        if (!deviceResp.IsSuccessStatusCode)
-        {
-            throw new SolarApiException(
-                "无法启动 OAuth 设备码登录。请确认 client_id 已在 Solar Network 注册为公共客户端。",
-                deviceResp.StatusCode,
-                deviceJson);
-        }
-
-        var device = JsonSerializer.Deserialize<DeviceAuthorizationResponse>(deviceJson, JsonDefaults.Options)
-            ?? throw new SolarApiException("设备码响应为空。");
-
-        if (string.IsNullOrWhiteSpace(device.DeviceCode) || string.IsNullOrWhiteSpace(device.UserCode))
-        {
-            throw new SolarApiException("设备码响应缺少 device_code / user_code。", responseBody: deviceJson);
-        }
-
-        onUserCode(device);
-
-        var interval = Math.Max(3, device.Interval <= 0 ? 5 : device.Interval);
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(device.ExpiresIn > 0 ? device.ExpiresIn : 600);
-
-        while (DateTimeOffset.UtcNow < deadline)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            await Task.Delay(TimeSpan.FromSeconds(interval), cancellationToken).ConfigureAwait(false);
-
-            var tokenBody = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code",
-                ["device_code"] = device.DeviceCode!,
-                ["client_id"] = clientId.Trim(),
-            });
-
-            using var tokenResp = await http.PostAsync("padlock/auth/open/token", tokenBody, cancellationToken)
-                .ConfigureAwait(false);
-            var tokenJson = await tokenResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            var oauth = JsonSerializer.Deserialize<OAuthTokenResponse>(tokenJson, JsonDefaults.Options);
-
-            if (tokenResp.IsSuccessStatusCode)
-            {
-                var tokens = oauth?.ToTokenExchange()
-                    ?? throw new SolarApiException("OAuth token 响应无效。", tokenResp.StatusCode, tokenJson);
-                await PersistTokensAsync(tokens, cancellationToken).ConfigureAwait(false);
-                await LoadCurrentAccountBestEffortAsync(cancellationToken).ConfigureAwait(false);
-                IsAuthenticated = true;
-                RaiseAuthChanged();
-                return tokens;
-            }
-
-            var err = oauth?.Error ?? string.Empty;
-            if (err is "authorization_pending" or "slow_down")
-            {
-                if (err == "slow_down")
-                {
-                    interval += 2;
-                }
-
-                continue;
-            }
-
-            if (err is "expired_token" or "access_denied")
-            {
-                throw new SolarApiException(
-                    oauth?.ErrorDescription ?? "设备码登录已取消或过期。",
-                    tokenResp.StatusCode,
-                    tokenJson);
-            }
-
-            // Unexpected error — keep waiting unless hard failure
-            if ((int)tokenResp.StatusCode is 400 or 401)
-            {
-                if (err is "invalid_grant" or "invalid_client" or "unauthorized_client")
-                {
-                    throw new SolarApiException(
-                        oauth?.ErrorDescription ?? $"OAuth 失败：{err}",
-                        tokenResp.StatusCode,
-                        tokenJson);
-                }
-            }
-        }
-
-        throw new SolarApiException("设备码登录超时，请重试。");
     }
 
     public async Task<TokenExchangeResponse> LoginWithQrAsync(
@@ -513,155 +418,14 @@ public sealed class AuthService : IAuthService
         await PersistTokensAsync(tokens, cancellationToken).ConfigureAwait(false);
         await LoadCurrentAccountBestEffortAsync(cancellationToken).ConfigureAwait(false);
         IsAuthenticated = true;
-        RaiseAuthChanged();
+        await RaiseAuthChangedAsync().ConfigureAwait(false);
         return tokens;
-    }
-
-    public async Task<TokenExchangeResponse> LoginWithPasskeyAsync(
-        Func<string, CancellationToken, Task<string?>> runCeremony,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(runCeremony);
-
-        PasskeyLoginStartResponse start;
-        try
-        {
-            start = await _api.StartPasskeyLoginAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (SolarApiException ex)
-        {
-            throw new SolarApiException("无法启动 Passkey 登录。", ex.StatusCode, ex.ResponseBody, ex);
-        }
-
-        var options = start.PublicKey ?? start;
-        var optionsJson = JsonSerializer.Serialize(options, JsonDefaults.Options);
-        var assertionJson = await runCeremony(optionsJson, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(assertionJson))
-        {
-            throw new OperationCanceledException("已取消 Passkey。");
-        }
-
-        var complete = ParsePasskeyAssertion(assertionJson);
-        var challengeId = start.AuthChallengeId != Guid.Empty
-            ? start.AuthChallengeId
-            : throw new SolarApiException("Passkey 响应缺少 auth_challenge_id。");
-
-        SnAuthChallenge challenge;
-        try
-        {
-            challenge = await _api.CompletePasskeyLoginAsync(challengeId, complete, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (SolarApiException ex)
-        {
-            throw new SolarApiException("Passkey 验证失败。", ex.StatusCode, ex.ResponseBody, ex);
-        }
-
-        challenge = await PollChallengeUntilCompletedAsync(challenge, cancellationToken).ConfigureAwait(false);
-        if (!challenge.IsCompleted)
-        {
-            // Still try token exchange — some deployments complete on passkey alone.
-            try
-            {
-                return await FinishLoginAsync(challenge.Id != Guid.Empty ? challenge.Id : challengeId, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (SolarApiException)
-            {
-                var remaining = await GetRemainingFactorsAsync(challenge, Guid.Empty, cancellationToken)
-                    .ConfigureAwait(false);
-                throw new MultiFactorRequiredException(
-                    challenge.Id != Guid.Empty ? challenge.Id : challengeId,
-                    remaining,
-                    challenge);
-            }
-        }
-
-        return await FinishLoginAsync(challenge.Id != Guid.Empty ? challenge.Id : challengeId, cancellationToken)
-            .ConfigureAwait(false);
-    }
-
-    public async Task<TokenExchangeResponse> LoginWithSocialAsync(
-        string provider,
-        CancellationToken cancellationToken = default)
-    {
-        var tokens = await _socialLogin.LoginWithProviderAsync(provider, cancellationToken).ConfigureAwait(false);
-        await PersistTokensAsync(tokens, cancellationToken).ConfigureAwait(false);
-        await LoadCurrentAccountBestEffortAsync(cancellationToken).ConfigureAwait(false);
-        IsAuthenticated = true;
-        RaiseAuthChanged();
-        return tokens;
-    }
-
-    private static PasskeyAuthenticationCompleteRequest ParsePasskeyAssertion(string assertionJson)
-    {
-        using var doc = JsonDocument.Parse(assertionJson);
-        var root = doc.RootElement;
-
-        string? Get(params string[] names)
-        {
-            foreach (var n in names)
-            {
-                if (root.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.String)
-                {
-                    return p.GetString();
-                }
-            }
-
-            return null;
-        }
-
-        var credentialId = Get("credential_id", "rawId", "id")
-            ?? throw new SolarApiException("Passkey 结果缺少 credential id。");
-        var clientData = Get("client_data_json", "clientDataJSON")
-            ?? throw new SolarApiException("Passkey 结果缺少 clientDataJSON。");
-        var authData = Get("authenticator_data", "authenticatorData")
-            ?? throw new SolarApiException("Passkey 结果缺少 authenticatorData。");
-        var signature = Get("signature")
-            ?? throw new SolarApiException("Passkey 结果缺少 signature。");
-
-        return new PasskeyAuthenticationCompleteRequest
-        {
-            CredentialId = credentialId,
-            ClientDataJson = clientData,
-            AuthenticatorData = authData,
-            Signature = signature,
-            UserHandle = Get("user_handle", "userHandle"),
-        };
     }
 
     public async Task<TokenExchangeResponse> RefreshTokenAsync(CancellationToken cancellationToken = default)
     {
-        var refresh = await _tokenStorage.GetRefreshTokenAsync(cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(refresh))
-        {
-            throw new SolarApiException("没有可用的 refresh_token，请重新登录。", HttpStatusCode.Unauthorized);
-        }
-
-        var request = new TokenExchangeRequest
-        {
-            GrantType = "refresh_token",
-            RefreshToken = refresh,
-        };
-
-        TokenExchangeResponse tokens;
-        try
-        {
-            // Prefer dedicated refresh endpoint when available.
-            tokens = await _api
-                .PostAsync<TokenExchangeRequest, TokenExchangeResponse>("/stargate/auth/refresh", request, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (SolarApiException)
-        {
-            tokens = await _api
-                .PostAsync<TokenExchangeRequest, TokenExchangeResponse>("/stargate/auth/token", request, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        await PersistTokensAsync(tokens, cancellationToken).ConfigureAwait(false);
-        IsAuthenticated = true;
-        RaiseAuthChanged();
+        var tokens = await _api.RefreshAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+        _accessExpiresAt = await _tokenStorage.GetAccessTokenExpiresAtAsync(cancellationToken).ConfigureAwait(false);
         return tokens;
     }
 
@@ -685,36 +449,63 @@ public sealed class AuthService : IAuthService
             System.Diagnostics.Debug.WriteLine($"[MLS] reset on logout failed: {ex.GetType().Name}");
         }
 
-        await _sessions.OnLoggedOutAsync(removeProfile: false, cancellationToken).ConfigureAwait(false);
-        await _api.SetBearerTokenAsync(null, cancellationToken).ConfigureAwait(false);
-        _accessExpiresAt = null;
-        CurrentAccount = null;
-        IsAuthenticated = false;
-        RaiseAuthChanged();
+        await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            _session.BeginTransition();
+            await _ws.DisconnectAsync().ConfigureAwait(false);
+            await _sessions.OnLoggedOutAsync(removeProfile: false, cancellationToken).ConfigureAwait(false);
+            await _api.SetBearerTokenAsync(null, cancellationToken).ConfigureAwait(false);
+            _accessExpiresAt = null;
+            CurrentAccount = null;
+            IsAuthenticated = false;
+            await RaiseAuthChangedAsync().ConfigureAwait(false);
+        }
+        finally { _session.EndTransition(); _session.Mutex.Release(); }
     }
 
     public async Task SwitchAccountAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
-        await _sessions.SwitchToAsync(accountId, cancellationToken).ConfigureAwait(false);
-        // Session switch already calls IAccountDbContextFactory.Switch; re-bind after profile load.
-        await _api.SetBearerTokenAsync(null, cancellationToken).ConfigureAwait(false);
-        _accessExpiresAt = null;
-        CurrentAccount = null;
-        IsAuthenticated = false;
+        await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            _session.BeginTransition();
+            CurrentAccount = null;
+            IsAuthenticated = false;
+            await RaiseAuthChangedAsync().ConfigureAwait(false);
+            await _ws.DisconnectAsync().ConfigureAwait(false);
+            await _sessions.SwitchToAsync(accountId, cancellationToken).ConfigureAwait(false);
+            await _api.SetBearerTokenAsync(null, cancellationToken).ConfigureAwait(false);
+            _accessExpiresAt = null;
+        }
+        finally { _session.EndTransition(); _session.Mutex.Release(); }
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        if (IsAuthenticated)
+        {
+            try { await _ws.ConnectAsync(cancellationToken).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            { System.Diagnostics.Debug.WriteLine($"[Auth] reconnect after switch: {ex.GetType().Name}"); }
+        }
     }
 
     public async Task<string?> GetTokenAsync(CancellationToken cancellationToken = default)
     {
-        var access = await _tokenStorage.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
-        _accessExpiresAt ??= await _tokenStorage.GetAccessTokenExpiresAtAsync(cancellationToken).ConfigureAwait(false);
-
-        if (!string.IsNullOrWhiteSpace(access) && !IsAccessExpired())
+        var version = _session.Version;
+        string? access;
+        await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            await _api.SetBearerTokenAsync(access, cancellationToken).ConfigureAwait(false);
-            IsAuthenticated = true;
-            return access;
+            _session.ThrowIfChanged(version);
+            access = await _tokenStorage.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+            _accessExpiresAt = await _tokenStorage.GetAccessTokenExpiresAtAsync(cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(access) && !IsAccessExpired())
+            {
+                await _api.SetBearerTokenAsync(access, cancellationToken).ConfigureAwait(false);
+                IsAuthenticated = true;
+                return access;
+            }
         }
+        finally { _session.Mutex.Release(); }
 
         var refresh = await _tokenStorage.GetRefreshTokenAsync(cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(refresh))
@@ -728,15 +519,23 @@ public sealed class AuthService : IAuthService
             var tokens = await RefreshTokenAsync(cancellationToken).ConfigureAwait(false);
             return tokens.Token;
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
-            await _tokenStorage.ClearAsync(cancellationToken).ConfigureAwait(false);
-            await _api.SetBearerTokenAsync(null, cancellationToken).ConfigureAwait(false);
-            _accessExpiresAt = null;
-            IsAuthenticated = false;
-            CurrentAccount = null;
-            RaiseAuthChanged();
-            return null;
+            await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                _session.ThrowIfChanged(version);
+                var current = await _tokenStorage.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+                if (current != access) return current;
+                await _tokenStorage.ClearAsync(cancellationToken).ConfigureAwait(false);
+                await _api.SetBearerTokenAsync(null, cancellationToken).ConfigureAwait(false);
+                _accessExpiresAt = null;
+                IsAuthenticated = false;
+                CurrentAccount = null;
+                await RaiseAuthChangedAsync().ConfigureAwait(false);
+                return null;
+            }
+            finally { _session.Mutex.Release(); }
         }
     }
 
@@ -748,8 +547,9 @@ public sealed class AuthService : IAuthService
         var tokens = await ExchangeTokenAsync(challengeId, cancellationToken).ConfigureAwait(false);
         await LoadCurrentAccountBestEffortAsync(cancellationToken).ConfigureAwait(false);
         await InitializeMlsBestEffortAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         IsAuthenticated = true;
-        RaiseAuthChanged();
+        await RaiseAuthChangedAsync().ConfigureAwait(false);
         return tokens;
     }
 
@@ -820,7 +620,9 @@ public sealed class AuthService : IAuthService
         {
             throw;
         }
-        catch (Exception ex) when (ex is SolarApiException or MlsClientException or MlsNativeException or DllNotFoundException or BadImageFormatException)
+        catch (Exception ex) when (ex is SolarApiException or MlsClientException or MlsNativeException
+            or DllNotFoundException or BadImageFormatException or System.Security.Cryptography.CryptographicException
+            or IOException or JsonException or System.Net.Http.HttpRequestException or OperationCanceledException)
         {
             // Authentication remains valid; MLS rooms themselves stay fail-closed and surface the error.
             System.Diagnostics.Debug.WriteLine($"[MLS] initialization unavailable: {ex.GetType().Name}");
@@ -841,7 +643,7 @@ public sealed class AuthService : IAuthService
 
         return factors
             .Where(f => f.Id != Guid.Empty && !blacklist.Contains(f.Id))
-            .Where(f => f.Type is not AccountAuthFactorType.Password)
+            .Where(f => f.Type is not AccountAuthFactorType.Password and not AccountAuthFactorType.Passkey)
             .OrderBy(f => FactorSortOrder(f.Type))
             .ToList();
     }
@@ -853,7 +655,6 @@ public sealed class AuthService : IAuthService
         AccountAuthFactorType.PhoneCode => 2,
         AccountAuthFactorType.InApp => 3,
         AccountAuthFactorType.Recovery => 4,
-        AccountAuthFactorType.Passkey => 5,
         _ => 10,
     };
 
@@ -1001,21 +802,20 @@ public sealed class AuthService : IAuthService
     private async Task PersistTokensAsync(TokenExchangeResponse tokens, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(tokens.Token))
-        {
             throw new SolarApiException("令牌交换返回了空的 access token。");
+        await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            _session.BeginTransition();
+            CurrentAccount = null;
+            IsAuthenticated = false;
+            await RaiseAuthChangedAsync().ConfigureAwait(false);
+            await _ws.DisconnectAsync().ConfigureAwait(false);
+            _accessExpiresAt = tokens.ExpiresIn > 0 ? DateTimeOffset.UtcNow.AddSeconds(tokens.ExpiresIn) : null;
+            await _tokenStorage.SaveTokensAsync(tokens.Token, tokens.RefreshToken, _accessExpiresAt, cancellationToken).ConfigureAwait(false);
+            await _api.SetBearerTokenAsync(tokens.Token, cancellationToken).ConfigureAwait(false);
         }
-
-        DateTimeOffset? expiresAt = tokens.ExpiresIn > 0
-            ? DateTimeOffset.UtcNow.AddSeconds(tokens.ExpiresIn)
-            : null;
-
-        // Clock skew buffer: treat as expired 30s early when checking.
-        _accessExpiresAt = expiresAt;
-
-        await _tokenStorage
-            .SaveTokensAsync(tokens.Token, tokens.RefreshToken, expiresAt, cancellationToken)
-            .ConfigureAwait(false);
-        await _api.SetBearerTokenAsync(tokens.Token, cancellationToken).ConfigureAwait(false);
+        finally { _session.EndTransition(); _session.Mutex.Release(); }
     }
 
     private bool IsAccessExpired()
@@ -1029,6 +829,6 @@ public sealed class AuthService : IAuthService
         return DateTimeOffset.UtcNow >= _accessExpiresAt.Value.AddSeconds(-30);
     }
 
-    private void RaiseAuthChanged()
-        => AuthenticationStateChanged?.Invoke(this, EventArgs.Empty);
+    private Task RaiseAuthChangedAsync()
+        => UiDispatcher.RunAsync(() => AuthenticationStateChanged?.Invoke(this, EventArgs.Empty));
 }

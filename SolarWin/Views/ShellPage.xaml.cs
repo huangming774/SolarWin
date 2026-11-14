@@ -6,6 +6,8 @@ using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
 using SolarWin.ViewModels;
+using Windows.UI.ViewManagement;
+using WinUI.Composition.Hlsl;
 
 namespace SolarWin.Views;
 
@@ -16,6 +18,9 @@ public sealed partial class ShellPage : Page
     private readonly IIncomingCallService _incomingCalls;
     private DispatcherTimer? _toastTimer;
     private DispatcherTimer? _badgeTimer;
+    private readonly UISettings _uiSettings = new();
+    private readonly AccessibilitySettings _accessibilitySettings = new();
+    private XamlRoot? _glassXamlRoot;
 
     public MainViewModel ViewModel { get; }
 
@@ -76,10 +81,17 @@ public sealed partial class ShellPage : Page
             });
         }
 
-        ActualThemeChanged += (_, _) =>
+        ActualThemeChanged += OnActualThemeChanged;
+        _uiSettings.AdvancedEffectsEnabledChanged += OnAdvancedEffectsEnabledChanged;
+        // AccessibilitySettings.HighContrastChanged requires a UWP CoreWindow.
+        // UISettings color notifications also cover high contrast on desktop.
+        _uiSettings.ColorValuesChanged += OnSystemColorsChanged;
+        _glassXamlRoot = XamlRoot;
+        if (_glassXamlRoot is not null)
         {
-            ApplyNavChrome();
-        };
+            _glassXamlRoot.Changed += OnGlassXamlRootChanged;
+        }
+        UpdateSelectionRasterizationScale();
 
         WallpaperHelper.Changed += OnWallpaperSettingsChanged;
 
@@ -180,53 +192,71 @@ public sealed partial class ShellPage : Page
     }
 
     /// <summary>
-    /// Keep the left pane legible without covering the wallpaper behind the content area.
+    /// Keep the pane ordinary and apply glass only through the selected-item resources.
     /// </summary>
     private void ApplyNavChrome()
     {
-        try
+        if (!IsLoaded)
         {
-            if (WallpaperHelper.IsEnabled && WallpaperHelper.HasImage)
-            {
-                var isDark = ActualTheme == ElementTheme.Dark
-                             || (ActualTheme == ElementTheme.Default
-                                 && Application.Current.RequestedTheme == ApplicationTheme.Dark);
-                var pane = isDark
-                    ? Windows.UI.Color.FromArgb(0xE6, 0x20, 0x20, 0x24)
-                    : Windows.UI.Color.FromArgb(0xE6, 0xF3, 0xF3, 0xF3);
-                NavView.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                SetPaneBackground(pane);
-            }
-            else
-            {
-                object? brush = null;
-                if (Application.Current.Resources.ContainsKey("LayerFillColorDefaultBrush"))
-                {
-                    brush = Application.Current.Resources["LayerFillColorDefaultBrush"];
-                }
+            return;
+        }
 
-                var color = ActualTheme == ElementTheme.Dark
-                    ? Windows.UI.Color.FromArgb(255, 32, 32, 32)
-                    : Windows.UI.Color.FromArgb(255, 243, 243, 243);
-                NavView.Background = brush as Brush ?? new SolidColorBrush(color);
-                SetPaneBackground(color);
-            }
-        }
-        catch
-        {
-            var color = Windows.UI.Color.FromArgb(255, 40, 40, 40);
-            NavView.Background = new SolidColorBrush(color);
-            SetPaneBackground(color);
-        }
+        var glass = (LiquidGlassBrush)NavView.Resources["NavigationSelectionGlassBrush"];
+        var isDark = ActualTheme == ElementTheme.Dark;
+        var highContrast = _accessibilitySettings.HighContrast;
+        glass.FallbackColor = highContrast
+            ? _uiSettings.UIElementColor(UIElementType.Highlight)
+            : isDark
+                ? Windows.UI.Color.FromArgb(255, 64, 68, 76)
+                : Windows.UI.Color.FromArgb(255, 220, 230, 242);
+        // A mostly solid pane has little detail to refract. Accent transmission
+        // and the optical rim keep the selected surface visible on that backdrop.
+        var accent = _uiSettings.GetColorValue(UIColorType.Accent);
+        var accentMix = isDark ? 0.75 : 0.45;
+        var whiteMix = 1.0 - accentMix;
+        glass.TintRed = whiteMix + accent.R / 255.0 * accentMix;
+        glass.TintGreen = whiteMix + accent.G / 255.0 * accentMix;
+        glass.TintBlue = whiteMix + accent.B / 255.0 * accentMix;
+        glass.TintOpacity = isDark ? 0.45 : 0.40;
+        // Positive EV previously clipped the light pane toward white, hiding selection.
+        glass.Exposure = isDark ? 0.40 : -0.18;
+        glass.IsEnabled = !highContrast && _uiSettings.AdvancedEffectsEnabled;
+        UpdateSelectionRasterizationScale();
+
+        var hasWallpaper = WallpaperHelper.IsEnabled && WallpaperHelper.HasImage;
+        var paneColor = highContrast
+            ? _uiSettings.GetColorValue(UIColorType.Background)
+            : isDark
+                ? Windows.UI.Color.FromArgb(hasWallpaper ? (byte)0xE6 : (byte)255, 32, 32, 36)
+                : Windows.UI.Color.FromArgb(hasWallpaper ? (byte)0xE6 : (byte)255, 243, 243, 243);
+        ((SolidColorBrush)NavView.Resources["NavigationViewExpandedPaneBackground"]).Color = paneColor;
+        ((SolidColorBrush)NavView.Resources["NavigationViewDefaultPaneBackground"]).Color = paneColor;
+        NavView.Background = hasWallpaper
+            ? new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+            : Application.Current.Resources["LayerFillColorDefaultBrush"] as Brush
+                ?? new SolidColorBrush(paneColor);
     }
 
-    private void SetPaneBackground(Windows.UI.Color color)
+    private void UpdateSelectionRasterizationScale()
     {
-        if (NavView.Resources["NavigationViewExpandedPaneBackground"] is SolidColorBrush paneBrush)
+        var glass = (LiquidGlassBrush)NavView.Resources["NavigationSelectionGlassBrush"];
+        var scale = XamlRoot?.RasterizationScale ?? 1.0;
+        if (glass.RasterizationScale != scale)
         {
-            paneBrush.Color = color;
+            glass.RasterizationScale = scale;
         }
     }
+
+    private void OnActualThemeChanged(FrameworkElement sender, object args) => ApplyNavChrome();
+
+    private void OnAdvancedEffectsEnabledChanged(UISettings sender, object args)
+        => DispatcherQueue.TryEnqueue(ApplyNavChrome);
+
+    private void OnSystemColorsChanged(UISettings sender, object args)
+        => DispatcherQueue.TryEnqueue(ApplyNavChrome);
+
+    private void OnGlassXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
+        => UpdateSelectionRasterizationScale();
 
     private void NavView_OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
     {
@@ -364,10 +394,13 @@ public sealed partial class ShellPage : Page
 
             // Join after navigation; reuse the page's own VM — resolving another transient
             // ChatDetailViewModel here would leak it on the singleton media/WS services.
-            await Task.Delay(200);
             if (ContentFrame.Content is ChatDetailPage detailPage)
             {
                 await detailPage.ViewModel.AcceptIncomingAndJoinAsync(info.RoomId, info.RoomTitle);
+            }
+            else
+            {
+                _toast.Error("无法打开来电会话，请重新进入房间接听。");
             }
         }
         catch (Exception ex)
@@ -382,6 +415,15 @@ public sealed partial class ShellPage : Page
         _toast.MessageRaised -= OnToastMessage;
         _incomingCalls.Changed -= OnIncomingCallChanged;
         WallpaperHelper.Changed -= OnWallpaperSettingsChanged;
+        ActualThemeChanged -= OnActualThemeChanged;
+        _uiSettings.AdvancedEffectsEnabledChanged -= OnAdvancedEffectsEnabledChanged;
+        _uiSettings.ColorValuesChanged -= OnSystemColorsChanged;
+        if (_glassXamlRoot is not null)
+        {
+            _glassXamlRoot.Changed -= OnGlassXamlRootChanged;
+            _glassXamlRoot = null;
+        }
+        ((LiquidGlassBrush)NavView.Resources["NavigationSelectionGlassBrush"]).IsEnabled = false;
         if (App.Window is MainWindow mainWindow)
         {
             mainWindow.TrayStateChanged -= OnTrayStateChanged;

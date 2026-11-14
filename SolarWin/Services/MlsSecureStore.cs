@@ -31,8 +31,12 @@ public sealed class MlsSecureStore : IMlsSecureStore
             var plaintext = ProtectedData.Unprotect(protectedBytes, GetEntropy(accountId), DataProtectionScope.CurrentUser);
             try
             {
-                return JsonSerializer.Deserialize<MlsSecureIdentity>(plaintext, JsonDefaults.Options)
+                var identity = JsonSerializer.Deserialize<MlsSecureIdentity>(plaintext, JsonDefaults.Options)
                     ?? throw new CryptographicException("MLS identity file is empty.");
+                if (identity.DatabaseKey is not { Length: 32 } || identity.Signer is not { Length: > 0 }
+                    || identity.PublicKey is not { Length: > 0 })
+                    throw new CryptographicException("MLS identity file has invalid key material.");
+                return identity;
             }
             finally
             {

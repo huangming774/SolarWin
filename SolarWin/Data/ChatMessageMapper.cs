@@ -104,6 +104,7 @@ public static class ChatMessageMapper
         dto.Ciphertext = CloneBytes(entity.Ciphertext);
         dto.EncryptionHeader = CloneBytes(entity.EncryptionHeader);
         dto.EncryptionSignature = CloneBytes(entity.EncryptionSignature);
+        dto.EncryptionMeta = dto.GetEncryptionMeta();
 
         return dto;
     }
@@ -129,16 +130,17 @@ public static class ChatMessageMapper
         entity.IsEncrypted = dto.IsEncrypted;
         entity.RepliedMessageId = dto.RepliedMessageId;
         entity.ForwardedMessageId = dto.ForwardedMessageId;
-        entity.EncryptionScheme = dto.EncryptionScheme;
-        entity.EncryptionEpoch = dto.EncryptionEpoch;
+        var crypto = dto.GetEncryptionMeta();
+        entity.EncryptionScheme = crypto?.Scheme ?? dto.EncryptionScheme;
+        entity.EncryptionEpoch = crypto?.Epoch ?? dto.EncryptionEpoch;
         entity.EncryptionMessageType = dto.EncryptionMessageType;
         entity.Nonce = dto.Nonce;
 
         if (replaceBlobs)
         {
-            entity.Ciphertext = CloneBytes(dto.Ciphertext);
-            entity.EncryptionHeader = CloneBytes(dto.EncryptionHeader);
-            entity.EncryptionSignature = CloneBytes(dto.EncryptionSignature);
+            entity.Ciphertext = CloneBytes(crypto?.Ciphertext ?? dto.Ciphertext);
+            entity.EncryptionHeader = CloneBytes(crypto?.Header ?? dto.EncryptionHeader);
+            entity.EncryptionSignature = CloneBytes(crypto?.Signature ?? dto.EncryptionSignature);
         }
 
         entity.PayloadJson = SerializePayloadWithoutBlobs(dto);
@@ -153,7 +155,7 @@ public static class ChatMessageMapper
     {
         ArgumentNullException.ThrowIfNull(dto);
 
-        if (dto.Ciphertext is null && dto.EncryptionHeader is null && dto.EncryptionSignature is null)
+        if (dto.Ciphertext is null && dto.EncryptionHeader is null && dto.EncryptionSignature is null && dto.EncryptionMeta is null)
         {
             return JsonSerializer.Serialize(dto, JsonOptions);
         }
@@ -189,6 +191,9 @@ public static class ChatMessageMapper
             RepliedMessage = dto.RepliedMessage,
             ForwardedMessageId = dto.ForwardedMessageId,
             ForwardedMessage = dto.ForwardedMessage,
+            ThreadId = dto.ThreadId,
+            IsThreadRoot = dto.IsThreadRoot,
+            ThreadRepliesCount = dto.ThreadRepliesCount,
             SenderId = dto.SenderId,
             Sender = dto.Sender,
             ChatRoomId = dto.ChatRoomId,
@@ -201,4 +206,45 @@ public static class ChatMessageMapper
 
     private static byte[]? CloneBytes(byte[]? source)
         => source is { Length: > 0 } ? (byte[])source.Clone() : source is { Length: 0 } ? [] : null;
+
+    private static Guid? ReadThreadId(string? payload)
+    {
+        if (string.IsNullOrWhiteSpace(payload)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            return doc.RootElement.TryGetProperty("thread_id", out var value)
+                && value.ValueKind == JsonValueKind.String
+                && Guid.TryParse(value.GetString(), out var id)
+                ? id
+                : null;
+        }
+        catch { return null; }
+    }
+
+    private static bool ReadBool(string? payload, string name)
+    {
+        if (string.IsNullOrWhiteSpace(payload)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            return doc.RootElement.TryGetProperty(name, out var value)
+                && value.ValueKind == JsonValueKind.True;
+        }
+        catch { return false; }
+    }
+
+    private static int ReadInt(string? payload, string name)
+    {
+        if (string.IsNullOrWhiteSpace(payload)) return 0;
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            return doc.RootElement.TryGetProperty(name, out var value)
+                && value.TryGetInt32(out var result)
+                ? result
+                : 0;
+        }
+        catch { return 0; }
+    }
 }

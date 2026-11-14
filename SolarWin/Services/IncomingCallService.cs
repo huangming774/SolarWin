@@ -72,7 +72,7 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
             _auth.AuthenticationStateChanged += OnAuthChanged;
         }
 
-        _ = _ws.ConnectAsync();
+        _ = EnsureConnectedAsync();
     }
 
     public void Stop()
@@ -89,8 +89,8 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
             _auth.AuthenticationStateChanged -= OnAuthChanged;
         }
 
-        StopRing();
         Clear(raise: true);
+        StopRing();
     }
 
     public void PresentInvite(IncomingCallInfo info)
@@ -121,7 +121,7 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
             _current = info;
         }
 
-        StartRing();
+        StartRing(info);
         try
         {
             _system.Show(
@@ -198,17 +198,23 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
 
     public IncomingCallInfo? Accept()
     {
-        StopRing();
         IncomingCallInfo? info;
         lock (_gate)
         {
             info = _current;
             SuppressCurrentInvite_NoLock();
             _current = null;
+            StopRing();
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
         return info;
+    }
+
+    private async Task EnsureConnectedAsync()
+    {
+        try { await _ws.ConnectAsync().ConfigureAwait(false); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[IncomingCall] connect: {ex.GetType().Name}"); }
     }
 
     private void OnAuthChanged(object? sender, EventArgs e)
@@ -220,7 +226,7 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
             return;
         }
 
-        _ = _ws.ConnectAsync();
+        _ = EnsureConnectedAsync();
     }
 
     private void OnPacket(object? sender, ChatWsPacket packet)
@@ -264,15 +270,15 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
             return false;
         }
 
-        var t = text.ToLowerInvariant();
-        return t.Contains("call.invite", StringComparison.Ordinal)
-               || t.Contains("call_invite", StringComparison.Ordinal)
-               || t.Contains("realtime.invite", StringComparison.Ordinal)
-               || t.Contains("realtime_invite", StringComparison.Ordinal)
-               || string.Equals(t.Trim(), "chat.realtime", StringComparison.Ordinal)
-               || (t.Contains("invite", StringComparison.Ordinal) && t.Contains("call", StringComparison.Ordinal))
-               || (t.Contains("invite", StringComparison.Ordinal) && t.Contains("realtime", StringComparison.Ordinal))
-               || (t.Contains("ring", StringComparison.Ordinal) && t.Contains("call", StringComparison.Ordinal));
+        var t = text;
+        return t.Contains("call.invite", StringComparison.OrdinalIgnoreCase)
+               || t.Contains("call_invite", StringComparison.OrdinalIgnoreCase)
+               || t.Contains("realtime.invite", StringComparison.OrdinalIgnoreCase)
+               || t.Contains("realtime_invite", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(t.Trim(), "chat.realtime", StringComparison.OrdinalIgnoreCase)
+               || (t.Contains("invite", StringComparison.OrdinalIgnoreCase) && t.Contains("call", StringComparison.OrdinalIgnoreCase))
+               || (t.Contains("invite", StringComparison.OrdinalIgnoreCase) && t.Contains("realtime", StringComparison.OrdinalIgnoreCase))
+               || (t.Contains("ring", StringComparison.OrdinalIgnoreCase) && t.Contains("call", StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool LooksLikeCallEnded(string? text)
@@ -282,13 +288,13 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
             return false;
         }
 
-        var t = text.ToLowerInvariant();
-        var isCall = t.Contains("call", StringComparison.Ordinal)
-                     || t.Contains("realtime", StringComparison.Ordinal);
+        var t = text;
+        var isCall = t.Contains("call", StringComparison.OrdinalIgnoreCase)
+                     || t.Contains("realtime", StringComparison.OrdinalIgnoreCase);
         return isCall
-               && (t.Contains("ended", StringComparison.Ordinal)
-                   || t.Contains("terminated", StringComparison.Ordinal)
-                   || t.Contains("hangup", StringComparison.Ordinal));
+               && (t.Contains("ended", StringComparison.OrdinalIgnoreCase)
+                   || t.Contains("terminated", StringComparison.OrdinalIgnoreCase)
+                   || t.Contains("hangup", StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool TryParseInvite(ChatWsPacket packet, out IncomingCallInfo? info)
@@ -521,12 +527,16 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
 
     private static string GetRoomKey(Guid roomId) => $"room:{roomId:N}";
 
-    private void StartRing()
+    private void StartRing(IncomingCallInfo expected)
     {
-        StopRing();
-        _ringCts = new CancellationTokenSource();
-        var ct = _ringCts.Token;
-        _ = RingLoopAsync(ct);
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_current, expected)) return;
+            StopRing(force: true);
+            _ringCts = new CancellationTokenSource();
+            var ct = _ringCts.Token;
+            _ = RingLoopAsync(ct);
+        }
     }
 
     private async Task RingLoopAsync(CancellationToken ct)
@@ -591,7 +601,16 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
         }
     }
 
-    private void StopRing()
+    private void StopRing(bool force = false)
+    {
+        lock (_gate)
+        {
+            if (!force && _current is not null) return;
+            StopRingCore();
+        }
+    }
+
+    private void StopRingCore()
     {
         try
         {

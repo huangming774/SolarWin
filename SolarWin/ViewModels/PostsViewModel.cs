@@ -26,6 +26,7 @@ public partial class PostsViewModel : ObservableObject
     private readonly IAuthService _auth;
     private readonly List<(StickerPack Pack, List<SnSticker> Stickers)> _postStickerPackCache = [];
 
+    private int _accountVersion;
     private int _offset;
     private bool _usingTimeline = true;
     private string? _publisherName;
@@ -43,6 +44,29 @@ public partial class PostsViewModel : ObservableObject
         _toast = toast;
         _imageLoader = imageLoader;
         _auth = auth;
+        _auth.AuthenticationStateChanged += (_, _) =>
+        {
+            if (_auth.IsAuthenticated) return;
+            ++_accountVersion;
+            Items.Clear();
+            PendingAttachments.Clear();
+            PostStickerItems.Clear();
+            PostStickerPacks.Clear();
+            _postStickerPackCache.Clear();
+            _postStickerPacksLoaded = false;
+            _publisherResolved = false;
+            _publisherName = null;
+            _offset = 0;
+            NewPostContent = string.Empty;
+            ErrorMessage = null;
+            StatusText = string.Empty;
+            IsBusy = IsLoadingMore = IsPosting = IsUploadingImage = IsPostStickerLoading = false;
+            UploadProgress = 0;
+            HasMore = true;
+            NotifyComposer();
+            OnPropertyChanged(nameof(IsEmpty));
+            OnPropertyChanged(nameof(ShowContent));
+        };
     }
 
     public ObservableCollection<PostItemViewModel> Items { get; } = [];
@@ -129,6 +153,7 @@ public partial class PostsViewModel : ObservableObject
 
     public async Task EnsurePostStickerPickerLoadedAsync()
     {
+        var accountVersion = _accountVersion;
         if (_postStickerPacksLoaded || IsPostStickerLoading)
         {
             return;
@@ -138,7 +163,7 @@ public partial class PostsViewModel : ObservableObject
         {
             IsPostStickerLoading = true;
             PostStickerStatus = "正在加载我的贴纸包…";
-            var ownerships = await _api.GetMyStickerPacksAsync().ConfigureAwait(true);
+            var ownerships = await ForAccountAsync(_api.GetMyStickerPacksAsync(), accountVersion).ConfigureAwait(true);
 
             _postStickerPackCache.Clear();
             PostStickerPacks.Clear();
@@ -166,9 +191,9 @@ public partial class PostsViewModel : ObservableObject
                 {
                     try
                     {
-                        stickers = await _api.GetStickerPackContentAsync(pack.Id).ConfigureAwait(true);
+                        stickers = await ForAccountAsync(_api.GetStickerPackContentAsync(pack.Id), accountVersion).ConfigureAwait(true);
                     }
-                    catch (SolarApiException)
+                    catch (SolarApiException) when (accountVersion == _accountVersion)
                     {
                         stickers = [];
                     }
@@ -199,19 +224,23 @@ public partial class PostsViewModel : ObservableObject
             SelectedPostStickerPackIndex = 0;
             ShowPostStickerPack(0);
         }
-        catch (SolarApiException ex)
+        catch (SolarApiException ex) when (accountVersion == _accountVersion)
         {
             PostStickerStatus = ex.ApiMessage ?? ex.Message;
             _toast.Error("贴纸加载失败：" + (ex.ApiMessage ?? ex.Message));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (accountVersion == _accountVersion)
         {
             PostStickerStatus = ex.Message;
             _toast.Error("贴纸加载失败");
         }
+        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
         finally
         {
-            IsPostStickerLoading = false;
+            if (accountVersion == _accountVersion)
+            {
+                IsPostStickerLoading = false;
+            }
         }
     }
 
@@ -304,6 +333,8 @@ public partial class PostsViewModel : ObservableObject
     [RelayCommand]
     private async Task LoadAsync()
     {
+        if (IsBusy || IsLoadingMore) return;
+        var accountVersion = _accountVersion;
         try
         {
             IsBusy = true;
@@ -313,7 +344,7 @@ public partial class PostsViewModel : ObservableObject
             OnPropertyChanged(nameof(IsEmpty));
             OnPropertyChanged(nameof(ShowContent));
 
-            var list = await FetchPageAsync(reset: true).ConfigureAwait(true);
+            var list = await ForAccountAsync(FetchPageAsync(reset: true), accountVersion).ConfigureAwait(true);
             AppendPostsSafe(list);
 
             if (Items.Count == 0)
@@ -321,13 +352,13 @@ public partial class PostsViewModel : ObservableObject
                 // Last resort: force public feed then featured
                 try
                 {
-                    var publicList = await _api.GetPostsAsync(0, PageSize).ConfigureAwait(true);
+                    var publicList = await ForAccountAsync(_api.GetPostsAsync(0, PageSize), accountVersion).ConfigureAwait(true);
                     AppendPostsSafe(publicList);
                     _usingTimeline = false;
                     _offset = publicList.Count;
                     HasMore = publicList.Count >= PageSize;
                 }
-                catch (SolarApiException)
+                catch (SolarApiException) when (accountVersion == _accountVersion)
                 {
                     // try featured
                 }
@@ -336,13 +367,13 @@ public partial class PostsViewModel : ObservableObject
                 {
                     try
                     {
-                        var featured = await _api.GetFeaturedPostsAsync().ConfigureAwait(true);
+                        var featured = await ForAccountAsync(_api.GetFeaturedPostsAsync(), accountVersion).ConfigureAwait(true);
                         AppendPostsSafe(featured);
                         _usingTimeline = false;
                         _offset = featured.Count;
                         HasMore = false;
                     }
-                    catch (SolarApiException)
+                    catch (SolarApiException) when (accountVersion == _accountVersion)
                     {
                         // leave empty
                     }
@@ -357,31 +388,36 @@ public partial class PostsViewModel : ObservableObject
                 StatusText = "暂无帖子（接口无数据或解析失败）";
             }
         }
-        catch (SolarApiException ex)
+        catch (SolarApiException ex) when (accountVersion == _accountVersion)
         {
             ErrorMessage = ex.ApiMessage ?? ex.Message;
             StatusText = "加载失败";
             _toast.Error("帖子加载失败：" + ErrorMessage);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (accountVersion == _accountVersion)
         {
             ErrorMessage = ex.Message;
             StatusText = "加载失败";
             _toast.Error("帖子加载失败");
         }
+        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
         finally
         {
-            IsBusy = false;
-            _allowFeedModeReload = true;
-            OnPropertyChanged(nameof(IsEmpty));
-            OnPropertyChanged(nameof(ShowContent));
-            OnPropertyChanged(nameof(HasError));
+            if (accountVersion == _accountVersion)
+            {
+                IsBusy = false;
+                _allowFeedModeReload = true;
+                OnPropertyChanged(nameof(IsEmpty));
+                OnPropertyChanged(nameof(ShowContent));
+                OnPropertyChanged(nameof(HasError));
+            }
         }
     }
 
     [RelayCommand]
     private async Task LoadMoreAsync()
     {
+        var accountVersion = _accountVersion;
         if (IsLoadingMore || IsBusy || !HasMore)
         {
             return;
@@ -390,19 +426,23 @@ public partial class PostsViewModel : ObservableObject
         try
         {
             IsLoadingMore = true;
-            var list = await FetchPageAsync(reset: false).ConfigureAwait(true);
+            var list = await ForAccountAsync(FetchPageAsync(reset: false), accountVersion).ConfigureAwait(true);
             AppendPostsSafe(list);
 
             StatusText = _usingTimeline
                 ? $"时间线 · {Items.Count} 条"
                 : $"公共 · {Items.Count} 条";        }
-        catch (SolarApiException ex)
+        catch (SolarApiException ex) when (accountVersion == _accountVersion)
         {
             _toast.Error($"加载更多失败:{ex.Message}");
         }
+        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
         finally
         {
-            IsLoadingMore = false;
+            if (accountVersion == _accountVersion)
+            {
+                IsLoadingMore = false;
+            }
         }
     }
 
@@ -411,6 +451,13 @@ public partial class PostsViewModel : ObservableObject
         foreach (var post in posts)
         {
             if (post.Id == Guid.Empty)
+            {
+                continue;
+            }
+
+            // The main feed is for top-level posts. Replies belong to the post
+            // detail view's dedicated replies section.
+            if (post.RepliedPostId is not null || post.RepliedPost is not null)
             {
                 continue;
             }
@@ -457,6 +504,7 @@ public partial class PostsViewModel : ObservableObject
         long size,
         bool isVideo)
     {
+        var accountVersion = _accountVersion;
         if (PendingAttachments.Count >= MaxPendingAttachments)
         {
             _toast.Warning($"每条帖子最多添加 {MaxPendingAttachments} 个附件");
@@ -481,13 +529,13 @@ public partial class PostsViewModel : ObservableObject
             UploadProgress = 0;
             ErrorMessage = null;
 
-            var progress = new Progress<double>(p => UploadProgress = p);
+            var progress = new Progress<double>(p => { if (accountVersion == _accountVersion) UploadProgress = p; });
             const long chunkedUploadThreshold = 5L * 1024 * 1024;
             var file = size >= chunkedUploadThreshold
-                ? await _api.UploadFileChunkedAsync(
-                    stream, fileName, contentType, size, parentId: null, progress, CancellationToken.None).ConfigureAwait(true)
-                : await _api.UploadFileDirectAsync(
-                    stream, fileName, contentType, size, parentId: null, progress, CancellationToken.None).ConfigureAwait(true);
+                ? await ForAccountAsync(_api.UploadFileChunkedAsync(
+                    stream, fileName, contentType, size, parentId: null, progress, CancellationToken.None), accountVersion).ConfigureAwait(true)
+                : await ForAccountAsync(_api.UploadFileDirectAsync(
+                    stream, fileName, contentType, size, parentId: null, progress, CancellationToken.None), accountVersion).ConfigureAwait(true);
 
             var id = file.Id ?? CloudFileUrlHelper.ResolveFileId(file);
             if (string.IsNullOrWhiteSpace(id))
@@ -506,20 +554,24 @@ public partial class PostsViewModel : ObservableObject
             NotifyComposer();
             _toast.Success(isVideo ? "视频已添加" : "图片已添加");
         }
-        catch (SolarApiException ex)
+        catch (SolarApiException ex) when (accountVersion == _accountVersion)
         {
             ErrorMessage = ex.Message;
             _toast.Error((isVideo ? "视频" : "图片") + "上传失败：" + (ex.ApiMessage ?? ex.Message));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (accountVersion == _accountVersion)
         {
             ErrorMessage = ex.Message;
             _toast.Error((isVideo ? "视频" : "图片") + "上传失败");
         }
+        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
         finally
         {
-            IsUploadingImage = false;
-            NotifyComposer();
+            if (accountVersion == _accountVersion)
+            {
+                IsUploadingImage = false;
+                NotifyComposer();
+            }
         }
     }
 
@@ -555,6 +607,7 @@ public partial class PostsViewModel : ObservableObject
     [RelayCommand]
     private async Task CreatePostAsync()
     {
+        var accountVersion = _accountVersion;
         var content = NewPostContent?.Trim() ?? string.Empty;
         // Keep the local metadata until the create response has been turned into a
         // feed item. Sphere may return attachment ids without expanding file data.
@@ -575,7 +628,7 @@ public partial class PostsViewModel : ObservableObject
             IsPosting = true;
             ErrorMessage = null;
 
-            var pub = await ResolvePublisherNameAsync().ConfigureAwait(true);
+            var pub = await ForAccountAsync(ResolvePublisherNameAsync(), accountVersion).ConfigureAwait(true);
             var request = new CreatePostRequest
             {
                 // Server rejects empty content only when attachments are also empty.
@@ -591,7 +644,7 @@ public partial class PostsViewModel : ObservableObject
                 request.Content = " ";
             }
 
-            var created = await _api.CreatePostAsync(request, pub).ConfigureAwait(true);
+            var created = await ForAccountAsync(_api.CreatePostAsync(request, pub), accountVersion).ConfigureAwait(true);
             HydrateCreatedAttachments(created, pendingAttachments);
             try
             {
@@ -610,21 +663,21 @@ public partial class PostsViewModel : ObservableObject
                 : $"公共 · {Items.Count} 条";
             _toast.Success(attachmentIds.Count > 0 ? "已发布（含媒体）" : "已发布");
         }
-        catch (SolarApiException ex)
+        catch (SolarApiException ex) when (accountVersion == _accountVersion)
         {
             // Retry with explicit caption if content-required.
             if (IsContentRequiredError(ex) && attachmentIds.Count > 0)
             {
                 try
                 {
-                    var pub = await ResolvePublisherNameAsync().ConfigureAwait(true);
-                    var created = await _api.CreatePostAsync(new CreatePostRequest
+                    var pub = await ForAccountAsync(ResolvePublisherNameAsync(), accountVersion).ConfigureAwait(true);
+                    var created = await ForAccountAsync(_api.CreatePostAsync(new CreatePostRequest
                     {
                         Content = string.IsNullOrWhiteSpace(content) ? "分享图片" : content,
                         Visibility = 0,
                         Type = 0,
                         Attachments = attachmentIds,
-                    }, pub).ConfigureAwait(true);
+                    }, pub), accountVersion).ConfigureAwait(true);
 
                     HydrateCreatedAttachments(created, pendingAttachments);
                     Items.Insert(0, new PostItemViewModel(created, _imageLoader, bindCachedImages: false));
@@ -634,7 +687,8 @@ public partial class PostsViewModel : ObservableObject
                     _toast.Success("已发布（含图片）");
                     return;
                 }
-                catch (SolarApiException retryEx)
+                catch (OperationCanceledException) when (accountVersion != _accountVersion) { return; }
+                catch (SolarApiException retryEx) when (accountVersion == _accountVersion)
                 {
                     ErrorMessage = retryEx.Message;
                     _toast.Error("发布失败：" + (retryEx.ApiMessage ?? retryEx.Message));
@@ -645,13 +699,17 @@ public partial class PostsViewModel : ObservableObject
             ErrorMessage = ex.Message;
             _toast.Error("发布失败：" + (ex.ApiMessage ?? ex.Message));
         }
+        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
         finally
         {
-            IsPosting = false;
-            NotifyComposer();
-            OnPropertyChanged(nameof(IsEmpty));
-            OnPropertyChanged(nameof(ShowContent));
-            OnPropertyChanged(nameof(HasError));
+            if (accountVersion == _accountVersion)
+            {
+                IsPosting = false;
+                NotifyComposer();
+                OnPropertyChanged(nameof(IsEmpty));
+                OnPropertyChanged(nameof(ShowContent));
+                OnPropertyChanged(nameof(HasError));
+            }
         }
     }
 
@@ -697,8 +755,28 @@ public partial class PostsViewModel : ObservableObject
                || msg.Contains("Content is required", StringComparison.OrdinalIgnoreCase);
     }
 
+    private void EnsureAccount(int version)
+    {
+        if (version != _accountVersion) throw new OperationCanceledException("Account changed.");
+    }
+
+    private async Task<T> ForAccountAsync<T>(Task<T> task, int version)
+    {
+        try
+        {
+            var result = await task.ConfigureAwait(true);
+            EnsureAccount(version);
+            return result;
+        }
+        catch (Exception) when (version != _accountVersion)
+        {
+            throw new OperationCanceledException("Account changed.");
+        }
+    }
+
     private async Task<List<SnPost>> FetchPageAsync(bool reset)
     {
+        var accountVersion = _accountVersion;
         if (reset)
         {
             _offset = 0;
@@ -708,7 +786,7 @@ public partial class PostsViewModel : ObservableObject
         if (FeedModeIndex == 1)
         {
             _usingTimeline = false;
-            var publicList = await _api.GetPostsAsync(_offset, PageSize).ConfigureAwait(true);
+            var publicList = await ForAccountAsync(_api.GetPostsAsync(_offset, PageSize), accountVersion).ConfigureAwait(true);
             _offset += publicList.Count;
             HasMore = publicList.Count >= PageSize;
             return publicList;
@@ -717,29 +795,30 @@ public partial class PostsViewModel : ObservableObject
         // Mode 0: home feed — GetHomeTimelineAsync tries timeline/home → timeline events → public posts.
         try
         {
-            var list = await _api.GetHomeTimelineAsync(_offset, PageSize).ConfigureAwait(true);
+            var list = await ForAccountAsync(_api.GetHomeTimelineAsync(_offset, PageSize), accountVersion).ConfigureAwait(true);
             _usingTimeline = true;
             _offset += list.Count;
             // If we got a full page, assume more; timeline event feed may not paginate cleanly.
             HasMore = list.Count >= Math.Min(PageSize, 20);
             if (list.Count == 0 && reset)
             {
-                return await LoadPublicFallbackAsync().ConfigureAwait(true);
+                return await ForAccountAsync(LoadPublicFallbackAsync(), accountVersion).ConfigureAwait(true);
             }
 
             return list;
         }
-        catch (Exception) when (reset)
+        catch (Exception) when (reset && accountVersion == _accountVersion)
         {
-            return await LoadPublicFallbackAsync().ConfigureAwait(true);
+            return await ForAccountAsync(LoadPublicFallbackAsync(), accountVersion).ConfigureAwait(true);
         }
     }
 
     private async Task<List<SnPost>> LoadPublicFallbackAsync()
     {
+        var accountVersion = _accountVersion;
         _usingTimeline = false;
         _offset = 0;
-        var publicList = await _api.GetPostsAsync(0, PageSize).ConfigureAwait(true);
+        var publicList = await ForAccountAsync(_api.GetPostsAsync(0, PageSize), accountVersion).ConfigureAwait(true);
         _offset = publicList.Count;
         HasMore = publicList.Count >= PageSize;
         return publicList;
@@ -751,6 +830,7 @@ public partial class PostsViewModel : ObservableObject
     /// </summary>
     private async Task<string?> ResolvePublisherNameAsync()
     {
+        var accountVersion = _accountVersion;
         if (_publisherResolved)
         {
             return _publisherName;
@@ -765,10 +845,10 @@ public partial class PostsViewModel : ObservableObject
 
         try
         {
-            var publishers = await _api.GetAccountPublishersAsync(accountId).ConfigureAwait(true);
+            var publishers = await ForAccountAsync(_api.GetAccountPublishersAsync(accountId), accountVersion).ConfigureAwait(true);
             _publisherName = publishers.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Name))?.Name;
         }
-        catch (SolarApiException)
+        catch (SolarApiException) when (accountVersion == _accountVersion)
         {
             // Best-effort; post without pub.
         }

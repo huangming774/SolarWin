@@ -59,6 +59,17 @@ public partial class ChatViewModel : ObservableObject
         BindCacheToAccount();
         if (!_authService.IsAuthenticated)
         {
+            ++_loadGeneration;
+            _wsRefreshCts?.Cancel();
+            _messageSearchCts?.Cancel();
+            _userSearchCts?.Cancel();
+            _roomsSyncTimestamp = 0;
+            UserSearchQuery = string.Empty;
+            UserSearchResults.Clear();
+            MessageSearchResults.Clear();
+            IsBusy = IsRefreshing = false;
+            ErrorMessage = null;
+            StatusText = string.Empty;
             Rooms.Clear();
             PendingInvites.Clear();
             Groups.Clear();
@@ -542,6 +553,7 @@ public partial class ChatViewModel : ObservableObject
             try
             {
                 rooms = await _api.GetChatRoomsAsync().ConfigureAwait(true);
+                if (gen != _loadGeneration) return;
                 // L1 only until summary arrives; then PersistRoomsFull with remove-missing.
                 _cache.SetRooms(rooms, persistSqlite: false);
             }
@@ -581,6 +593,7 @@ public partial class ChatViewModel : ObservableObject
             try
             {
                 summary = await _api.GetChatSummaryAsync().ConfigureAwait(true);
+                if (gen != _loadGeneration) return;
                 if (summary is not null)
                 {
                     _cache.SetSummary(summary);
@@ -638,6 +651,7 @@ public partial class ChatViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            if (gen != _loadGeneration) return;
             if (!HasCache)
             {
                 ErrorMessage = ex.Message;
@@ -646,8 +660,11 @@ public partial class ChatViewModel : ObservableObject
         }
         finally
         {
-            IsBusy = false;
-            IsRefreshing = false;
+            if (gen == _loadGeneration)
+            {
+                IsBusy = false;
+                IsRefreshing = false;
+            }
         }
     }
 
@@ -1374,7 +1391,10 @@ public partial class ChatViewModel : ObservableObject
     {
         // Build map of existing by room id
         var existing = Rooms.ToDictionary(r => r.RoomId);
-        Rooms.Clear();
+        var wanted = next.Select(r => r.RoomId).ToHashSet();
+        for (var i = Rooms.Count - 1; i >= 0; i--)
+            if (!wanted.Contains(Rooms[i].RoomId)) Rooms.RemoveAt(i);
+        var position = 0;
 
         foreach (var n in next)
         {
@@ -1388,7 +1408,24 @@ public partial class ChatViewModel : ObservableObject
                 }
             }
 
-            Rooms.Add(n);
+            var index = -1;
+            for (var i = position; i < Rooms.Count; i++)
+                if (Rooms[i].RoomId == n.RoomId) { index = i; break; }
+            if (index < 0) Rooms.Insert(position, n);
+            else
+            {
+                if (index != position) Rooms.Move(index, position);
+                var current = Rooms[position];
+                if (current.Name == n.Name && current.AvatarUrl == n.AvatarUrl && current.Description == n.Description)
+                {
+                    current.LastMessagePreview = n.LastMessagePreview;
+                    current.LastMessageTime = n.LastMessageTime;
+                    current.ApplyUnread(n.UnreadCount);
+                    current.RefreshRoom(n.Room);
+                }
+                else Rooms[position] = n;
+            }
+            position++;
         }
     }
 

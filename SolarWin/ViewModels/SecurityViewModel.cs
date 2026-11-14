@@ -1,12 +1,9 @@
 using System.Collections.ObjectModel;
-using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Microsoft.UI.Xaml;
 using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
-using SolarWin.Views;
 
 namespace SolarWin.ViewModels;
 
@@ -20,9 +17,6 @@ public partial class SecurityViewModel : ObservableObject
         _api = api;
         _toast = toast;
     }
-
-    /// <summary>Set by SecurityPage for dialogs.</summary>
-    public XamlRoot? XamlRoot { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNotBusy))]
@@ -53,9 +47,6 @@ public partial class SecurityViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string ContactVerifyCode { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial string PasskeyLabel { get; set; } = "Windows Hello";
 
     public ObservableCollection<DeviceRowViewModel> Devices { get; } = [];
     public ObservableCollection<SessionRowViewModel> Sessions { get; } = [];
@@ -457,65 +448,6 @@ public partial class SecurityViewModel : ObservableObject
             await LoadContactsAsync().ConfigureAwait(true);
             _toast.Success("联系方式已验证");
         }, "验证失败");
-    }
-
-    [RelayCommand]
-    private async Task RegisterPasskeyAsync()
-    {
-        if (XamlRoot is null)
-        {
-            ErrorMessage = "界面未就绪。";
-            return;
-        }
-
-        await RunActionAsync(async () =>
-        {
-            StatusMessage = "开始 Passkey 注册…";
-            var optionsJson = await _api.StartPasskeyRegistrationWithDeviceAsync().ConfigureAwait(true);
-            var dialog = new WebAuthnDialog("create", optionsJson) { XamlRoot = XamlRoot };
-            _ = await dialog.ShowAsync();
-            if (string.IsNullOrWhiteSpace(dialog.ResultJson))
-            {
-                throw new SolarApiException(dialog.ErrorMessage ?? "Passkey 注册已取消。");
-            }
-
-            using var doc = JsonDocument.Parse(dialog.ResultJson);
-            var root = doc.RootElement;
-            string? Get(params string[] names)
-            {
-                foreach (var n in names)
-                {
-                    if (root.TryGetProperty(n, out var p) && p.ValueKind == JsonValueKind.String)
-                    {
-                        return p.GetString();
-                    }
-                }
-
-                return null;
-            }
-
-            var complete = new PasskeyRegistrationCompleteRequest
-            {
-                DeviceId = DeviceInfoHelper.GetDeviceId(),
-                ClientDataJson = Get("clientDataJSON", "client_data_json"),
-                AttestationObject = Get("attestationObject", "attestation_object"),
-                Label = string.IsNullOrWhiteSpace(PasskeyLabel) ? "SolarWin" : PasskeyLabel.Trim(),
-            };
-
-            // Some APIs expect the raw credential JSON — try structured first, fallback to raw.
-            try
-            {
-                await _api.CompletePasskeyRegistrationDetailedAsync(complete).ConfigureAwait(true);
-            }
-            catch (SolarApiException)
-            {
-                await _api.CompletePasskeyRegistrationAsync(dialog.ResultJson).ConfigureAwait(true);
-            }
-
-            await LoadFactorsAsync().ConfigureAwait(true);
-            _toast.Success("Passkey 已注册");
-            StatusMessage = "Passkey 注册成功。";
-        }, "Passkey 注册失败");
     }
 
     [RelayCommand]

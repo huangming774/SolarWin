@@ -62,6 +62,32 @@ public partial class App : Application
         };
     }
 
+    private static readonly object ShutdownLock = new();
+    private static Task? _shutdownTask;
+
+    public static Task ShutdownAsync()
+    {
+        lock (ShutdownLock) return _shutdownTask ??= ShutdownCoreAsync();
+    }
+
+    private static async Task ShutdownCoreAsync()
+    {
+        // A failed network shutdown must not skip local persistence.
+        async Task Step(Func<Task> action)
+        {
+            try { await action().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Shutdown] {ex}"); }
+        }
+        try { Services.GetService<IIncomingCallService>()?.Stop(); } catch { }
+        try { Services.GetService<IChatMessageNotifier>()?.Stop(); } catch { }
+        await Step(() => Services.GetRequiredService<IChatWebSocketService>().DisposeAsync().AsTask());
+        await Step(() => Services.GetRequiredService<IRealtimeCallService>().DisconnectAsync());
+        await Step(() => ((IAsyncDisposable)Services.GetRequiredService<SolarWin.Data.IChatWritePump>()).DisposeAsync().AsTask());
+        await Step(() => ((IAsyncDisposable)Services.GetRequiredService<IMlsClientService>()).DisposeAsync().AsTask());
+        await Step(() => Services.GetRequiredService<IMcpBridgeService>().StopAsync());
+        try { Services.GetService<ITrayService>()?.Dispose(); } catch { }
+    }
+
     private static ServiceProvider ConfigureServices()
     {
         var services = new ServiceCollection();
@@ -115,6 +141,22 @@ public partial class App : Application
         DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         ThemeHelper.ApplyToWindow(Window, ThemeHelper.GetSavedTheme());
 
+        if (Window is MainWindow startingWindow)
+        {
+            var loading = new Microsoft.UI.Xaml.Controls.StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Spacing = 16,
+            };
+            loading.Children.Add(new Microsoft.UI.Xaml.Controls.ProgressRing { IsActive = true, Width = 40, Height = 40 });
+            loading.Children.Add(new Microsoft.UI.Xaml.Controls.TextBlock { Text = "正在恢复登录状态…" });
+            startingWindow.GetRootFrame().Content = loading;
+        }
+        // Show chrome before any profile/MLS network work. Do not expose a second
+        // login flow until initialization completes.
+        Window.Activate();
+
         var auth = _services.GetRequiredService<IAuthService>();
         try
         {
@@ -124,8 +166,6 @@ public partial class App : Application
         {
             // Offline / invalid token — stay logged out or use cache inside Initialize.
         }
-
-        Window.Activate();
 
         if (AppSettings.McpEnabled)
         {

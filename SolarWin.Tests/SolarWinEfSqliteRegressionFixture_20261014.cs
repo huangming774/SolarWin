@@ -57,6 +57,11 @@ internal sealed class SolarWinEfSqliteRegressionFixture : IAccountDbContextFacto
         }
     }
 
+    public void FailReady()
+    {
+        lock (_gate) _ready = FaultedReady();
+    }
+
     public void Bind(Guid accountId)
     {
         ArgumentOutOfRangeException.ThrowIfEqual(accountId, Guid.Empty);

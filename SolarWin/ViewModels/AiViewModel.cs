@@ -23,11 +23,19 @@ public partial class AiViewModel : ObservableObject
     private readonly List<AiChatTurn> _history = [];
     private int _chatGeneration;
 
-    public AiViewModel(IAiChatService ai, IToastService toast)
+    public AiViewModel(IAiChatService ai, IToastService toast, IAuthService auth)
     {
         _ai = ai;
         _toast = toast;
         LoadSettingsFromStore();
+        auth.AuthenticationStateChanged += (_, _) =>
+        {
+            if (!auth.IsAuthenticated)
+            {
+                NewChat();
+                Draft = string.Empty;
+            }
+        };
     }
 
     public ObservableCollection<AiBubbleItem> Messages { get; } = [];
@@ -472,32 +480,5 @@ public partial class AiBubbleItem : ObservableObject
 internal static class DispatcherQueueExtensions
 {
     public static Task EnqueueAsync(this Microsoft.UI.Dispatching.DispatcherQueue queue, Action action)
-    {
-        var tcs = new TaskCompletionSource();
-        if (!queue.TryEnqueue(() =>
-            {
-                try
-                {
-                    action();
-                    tcs.SetResult();
-                }
-                catch (Exception ex)
-                {
-                    tcs.SetException(ex);
-                }
-            }))
-        {
-            try
-            {
-                action();
-                tcs.SetResult();
-            }
-            catch (Exception ex)
-            {
-                tcs.SetException(ex);
-            }
-        }
-
-        return tcs.Task;
-    }
+        => UiDispatcher.RunAsync(queue, action);
 }

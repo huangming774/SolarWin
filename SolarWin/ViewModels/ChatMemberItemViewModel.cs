@@ -40,4 +40,41 @@ public partial class ChatMemberItemViewModel : ObservableObject
     public bool IsTimedOut { get; }
 
     public string TimeoutText { get; }
+
+    [ObservableProperty]
+    public partial bool IsOnline { get; private set; }
+
+    [ObservableProperty]
+    public partial string PresenceText { get; private set; } = "离线";
+
+    [ObservableProperty]
+    public partial string LastSeenText { get; private set; } = string.Empty;
+
+    public void ApplyPresence(bool online, SnAccountStatus? status)
+    {
+        IsOnline = online;
+        if (online)
+        {
+            PresenceText = status?.IsIdle == true ? "空闲" : status?.Attitude == StatusAttitude.DoNotDisturb ? "勿扰" : "在线";
+        }
+        else
+        {
+            PresenceText = status?.IsIdle == true ? "空闲" : "离线";
+        }
+
+        LastSeenText = status?.Account?.Profile?.LastSeenAt is { } accountSeen
+            ? FormatLastSeen(accountSeen)
+            : Member.Account?.Profile?.LastSeenAt is { } profileSeen
+                ? FormatLastSeen(profileSeen)
+                : string.Empty;
+    }
+
+    private static string FormatLastSeen(DateTimeOffset time)
+    {
+        var local = time.ToLocalTime();
+        var now = DateTimeOffset.Now;
+        if (local.Date == now.Date) return $"最后在线 {local:HH:mm}";
+        if (local.Year == now.Year) return $"最后在线 {local:MM-dd HH:mm}";
+        return $"最后在线 {local:yyyy-MM-dd}";
+    }
 }

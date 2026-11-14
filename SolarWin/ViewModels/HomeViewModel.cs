@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.UI.Xaml;
 using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
@@ -98,6 +99,17 @@ public partial class HomeViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string RelationshipActionHint { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ProfileDataVisibility))]
+    [NotifyPropertyChangedFor(nameof(ProfilePromptVisibility))]
+    public partial bool HasViewedProfile { get; set; }
+
+    public Visibility ProfileDataVisibility =>
+        HasViewedProfile ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility ProfilePromptVisibility =>
+        HasViewedProfile ? Visibility.Collapsed : Visibility.Visible;
 
     public ObservableCollection<UserSearchResultItem> SearchResults { get; } = [];
     public ObservableCollection<SocialListItemViewModel> ViewedBadges { get; } = [];
@@ -306,6 +318,9 @@ public partial class HomeViewModel : ObservableObject
 
     private Func<Task>? GetSectionLoader(int sectionIndex) => sectionIndex switch
     {
+        // The people tab has no initial request, but it still needs a loader entry
+        // so its first visit is tracked consistently with the other lazy sections.
+        1 => LoadPeopleAsync,
         2 => LoadFriendsAsync,
         3 => LoadRealmsAsync,
         4 => LoadGrowthAsync,
@@ -314,6 +329,13 @@ public partial class HomeViewModel : ObservableObject
         7 => LoadNearbyAsync,
         _ => null,
     };
+
+    private Task LoadPeopleAsync()
+    {
+        // Search and profile preview are user initiated. Keep their collections
+        // intact when the tab is revisited instead of presenting stale loading UI.
+        return Task.CompletedTask;
+    }
 
     private void ShowOverviewLoadError(SolarApiException ex)
     {
@@ -866,13 +888,15 @@ public partial class HomeViewModel : ObservableObject
             }
             else
             {
-                IpGeoText = "无 Geo 数据";
+                IpGeoText = ip is null
+                    ? "当前服务未提供 IP 明细（可查看天气/网络状态）"
+                    : "无 Geo 数据";
             }
         }
-        catch (SolarApiException ex)
+        catch (SolarApiException)
         {
-            IpCheckText = "IP 检测失败";
-            IpGeoText = ex.ApiMessage ?? ex.Message;
+            IpCheckText = "IP 明细暂不可用";
+            IpGeoText = "当前服务未授权 IP 检测，请稍后重试";
         }
     }
 
@@ -1361,12 +1385,14 @@ public partial class HomeViewModel : ObservableObject
         {
             IsBusy = true;
             ErrorMessage = null;
+            HasViewedProfile = false;
             ViewedBadges.Clear();
             ViewedBoard.Clear();
             ViewedConnections.Clear();
 
             var acc = await _api.GetAccountByNameAsync(name).ConfigureAwait(true);
             _viewingAccountId = acc.Id;
+            HasViewedProfile = true;
             var profile = acc.Profile;
             ViewedProfileTitle = $"{acc.Nick ?? acc.Name}  |  @{acc.Name}";
             ViewedProfileBody = profile?.Bio ?? "（无简介）";
@@ -1449,6 +1475,7 @@ public partial class HomeViewModel : ObservableObject
         }
         catch (SolarApiException ex)
         {
+            HasViewedProfile = false;
             ErrorMessage = ex.Message;
             ViewedProfileTitle = "加载失败";
             ViewedProfileBody = ex.Message;
@@ -1566,9 +1593,9 @@ public partial class HomeViewModel : ObservableObject
     private async Task AcceptFriendAsync(SocialListItemViewModel? item)
     {
         var id = item?.Payload is SnAccountRelationship request
-            ? request.AccountId
+            ? (request.AccountId == (_authService.CurrentAccount?.Id ?? _me?.Id) ? request.RelatedId : request.AccountId)
             : item?.AccountId;
-        if (id is not { } requesterId || requesterId == Guid.Empty)
+        if (id is not { } requesterId || requesterId == Guid.Empty || requesterId == (_authService.CurrentAccount?.Id ?? _me?.Id))
         {
             _toast.Warning("无法识别好友请求的发起人");
             return;
@@ -1590,9 +1617,9 @@ public partial class HomeViewModel : ObservableObject
     private async Task DeclineFriendAsync(SocialListItemViewModel? item)
     {
         var id = item?.Payload is SnAccountRelationship request
-            ? request.AccountId
+            ? (request.AccountId == (_authService.CurrentAccount?.Id ?? _me?.Id) ? request.RelatedId : request.AccountId)
             : item?.AccountId;
-        if (id is not { } requesterId || requesterId == Guid.Empty)
+        if (id is not { } requesterId || requesterId == Guid.Empty || requesterId == (_authService.CurrentAccount?.Id ?? _me?.Id))
         {
             _toast.Warning("无法识别好友请求的发起人");
             return;

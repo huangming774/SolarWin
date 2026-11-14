@@ -1,4 +1,4 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -73,10 +73,14 @@ public partial class OrderViewModel : ObservableObject
     // 绕过 RunAsync/IsBusy 门点开规格时合并并发的同参请求为一个网络往返。
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(int deptId, int productId), Task<LuckinProductSpec?>> _specCache = new();
 
-    public OrderViewModel(ILuckinMcpService mcp, IWeatherService weather)
+    public OrderViewModel(ILuckinMcpService mcp, IWeatherService weather, IAuthService auth)
     {
         _mcp = mcp;
         _weather = weather;
+        auth.AuthenticationStateChanged += (_, _) =>
+        {
+            if (!auth.IsAuthenticated) Reset();
+        };
     }
 
     public ObservableCollection<OrderShop> Shops { get; } = [];
@@ -212,12 +216,14 @@ public partial class OrderViewModel : ObservableObject
     [RelayCommand]
     private async Task SearchShopsAsync()
     {
+        var sessionGeneration = _orderSessionGeneration;
         await RunAsync(async ct =>
         {
             var cityName = LocationText.Trim();
             var location = cityName.Length == 0
                 ? await _weather.ResolveLocationFromIpAsync(ct)
                 : (await _weather.SearchChinaCitiesAsync(cityName, ct)).FirstOrDefault();
+            if (sessionGeneration != _orderSessionGeneration || ct.IsCancellationRequested) return;
             if (location is null)
             {
                 Shops.Clear();
@@ -234,6 +240,7 @@ public partial class OrderViewModel : ObservableObject
             var keyword = ShopKeyword.Trim();
             if (keyword.Length > 0) args["deptName"] = keyword;
             var response = await _mcp.CallAsync("queryShopList", args, ct);
+            if (sessionGeneration != _orderSessionGeneration || ct.IsCancellationRequested) return;
             var shops = LuckinJson.FindEntities(response, "deptId", "deptID");
 
             Shops.Clear();
@@ -382,8 +389,8 @@ public partial class OrderViewModel : ObservableObject
     {
         if (product is null) return;
         var existing = Cart.FirstOrDefault(x =>
-            (!string.IsNullOrWhiteSpace(product.SkuCode) && string.Equals(x.SkuCode, product.SkuCode, StringComparison.OrdinalIgnoreCase)) ||
-            (string.IsNullOrWhiteSpace(product.SkuCode) && x.ProductId == product.ProductId));
+            x.ProductId == product.ProductId && !string.IsNullOrWhiteSpace(product.SkuCode)
+            && string.Equals(x.SkuCode, product.SkuCode, StringComparison.OrdinalIgnoreCase));
         if (existing is null)
         {
             Cart.Add(new OrderProduct
@@ -735,10 +742,13 @@ public partial class OrderViewModel : ObservableObject
 
     /// <summary>合并同参并发请求为一个网络往返：调用方 await 返回的 Task，
     /// 内部走 LuckinProductAttrs.Parse 同时给规格对话框与价格补全消费。</summary>
-    private Task<LuckinProductSpec?> GetOrFetchSpecAsync(int deptId, int productId, CancellationToken cancellationToken)
+    private async Task<LuckinProductSpec?> GetOrFetchSpecAsync(int deptId, int productId, CancellationToken cancellationToken)
     {
         var key = (deptId, productId);
-        return _specCache.GetOrAdd(key, _ => FetchAndCacheSpecAsync(deptId, productId, cancellationToken));
+        var task = _specCache.GetOrAdd(key, _ => FetchAndCacheSpecAsync(deptId, productId, cancellationToken));
+        var result = await task;
+        if (result is null) _specCache.TryRemove(new KeyValuePair<(int, int), Task<LuckinProductSpec?>>(key, task));
+        return result;
     }
 
     private async Task<LuckinProductSpec?> FetchAndCacheSpecAsync(int deptId, int productId, CancellationToken cancellationToken)
@@ -908,6 +918,8 @@ public partial class OrderViewModel : ObservableObject
     [RelayCommand]
     private async Task CancelOrderAsync()
     {
+        var sessionGeneration = _orderSessionGeneration;
+        var orderId = OrderId;
         if (string.IsNullOrWhiteSpace(OrderId))
         {
             StatusText = "没有可取消的订单";
@@ -918,8 +930,9 @@ public partial class OrderViewModel : ObservableObject
         {
             await _mcp.CallAsync("cancelOrder", new Dictionary<string, object?>
             {
-                ["orderId"] = OrderId
+                ["orderId"] = orderId
             }, ct);
+            if (sessionGeneration != _orderSessionGeneration || ct.IsCancellationRequested || OrderId != orderId) return;
             StatusText = $"订单 {OrderId} 已取消";
             PayUrl = null;
             PayQrImage = null;

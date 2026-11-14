@@ -27,10 +27,25 @@
         <VisualStateManager.VisualStateGroups>
             <VisualStateGroup>
                 <VisualState x:Name="Narrow">
-                    <VisualState.StateTriggers>
-                        <AdaptiveTrigger MinWindowWidth="0" />
-                    </VisualState.StateTriggers>
                     <VisualState.Setters>
+                        <Setter Target="WalletHero.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="StatsPanel.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="HeaderTitle.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="HeaderActions.(Grid.Row)" Value="1" />
+                        <Setter Target="HeaderActions.(Grid.Column)" Value="0" />
+                        <Setter Target="HeaderActions.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="TransactionHeading.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="TransactionFilters.(Grid.Row)" Value="1" />
+                        <Setter Target="TransactionFilters.(Grid.Column)" Value="0" />
+                        <Setter Target="TransactionFilters.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="WalletTotals.(Grid.Row)" Value="1" />
+                        <Setter Target="WalletTotals.(Grid.Column)" Value="0" />
+                        <Setter Target="WalletTotals.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="WalletPublicId.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="TransferHint.(Grid.Row)" Value="1" />
+                        <Setter Target="TransferHint.(Grid.Column)" Value="0" />
+                        <Setter Target="TransferHint.(Grid.ColumnSpan)" Value="3" />
+                        <Setter Target="TransferHint.HorizontalAlignment" Value="Left" />
                         <Setter Target="StatsPanel.(Grid.Row)" Value="1" />
                         <Setter Target="StatsPanel.(Grid.Column)" Value="0" />
                         <Setter Target="StatsPanel.Margin" Value="0,16,0,0" />
@@ -38,27 +53,11 @@
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="Wide">
-                    <VisualState.StateTriggers>
-                        <AdaptiveTrigger MinWindowWidth="900" />
-                    </VisualState.StateTriggers>
                     <VisualState.Setters>
                         <Setter Target="StatsPanel.(Grid.Row)" Value="0" />
                         <Setter Target="StatsPanel.(Grid.Column)" Value="1" />
                         <Setter Target="StatsPanel.Margin" Value="16,0,0,0" />
                         <Setter Target="WalletSelector.Width" Value="240" />
-                    </VisualState.Setters>
-                </VisualState>
-            </VisualStateGroup>
-            <VisualStateGroup>
-                <VisualState x:Name="ContentAreaCentered" />
-                <VisualState x:Name="FullWindowCentered">
-                    <VisualState.StateTriggers>
-                        <AdaptiveTrigger MinWindowWidth="1280" />
-                    </VisualState.StateTriggers>
-                    <VisualState.Setters>
-                        <!-- Keep the wallet content visually centered when the 240px
-                             NavigationView pane is expanded on a wide window. -->
-                        <Setter Target="CenteringHost.Padding" Value="0,0,240,0" />
                     </VisualState.Setters>
                 </VisualState>
             </VisualStateGroup>
@@ -72,9 +71,10 @@
             VerticalScrollMode="Auto">
             <Grid x:Name="CenteringHost">
                 <Grid
-                    Width="{Binding ActualWidth, ElementName=CenteringHost}"
+                    x:Name="WalletContent"
                     MaxWidth="1180"
-                    HorizontalAlignment="Center"
+                    HorizontalAlignment="Stretch"
+                    SizeChanged="WalletContent_OnSizeChanged"
                     RowSpacing="16">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -83,21 +83,26 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Grid ColumnSpacing="12">
+                <Grid ColumnSpacing="12" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="3">
+                    <StackPanel x:Name="HeaderTitle" Spacing="3">
                         <TextBlock
                             FontSize="28"
                             FontWeight="SemiBold"
                             Text="钱包" />
                         <TextBlock
                             Opacity="0.62"
-                            Text="管理多钱包资产、转账与资金动态" />
+                            Text="管理多钱包资产、转账与资金动态" TextWrapping="Wrap" />
                     </StackPanel>
                     <StackPanel
+                        x:Name="HeaderActions"
                         Grid.Column="1"
                         VerticalAlignment="Center"
                         Orientation="Horizontal"
@@ -262,12 +267,17 @@
                                     </StackPanel>
                                 </StackPanel>
 
-                                <Grid Grid.Row="2" ColumnSpacing="12">
+                                <Grid Grid.Row="2" ColumnSpacing="12" RowSpacing="8">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Border
+                                        x:Name="WalletPublicId"
                                         Padding="9,5"
                                         HorizontalAlignment="Left"
                                         Background="#20FFFFFF"
@@ -286,6 +296,7 @@
                                         </StackPanel>
                                     </Border>
                                     <StackPanel
+                                        x:Name="WalletTotals"
                                         Grid.Column="1"
                                         Orientation="Horizontal"
                                         Spacing="14">
@@ -377,7 +388,11 @@
                         </StackPanel>
                     </Grid>
 
-                    <Grid ColumnSpacing="10">
+                    <Grid ColumnSpacing="10" RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
@@ -396,6 +411,7 @@
                             </StackPanel>
                         </Button>
                         <TextBlock
+                            x:Name="TransferHint"
                             Grid.Column="2"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Center"
@@ -412,16 +428,21 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <Grid ColumnSpacing="12">
+                            <Grid ColumnSpacing="12" RowSpacing="12">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="2">
+                                <StackPanel x:Name="TransactionHeading" Spacing="2">
                                     <TextBlock FontSize="18" FontWeight="SemiBold" Text="交易记录" />
-                                    <TextBlock Opacity="0.58" FontSize="12" Text="选择一笔交易可查看详情并处理待确认款项" />
+                                    <TextBlock Opacity="0.58" FontSize="12" Text="选择一笔交易可查看详情并处理待确认款项" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <StackPanel
+                                    x:Name="TransactionFilters"
                                     Grid.Column="1"
                                     VerticalAlignment="Center"
                                     Orientation="Horizontal"

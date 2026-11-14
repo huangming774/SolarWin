@@ -218,6 +218,15 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
     public async Task ConnectAsync(JoinCallResponse join, CancellationToken cancellationToken = default)
     {
+        await _connectionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try { await ConnectCoreAsync(join, cancellationToken).ConfigureAwait(false); }
+        finally { _connectionGate.Release(); }
+    }
+
+    private readonly SemaphoreSlim _connectionGate = new(1, 1);
+
+    private async Task ConnectCoreAsync(JoinCallResponse join, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(join);
 
         if (string.IsNullOrWhiteSpace(join.Token))
@@ -231,7 +240,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             throw new InvalidOperationException("通话 endpoint 为空，请确认服务端返回 LiveKit 地址");
         }
 
-        await DisconnectAsync().ConfigureAwait(false);
+        await DisconnectCoreAsync().ConfigureAwait(false);
 
         IsConnecting = true;
         IsReconnecting = false;
@@ -308,6 +317,14 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     }
 
     public async Task DisconnectAsync()
+    {
+        try { _sessionCts?.Cancel(); } catch (ObjectDisposedException) { }
+        await _connectionGate.WaitAsync().ConfigureAwait(false);
+        try { await DisconnectCoreAsync().ConfigureAwait(false); }
+        finally { _connectionGate.Release(); }
+    }
+
+    private async Task DisconnectCoreAsync()
     {
         try
         {
@@ -1279,6 +1296,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
     private void OnRoomDisconnected(object? sender, DisconnectReason e)
     {
+        if (!ReferenceEquals(sender, _room)) return;
         IsConnected = false;
         StatusText = "通话已断开：" + e;
         ConnectionQualityText = "断开";

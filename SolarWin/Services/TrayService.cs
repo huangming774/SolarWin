@@ -305,7 +305,7 @@ public sealed class TrayService : ITrayService
                 {
                     // The main UI dispatcher is already gone, so no managed
                     // window shutdown path remains. Guarantee that Exit means Exit.
-                    Environment.Exit(0);
+                    _ = QuitWithoutDispatcherAsync();
                 }
 
                 return;
@@ -315,8 +315,14 @@ public sealed class TrayService : ITrayService
         }
         catch
         {
-            Environment.Exit(0);
+            _ = QuitWithoutDispatcherAsync();
         }
+    }
+
+    private static async Task QuitWithoutDispatcherAsync()
+    {
+        try { await App.ShutdownAsync().ConfigureAwait(false); }
+        finally { Environment.Exit(0); }
     }
 
     private sealed class TrayRelayCommand : System.Windows.Input.ICommand

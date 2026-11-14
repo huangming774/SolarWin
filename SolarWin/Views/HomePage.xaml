@@ -65,11 +65,15 @@
             <Setter Property="TextWrapping" Value="WrapWholeWords" />
         </Style>
         <Style x:Key="HomeListStyle" TargetType="ListView">
-            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
+            <!-- An empty ListView still renders its padding/border in WinUI. That
+                 looked like a row had loaded in the people/profile sections.
+                 The section cards already provide the surface, so keep the list
+                 itself transparent and let actual rows provide the content. -->
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="CornerRadius" Value="14" />
-            <Setter Property="Padding" Value="4" />
+            <Setter Property="Padding" Value="0" />
         </Style>
         <Style x:Key="HomePrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
             <Setter Property="MinHeight" Value="38" />
@@ -441,12 +445,20 @@
                             </ListView.ItemTemplate>
                         </ListView>
 
+                        <TextBlock
+                            Margin="4,0"
+                            Opacity="0.62"
+                            Text="搜索后点击用户，或输入精确用户名并点击“预览”，即可加载资料、徽章、Board 和公开连接。"
+                            TextWrapping="WrapWholeWords"
+                            Visibility="{x:Bind ViewModel.ProfilePromptVisibility, Mode=OneWay}" />
+
                         <Border
                             Padding="16"
                             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1"
-                            CornerRadius="8">
+                            CornerRadius="8"
+                            Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}">
                             <StackPanel Spacing="8">
                                 <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind ViewModel.ViewedProfileTitle, Mode=OneWay}" />
                                 <TextBlock Text="{x:Bind ViewModel.ViewedProfileBody, Mode=OneWay}" TextWrapping="Wrap" />
@@ -474,19 +486,22 @@
                             MaxHeight="140"
                             ItemTemplate="{StaticResource SocialRowTemplate}"
                             ItemsSource="{x:Bind ViewModel.ViewedBadges, Mode=OneWay}"
-                            SelectionMode="None" />
+                            SelectionMode="None"
+                            Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}" />
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="主页组件 Board" />
                         <ListView
                             MaxHeight="140"
                             ItemTemplate="{StaticResource SocialRowTemplate}"
                             ItemsSource="{x:Bind ViewModel.ViewedBoard, Mode=OneWay}"
-                            SelectionMode="None" />
+                            SelectionMode="None"
+                            Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}" />
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="公开连接" />
                         <ListView
                             MaxHeight="120"
                             ItemTemplate="{StaticResource SocialRowTemplate}"
                             ItemsSource="{x:Bind ViewModel.ViewedConnections, Mode=OneWay}"
-                            SelectionMode="None" />
+                            SelectionMode="None"
+                            Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}" />
                     </StackPanel>
                 </ScrollViewer>
             </PivotItem>

@@ -24,6 +24,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IWordCloudLayoutService, WordCloudLayoutService>();
         services.AddSingleton<IChatAnalyticsService, ChatAnalyticsService>();
 
+        services.AddSingleton<AuthSessionGate>();
         services.AddSingleton<ITokenStorage, PasswordVaultTokenStorage>();
         services.AddSingleton<IMlsDeviceIdProvider, PersistentMlsDeviceIdProvider>();
         services.AddSingleton<IMlsSecureStore, MlsSecureStore>();
@@ -82,7 +83,6 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<IAiChatService, AiChatService>();
         services.AddSingleton<ISolarApiClient, SolarApiClient>();
-        services.AddSingleton<SocialLoginService>();
         services.AddSingleton<IAuthService, AuthService>();
         services.AddSingleton<ICaptchaService, CaptchaService>();
         services.AddSingleton<IToastService, ToastService>();

@@ -24,6 +24,9 @@ public sealed partial class ChatDetailPage : Page
     private bool _scrollHooked;
     private bool _windowActivationHooked;
     private bool _windowWasInactive;
+    private bool _followNewMessages = true;
+    private MessageItemViewModel? _historyAnchor;
+    private double _historyAnchorY;
     private CancellationTokenSource? _thumbnailLoadCts;
 
     public ChatDetailViewModel ViewModel { get; }
@@ -34,6 +37,9 @@ public sealed partial class ChatDetailPage : Page
         _toast = App.Services.GetRequiredService<IToastService>();
         InitializeComponent();
         ViewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
+        ViewModel.IncomingMessageScrollRequested += OnIncomingMessageScrollRequested;
+        ViewModel.OlderMessagesInserting += OnOlderMessagesInserting;
+        ViewModel.OlderMessagesLoaded += OnOlderMessagesLoaded;
         ViewModel.OpenImageRequested += OnOpenImageRequested;
         ViewModel.JumpToMessageRequested += OnJumpToMessageRequested;
         Loaded += OnLoaded;
@@ -122,6 +128,9 @@ public sealed partial class ChatDetailPage : Page
         ViewModel.CancelPendingLoads();
         ViewModel.Unhook();
         ViewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
+        ViewModel.IncomingMessageScrollRequested -= OnIncomingMessageScrollRequested;
+        ViewModel.OlderMessagesInserting -= OnOlderMessagesInserting;
+        ViewModel.OlderMessagesLoaded -= OnOlderMessagesLoaded;
         ViewModel.OpenImageRequested -= OnOpenImageRequested;
         if (_messageScrollViewer is not null)
         {
@@ -503,6 +512,15 @@ public sealed partial class ChatDetailPage : Page
         }
     }
 
+    private void ThreadMessage_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: MessageItemViewModel item }
+            && ViewModel.OpenThreadCommand.CanExecute(item))
+        {
+            ViewModel.OpenThreadCommand.Execute(item);
+        }
+    }
+
     private void ReactMessage_OnClick(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: MessageItemViewModel item }
@@ -688,6 +706,7 @@ public sealed partial class ChatDetailPage : Page
         // Bottom → Phase 5 rehydrate detached newer tail from L2.
         var distanceFromBottom =
             _messageScrollViewer.ScrollableHeight - _messageScrollViewer.VerticalOffset;
+        _followNewMessages = distanceFromBottom <= 72 && !ViewModel.HasDetachedNewer;
         if (distanceFromBottom <= 72 && ViewModel.HasDetachedNewer)
         {
             ViewModel.NotifyNearBottom();
@@ -713,6 +732,41 @@ public sealed partial class ChatDetailPage : Page
 
             MessageList.ScrollIntoView(ViewModel.Messages[^1]);
         });
+    }
+
+    private void OnIncomingMessageScrollRequested(object? sender, EventArgs e)
+    {
+        if (_followNewMessages && !ViewModel.HasDetachedNewer) OnScrollToBottomRequested(sender, e);
+    }
+
+    private void OnOlderMessagesInserting(object? sender, EventArgs e)
+    {
+        _historyAnchor = null;
+        if (_messageScrollViewer is null) return;
+        for (var i = 0; i < ViewModel.Messages.Count; i++)
+        {
+            if (MessageList.ContainerFromIndex(i) is not FrameworkElement container) continue;
+            var y = container.TransformToVisual(_messageScrollViewer).TransformPoint(new Windows.Foundation.Point()).Y;
+            if (y + container.ActualHeight <= 0) continue;
+            _historyAnchor = ViewModel.Messages[i];
+            _historyAnchorY = y;
+            break;
+        }
+    }
+
+    private void OnOlderMessagesLoaded(object? sender, EventArgs e)
+    {
+        var anchor = _historyAnchor;
+        var previousY = _historyAnchorY;
+        _historyAnchor = null;
+        if (anchor is null || _messageScrollViewer is null) return;
+        MessageList.ScrollIntoView(anchor);
+        MessageList.UpdateLayout();
+        if (MessageList.ContainerFromItem(anchor) is FrameworkElement container)
+        {
+            var y = container.TransformToVisual(_messageScrollViewer).TransformPoint(new Windows.Foundation.Point()).Y;
+            _messageScrollViewer.ChangeView(null, _messageScrollViewer.VerticalOffset + y - previousY, null, true);
+        }
     }
 
     private static ScrollViewer? FindScrollViewer(DependencyObject root)
