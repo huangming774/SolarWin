@@ -19,6 +19,7 @@ public partial class HomeViewModel : ObservableObject
     private readonly IToastService _toast;
     private readonly ChatViewModel _chat;
     private readonly HashSet<int> _loadedSections = [];
+    private readonly HashSet<int> _failedSections = [];
     private readonly SemaphoreSlim _loadGate = new(1, 1);
 
     private SnAccount? _me;
@@ -29,12 +30,18 @@ public partial class HomeViewModel : ObservableObject
         ISolarApiClient api,
         IAuthService authService,
         IToastService toast,
-        ChatViewModel chat)
+        ChatViewModel chat,
+        WeatherViewModel weather,
+        DysonFileImageLoader imageLoader,
+        IChatDataCache chatCache)
     {
         _api = api;
         _authService = authService;
         _toast = toast;
         _chat = chat;
+        Weather = weather;
+        _dashboardImageLoader = imageLoader;
+        _chatCache = chatCache;
     }
 
     /// <summary>Page navigates to UserProfilePage.</summary>
@@ -236,7 +243,7 @@ public partial class HomeViewModel : ObservableObject
     [ObservableProperty]
     public partial string SpellResultText { get; set; } = string.Empty;
 
-    public Task InitializeAsync() => LoadSectionAsync(SelectedSectionIndex);
+    public Task InitializeAsync() => Task.WhenAll(LoadSectionAsync(SelectedSectionIndex), LoadDashboardAsync());
 
     public async Task LoadSectionAsync(int sectionIndex)
     {
@@ -256,26 +263,7 @@ public partial class HomeViewModel : ObservableObject
             IsBusy = true;
             ErrorMessage = null;
 
-            if (!_loadedSections.Contains(0))
-            {
-                await LoadOverviewAsync().ConfigureAwait(true);
-                await SafeLoadAsync(LoadOverviewExtrasAsync).ConfigureAwait(true);
-                _loadedSections.Add(0);
-            }
-
-            if (sectionIndex != 0)
-            {
-                if (GetSectionLoader(sectionIndex) is { } loadSection)
-                {
-                    await SafeLoadAsync(loadSection).ConfigureAwait(true);
-                }
-
-                _loadedSections.Add(sectionIndex);
-            }
-        }
-        catch (SolarApiException ex)
-        {
-            ShowOverviewLoadError(ex);
+            await LoadSectionCoreAsync(sectionIndex);
         }
         finally
         {
@@ -293,21 +281,13 @@ public partial class HomeViewModel : ObservableObject
             IsBusy = true;
             ErrorMessage = null;
             InfoMessage = null;
-            _loadedSections.Add(0);
-
-            await LoadOverviewAsync().ConfigureAwait(true);
-            await SafeLoadAsync(LoadOverviewExtrasAsync).ConfigureAwait(true);
-            foreach (var sectionIndex in _loadedSections.Where(index => index > 0).Order())
+            var sections = _loadedSections.Concat(_failedSections).Append(SelectedSectionIndex)
+                .Where(index => index > 0 && index <= 7).Distinct().Order().ToArray();
+            await Task.WhenAll(LoadSectionCoreAsync(0), LoadDashboardAsync());
+            foreach (var sectionIndex in sections)
             {
-                if (GetSectionLoader(sectionIndex) is { } loadSection)
-                {
-                    await SafeLoadAsync(loadSection).ConfigureAwait(true);
-                }
+                await LoadSectionCoreAsync(sectionIndex);
             }
-        }
-        catch (SolarApiException ex)
-        {
-            ShowOverviewLoadError(ex);
         }
         finally
         {
@@ -316,8 +296,42 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
+    private async Task LoadSectionCoreAsync(int sectionIndex)
+    {
+        _loadedSections.Remove(sectionIndex);
+        _failedSections.Remove(sectionIndex);
+        try
+        {
+            if (GetSectionLoader(sectionIndex) is { } load)
+                await load();
+            if (!_failedSections.Contains(sectionIndex))
+                _loadedSections.Add(sectionIndex);
+        }
+        catch (OperationCanceledException)
+        {
+            _failedSections.Add(sectionIndex);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            ReportSectionError(sectionIndex, ex);
+            if (sectionIndex == 0)
+                WelcomeText = _authService.CurrentAccount is { } account
+                    ? $"离线缓存：{account.Nick ?? account.Name}"
+                    : "无法加载首页数据";
+        }
+    }
+
+    private void ReportSectionError(int sectionIndex, Exception ex)
+    {
+        _loadedSections.Remove(sectionIndex);
+        _failedSections.Add(sectionIndex);
+        ErrorMessage = $"加载未完成，请刷新重试。{ex.Message}";
+    }
+
     private Func<Task>? GetSectionLoader(int sectionIndex) => sectionIndex switch
     {
+        0 => LoadOverviewSectionAsync,
         // The people tab has no initial request, but it still needs a loader entry
         // so its first visit is tracked consistently with the other lazy sections.
         1 => LoadPeopleAsync,
@@ -337,12 +351,10 @@ public partial class HomeViewModel : ObservableObject
         return Task.CompletedTask;
     }
 
-    private void ShowOverviewLoadError(SolarApiException ex)
+    private async Task LoadOverviewSectionAsync()
     {
-        ErrorMessage = ex.Message;
-        WelcomeText = _authService.CurrentAccount is { } account
-            ? $"离线缓存：{account.Nick ?? account.Name}"
-            : "无法加载首页数据";
+        await LoadOverviewAsync();
+        await LoadOverviewExtrasAsync();
     }
 
     private async Task LoadOverviewExtrasAsync()
@@ -367,7 +379,7 @@ public partial class HomeViewModel : ObservableObject
         _profile = me.Profile;
         try
         {
-            _profile = await _api.GetMyProfileAsync().ConfigureAwait(true);
+            _profile ??= await _api.GetMyProfileAsync().ConfigureAwait(true);
         }
         catch (SolarApiException)
         {
@@ -393,18 +405,13 @@ public partial class HomeViewModel : ObservableObject
             AchievementStatsText = "成就未加载";
         }
 
-        var unreadRooms = 0;
-        try
-        {
-            var chatSummary = await _api.GetChatSummaryAsync().ConfigureAwait(true);
-            unreadRooms = chatSummary.Count(kv => kv.Value.UnreadCount > 0);
-        }
-        catch (SolarApiException)
-        {
-        }
+        UpdateOverviewMeta();
+    }
 
-        OverviewMeta =
-            $"@{me.Name} · 未读会话 {unreadRooms}" +
+    private void UpdateOverviewMeta()
+    {
+        if (_me is not { } me) return;
+        OverviewMeta = $"@{me.Name} · 未读会话 {_unreadRooms?.ToString() ?? "—"}" +
             (string.IsNullOrWhiteSpace(_profile?.Bio) ? string.Empty : $"\n{_profile.Bio}");
     }
 
@@ -436,12 +443,12 @@ public partial class HomeViewModel : ObservableObject
         }
         catch (SolarApiException ex)
         {
-            InfoMessage = AppendInfo(InfoMessage, "Friend requests: " + ex.Message);
+            ReportSectionError(2, ex);
         }
 
         try
         {
-            var overview = await _api.GetFriendsOverviewAsync().ConfigureAwait(true);
+            var overview = await _api.GetFriendsOverviewAsync(includeOffline: true).ConfigureAwait(true);
             if (overview.Count > 0)
             {
                 foreach (var f in overview)
@@ -484,7 +491,7 @@ public partial class HomeViewModel : ObservableObject
         }
         catch (SolarApiException ex)
         {
-            InfoMessage = AppendInfo(InfoMessage, "Friends: " + ex.Message);
+            ReportSectionError(2, ex);
         }
 
         try
@@ -503,8 +510,9 @@ public partial class HomeViewModel : ObservableObject
                 });
             }
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex)
         {
+            ReportSectionError(2, ex);
         }
 
         FriendsSummary = $"好友 {Friends.Count} · 请求 {FriendRequests.Count} · 密友 {CloseFriends.Count}";
@@ -534,27 +542,18 @@ public partial class HomeViewModel : ObservableObject
         }
         catch (SolarApiException ex)
         {
-            InfoMessage = AppendInfo(InfoMessage, "My realms: " + ex.Message);
+            ReportSectionError(3, ex);
         }
 
         try
         {
-            var pub = await _api.GetPublicRealmsAsync().ConfigureAwait(true);
-            foreach (var r in pub.Take(40))
-            {
-                PublicRealms.Add(new SocialListItemViewModel(
-                    r.Id.ToString("D"),
-                    r.Name ?? r.Slug ?? "领域",
-                    r.Description ?? (r.Slug is { } s ? $"/{s}" : ""),
-                    $"Boost Lv{r.BoostLevel}",
-                    r)
-                {
-                    Slug = r.Slug,
-                });
-            }
+            _publicRealmOffset = 0;
+            HasMorePublicRealms = false;
+            await AppendPublicRealmsAsync();
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex)
         {
+            ReportSectionError(3, ex);
         }
 
         try
@@ -574,8 +573,9 @@ public partial class HomeViewModel : ObservableObject
                 });
             }
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex)
         {
+            ReportSectionError(3, ex);
         }
 
         try
@@ -602,7 +602,7 @@ public partial class HomeViewModel : ObservableObject
         Grants.Clear();
         ActionLogs.Clear();
 
-        await FillListAsync(
+        await FillListAsync(4,
             () => _api.GetMyBadgesAsync(),
             Badges,
             b => new SocialListItemViewModel(
@@ -612,7 +612,7 @@ public partial class HomeViewModel : ObservableObject
                 b.ActivatedAt is null ? "Inactive" : "Active",
                 b)).ConfigureAwait(true);
 
-        await FillListAsync(
+        await FillListAsync(4,
             () => _api.GetMyBoardAsync(),
             BoardItems,
             b => new SocialListItemViewModel(
@@ -622,7 +622,7 @@ public partial class HomeViewModel : ObservableObject
                 $"order {b.Order}",
                 b)).ConfigureAwait(true);
 
-        await FillListAsync(
+        await FillListAsync(4,
             () => _api.GetMyLevelingAsync(take: 30),
             LevelingRecords,
             r => new SocialListItemViewModel(
@@ -632,7 +632,7 @@ public partial class HomeViewModel : ObservableObject
                 r.CreatedAt?.ToLocalTime().ToString("g") ?? "",
                 r)).ConfigureAwait(true);
 
-        await FillListAsync(
+        await FillListAsync(4,
             () => _api.GetMyCreditsHistoryAsync(take: 30),
             CreditRecords,
             r => new SocialListItemViewModel(
@@ -642,7 +642,7 @@ public partial class HomeViewModel : ObservableObject
                 r.CreatedAt?.ToLocalTime().ToString("g") ?? "",
                 r)).ConfigureAwait(true);
 
-        await FillListAsync(
+        await FillListAsync(4,
             () => _api.GetMyAchievementsAsync(),
             Achievements,
             a => new SocialListItemViewModel(
@@ -654,7 +654,7 @@ public partial class HomeViewModel : ObservableObject
                     : $"{a.ProgressCount}/{Math.Max(1, a.TargetCount)}",
                 a)).ConfigureAwait(true);
 
-        await FillListAsync(
+        await FillListAsync(4,
             () => _api.GetMyQuestsAsync(),
             Quests,
             q => new SocialListItemViewModel(
@@ -666,7 +666,7 @@ public partial class HomeViewModel : ObservableObject
                     : $"{q.ProgressCount}/{Math.Max(1, q.TargetCount)}",
                 q)).ConfigureAwait(true);
 
-        await FillListAsync(
+        await FillListAsync(4,
             () => _api.GetMyProgressGrantsAsync(),
             Grants,
             g => new SocialListItemViewModel(
@@ -676,7 +676,7 @@ public partial class HomeViewModel : ObservableObject
                 g.CreatedAt?.ToLocalTime().ToString("g") ?? "",
                 g)).ConfigureAwait(true);
 
-        await FillListAsync(
+        await FillListAsync(4,
             () => _api.GetMyActionsAsync(take: 30),
             ActionLogs,
             a => new SocialListItemViewModel(
@@ -692,14 +692,14 @@ public partial class HomeViewModel : ObservableObject
         CalendarEvents.Clear();
         CountdownItems.Clear();
         NotableDays.Clear();
-        CalendarDayText = string.Empty;
+        CalendarDayText = DateTimeOffset.Now.ToString("D");
 
         try
         {
             var day = await _api.GetMyCalendarDayAsync().ConfigureAwait(true);
             if (day is not null)
             {
-                CalendarDayText = day.Date?.ToLocalTime().ToString("D")
+                CalendarDayText = day.Date?.ToString("D")
                     ?? DateTimeOffset.Now.ToString("D");
                 if (day.UserEvents is { Count: > 0 })
                 {
@@ -723,8 +723,9 @@ public partial class HomeViewModel : ObservableObject
                 }
             }
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex)
         {
+            ReportSectionError(5, ex);
         }
 
         if (CalendarEvents.Count == 0)
@@ -739,7 +740,7 @@ public partial class HomeViewModel : ObservableObject
             }
             catch (SolarApiException ex)
             {
-                InfoMessage = AppendInfo(InfoMessage, "Calendar: " + ex.Message);
+                ReportSectionError(5, ex);
             }
         }
 
@@ -756,8 +757,9 @@ public partial class HomeViewModel : ObservableObject
                     c));
             }
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex)
         {
+            ReportSectionError(5, ex);
         }
     }
 
@@ -1237,33 +1239,25 @@ public partial class HomeViewModel : ObservableObject
 
     private async Task LoadTicketsAsync()
     {
-        Tickets.Clear();
+        _ticketOffset = 0;
+        HasMoreTickets = false;
         try
         {
-            var count = await _api.GetTicketCountAsync().ConfigureAwait(true);
-            TicketCountText = $"Tickets {count}";
+            var count = await _api.GetTicketCountAsync(creatorId: _authService.CurrentAccount?.Id);
+            TicketCountText = $"工单 {count}";
         }
         catch (SolarApiException)
         {
-            TicketCountText = string.Empty;
+            TicketCountText = "工单总数暂不可用";
         }
 
         try
         {
-            var list = await _api.GetMyTicketsAsync().ConfigureAwait(true);
-            foreach (var t in list)
-            {
-                Tickets.Add(new SocialListItemViewModel(
-                    t.Id.ToString("D"),
-                    t.Title ?? "Ticket",
-                    $"{t.Type} | {t.Priority}",
-                    t.Status.ToString(),
-                    t));
-            }
+            await AppendTicketsAsync(replace: true);
         }
         catch (SolarApiException ex)
         {
-            InfoMessage = AppendInfo(InfoMessage, "Tickets: " + ex.Message);
+            ReportSectionError(6, ex);
         }
     }
 
@@ -1275,7 +1269,7 @@ public partial class HomeViewModel : ObservableObject
         NearbyMeets.Clear();
         NfcTags.Clear();
 
-        await FillListAsync(
+        await FillListAsync(7,
             () => _api.GetMyPinsAsync(),
             MyPins,
             p => new SocialListItemViewModel(
@@ -1285,17 +1279,7 @@ public partial class HomeViewModel : ObservableObject
                 $"{p.Visibility} | {p.Status}",
                 p)).ConfigureAwait(true);
 
-        await FillListAsync(
-            () => _api.GetNearbyPinsAsync(),
-            NearbyPins,
-            p => new SocialListItemViewModel(
-                p.Id.ToString("D"),
-                p.LocationName ?? p.Account?.Nick ?? "Nearby pin",
-                p.LocationAddress ?? "",
-                p.Visibility.ToString(),
-                p)).ConfigureAwait(true);
-
-        await FillListAsync(
+        await FillListAsync(7,
             () => _api.GetMyMeetsAsync(),
             MyMeets,
             m => new SocialListItemViewModel(
@@ -1305,17 +1289,10 @@ public partial class HomeViewModel : ObservableObject
                 m.Status.ToString(),
                 m)).ConfigureAwait(true);
 
-        await FillListAsync(
-            () => _api.GetNearbyMeetsAsync(),
-            NearbyMeets,
-            m => new SocialListItemViewModel(
-                m.Id.ToString("D"),
-                m.LocationName ?? m.Notes ?? "Nearby meet",
-                m.LocationAddress ?? "",
-                m.Status.ToString(),
-                m)).ConfigureAwait(true);
+        if (_nearbyLocationWkt is not null)
+            await LoadNearbyResultsAsync(_nearbyLocationWkt);
 
-        await FillListAsync(
+        await FillListAsync(7,
             () => _api.GetMyNfcTagsAsync(),
             NfcTags,
             t => new SocialListItemViewModel(
@@ -1346,7 +1323,10 @@ public partial class HomeViewModel : ObservableObject
                 SearchResults.Add(item);
             }
         }
-        catch (SolarApiException ex)
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is SolarApiException or System.Text.Json.JsonException)
         {
             ErrorMessage = ex.Message;
             _toast.Error(ex.Message);
@@ -1375,7 +1355,7 @@ public partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task LoadPersonProfileAsync()
     {
-        var name = ProfileLookupName?.Trim();
+        var name = ProfileLookupName?.Trim().TrimStart('@');
         if (string.IsNullOrWhiteSpace(name))
         {
             return;
@@ -1391,6 +1371,10 @@ public partial class HomeViewModel : ObservableObject
             ViewedConnections.Clear();
 
             var acc = await _api.GetAccountByNameAsync(name).ConfigureAwait(true);
+            if (!string.Equals(name, ProfileLookupName?.Trim().TrimStart('@'), StringComparison.OrdinalIgnoreCase))
+                return;
+            if (acc.Id == Guid.Empty)
+                throw new SolarApiException("未能确认该用户的账号信息。");
             _viewingAccountId = acc.Id;
             HasViewedProfile = true;
             var profile = acc.Profile;
@@ -1473,9 +1457,13 @@ public partial class HomeViewModel : ObservableObject
                 RelationshipActionHint = "关系状态未知";
             }
         }
-        catch (SolarApiException ex)
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is SolarApiException or System.Text.Json.JsonException)
         {
             HasViewedProfile = false;
+            _viewingAccountId = null;
             ErrorMessage = ex.Message;
             ViewedProfileTitle = "加载失败";
             ViewedProfileBody = ex.Message;
@@ -1501,7 +1489,7 @@ public partial class HomeViewModel : ObservableObject
             await _api.SendFriendRequestAsync(id).ConfigureAwait(true);
             _toast.Success("已发送好友请求");
             RelationshipActionHint = "已发送好友请求";
-            await LoadFriendsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(2);
         }
         catch (SolarApiException ex)
         {
@@ -1522,7 +1510,7 @@ public partial class HomeViewModel : ObservableObject
             await _api.BlockAccountAsync(id).ConfigureAwait(true);
             _toast.Success("已拉黑");
             RelationshipActionHint = "已拉黑";
-            await LoadFriendsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(2);
         }
         catch (SolarApiException ex)
         {
@@ -1542,7 +1530,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.UnblockAccountAsync(id).ConfigureAwait(true);
             _toast.Success("已取消拉黑");
-            await LoadFriendsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(2);
         }
         catch (SolarApiException ex)
         {
@@ -1605,7 +1593,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.AcceptFriendRequestAsync(requesterId).ConfigureAwait(true);
             _toast.Success("已接受");
-            await LoadFriendsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(2);
         }
         catch (SolarApiException ex)
         {
@@ -1629,7 +1617,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.DeclineFriendRequestAsync(requesterId).ConfigureAwait(true);
             _toast.Success("已拒绝");
-            await LoadFriendsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(2);
         }
         catch (SolarApiException ex)
         {
@@ -1703,7 +1691,7 @@ public partial class HomeViewModel : ObservableObject
 
         NavigateToUserProfile?.Invoke(
             this,
-            new UserProfileNavArgs(name, _viewingAccountId));
+            new UserProfileNavArgs(name));
         await Task.CompletedTask.ConfigureAwait(true);
     }
 
@@ -1755,7 +1743,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.SetCloseFriendAsync(id, isCloseFriend: true).ConfigureAwait(true);
             _toast.Success("已设为密友");
-            await LoadFriendsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(2);
         }
         catch (SolarApiException ex)
         {
@@ -1775,7 +1763,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.RemoveRelationshipAsync(id).ConfigureAwait(true);
             _toast.Success("已移除");
-            await LoadFriendsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(2);
         }
         catch (SolarApiException ex)
         {
@@ -1793,15 +1781,13 @@ public partial class HomeViewModel : ObservableObject
             return;
         }
 
-        SelectedRealmSlug = slug;
         NavigateToRealmDetail?.Invoke(this, new RealmDetailNavArgs(slug, item?.Title));
     }
 
     [RelayCommand]
-    private void SelectRealm(SocialListItemViewModel? item)
+    private Task SelectRealmAsync(SocialListItemViewModel? item)
     {
-        // Open dedicated Realm detail page (members / permissions / join).
-        OpenRealmDetail(item);
+        return LoadRealmPreviewAsync(item?.Slug);
     }
 
     [RelayCommand]
@@ -1825,7 +1811,7 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已创建领域");
             NewRealmSlug = string.Empty;
             NewRealmName = string.Empty;
-            await LoadRealmsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(3);
         }
         catch (SolarApiException ex)
         {
@@ -1846,7 +1832,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.JoinRealmAsync(slug).ConfigureAwait(true);
             _toast.Success("已加入");
-            await LoadRealmsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(3);
         }
         catch (SolarApiException ex)
         {
@@ -1867,7 +1853,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.LeaveRealmAsync(slug).ConfigureAwait(true);
             _toast.Success("已退出");
-            await LoadRealmsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(3);
         }
         catch (SolarApiException ex)
         {
@@ -1878,17 +1864,13 @@ public partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task AcceptRealmInviteAsync(SocialListItemViewModel? item)
     {
-        var slug = item?.Slug;
-        if (string.IsNullOrWhiteSpace(slug))
-        {
-            return;
-        }
-
         try
         {
+            var slug = await ResolveInviteSlugAsync(item);
+            if (slug is null) return;
             await _api.AcceptRealmInviteAsync(slug).ConfigureAwait(true);
             _toast.Success("已接受邀请");
-            await LoadRealmsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(3);
         }
         catch (SolarApiException ex)
         {
@@ -1899,17 +1881,13 @@ public partial class HomeViewModel : ObservableObject
     [RelayCommand]
     private async Task DeclineRealmInviteAsync(SocialListItemViewModel? item)
     {
-        var slug = item?.Slug;
-        if (string.IsNullOrWhiteSpace(slug))
-        {
-            return;
-        }
-
         try
         {
+            var slug = await ResolveInviteSlugAsync(item);
+            if (slug is null) return;
             await _api.DeclineRealmInviteAsync(slug).ConfigureAwait(true);
             _toast.Success("已拒绝邀请");
-            await LoadRealmsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(3);
         }
         catch (SolarApiException ex)
         {
@@ -1960,7 +1938,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.ActivateMyBadgeAsync(badge.Id).ConfigureAwait(true);
             _toast.Success("徽章已激活");
-            await LoadGrowthAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(4);
         }
         catch (SolarApiException ex)
         {
@@ -1989,7 +1967,7 @@ public partial class HomeViewModel : ObservableObject
             }).ConfigureAwait(true);
             _toast.Success("已创建日程");
             NewEventTitle = string.Empty;
-            await LoadCalendarAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(5);
         }
         catch (SolarApiException ex)
         {
@@ -2009,7 +1987,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.DeleteCalendarEventAsync(id).ConfigureAwait(true);
             _toast.Success("已删除");
-            await LoadCalendarAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(5);
         }
         catch (SolarApiException ex)
         {
@@ -2040,7 +2018,7 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("工单已提交");
             NewTicketTitle = string.Empty;
             NewTicketContent = string.Empty;
-            await LoadTicketsAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(6);
         }
         catch (SolarApiException ex)
         {
@@ -2056,12 +2034,13 @@ public partial class HomeViewModel : ObservableObject
             await _api.CreatePinAsync(new CreatePinRequest
             {
                 LocationName = string.IsNullOrWhiteSpace(NewPinName) ? "My pin" : NewPinName.Trim(),
+                LocationWkt = _nearbyLocationWkt,
                 Visibility = LocationVisibility.Friends,
                 KeepOnDisconnect = true,
             }).ConfigureAwait(true);
             _toast.Success("已创建 Pin");
             NewPinName = string.Empty;
-            await LoadNearbyAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(7);
         }
         catch (SolarApiException ex)
         {
@@ -2081,7 +2060,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.DeletePinAsync(id).ConfigureAwait(true);
             _toast.Success("已删除 Pin");
-            await LoadNearbyAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(7);
         }
         catch (SolarApiException ex)
         {
@@ -2097,12 +2076,13 @@ public partial class HomeViewModel : ObservableObject
             await _api.CreateMeetAsync(new CreateMeetRequest
             {
                 Notes = string.IsNullOrWhiteSpace(NewMeetNotes) ? "Meet" : NewMeetNotes.Trim(),
+                LocationWkt = _nearbyLocationWkt,
                 Visibility = LocationVisibility.Friends,
                 ExpiresInSeconds = 3600,
             }).ConfigureAwait(true);
             _toast.Success("已创建聚会");
             NewMeetNotes = string.Empty;
-            await LoadNearbyAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(7);
         }
         catch (SolarApiException ex)
         {
@@ -2122,7 +2102,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.JoinMeetAsync(id).ConfigureAwait(true);
             _toast.Success("已加入聚会");
-            await LoadNearbyAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(7);
         }
         catch (SolarApiException ex)
         {
@@ -2142,7 +2122,7 @@ public partial class HomeViewModel : ObservableObject
         {
             await _api.CompleteMeetAsync(id).ConfigureAwait(true);
             _toast.Success("已结束聚会");
-            await LoadNearbyAsync().ConfigureAwait(true);
+            await ReloadSectionAfterActionAsync(7);
         }
         catch (SolarApiException ex)
         {
@@ -2184,17 +2164,18 @@ public partial class HomeViewModel : ObservableObject
 
     private SnAccount? PickOther(SnAccountRelationship r)
     {
-        if (_me is null)
+        var currentId = _authService.CurrentAccount?.Id ?? _me?.Id;
+        if (currentId is null)
         {
             return r.Related ?? r.Account;
         }
 
-        if (r.Related is not null && r.Related.Id != _me.Id)
+        if (r.Related is not null && r.Related.Id != currentId)
         {
             return r.Related;
         }
 
-        if (r.Account is not null && r.Account.Id != _me.Id)
+        if (r.Account is not null && r.Account.Id != currentId)
         {
             return r.Account;
         }
@@ -2255,21 +2236,14 @@ public partial class HomeViewModel : ObservableObject
             e.StartTime?.ToLocalTime().ToString("g") ?? "",
             e);
 
-    private static async Task SafeLoadAsync(Func<Task> load)
+    partial void OnProfileLookupNameChanged(string value)
     {
-        try
-        {
-            await load().ConfigureAwait(true);
-        }
-        catch (SolarApiException)
-        {
-        }
-        catch (Exception)
-        {
-        }
+        _viewingAccountId = null;
+        HasViewedProfile = false;
     }
 
-    private static async Task FillListAsync<T>(
+    private async Task FillListAsync<T>(
+        int sectionIndex,
         Func<Task<List<T>>> fetch,
         ObservableCollection<SocialListItemViewModel> target,
         Func<T, SocialListItemViewModel> map)
@@ -2282,8 +2256,9 @@ public partial class HomeViewModel : ObservableObject
                 target.Add(map(item));
             }
         }
-        catch (SolarApiException)
+        catch (Exception ex) when (ex is SolarApiException or System.Text.Json.JsonException)
         {
+            ReportSectionError(sectionIndex, ex);
         }
     }
 
