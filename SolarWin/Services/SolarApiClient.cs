@@ -292,7 +292,14 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<Dictionary<string, ChatSummaryResponse>> GetChatSummaryAsync(CancellationToken cancellationToken = default)
     {
         var json = await GetStringAsync("/messager/chat/summary", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseStringKeyDictionary<ChatSummaryResponse>(json);
+        try
+        {
+            return JsonListParser.ParseStringKeyDictionary<ChatSummaryResponse>(json);
+        }
+        catch (JsonException ex)
+        {
+            throw new SolarApiException("Failed to deserialize chat summary.", HttpStatusCode.OK, null, ex);
+        }
     }
 
     public async Task<int> GetChatUnreadCountAsync(CancellationToken cancellationToken = default)
@@ -2756,9 +2763,10 @@ public sealed class SolarApiClient : ISolarApiClient
         return JsonListParser.ParseList<SnAccountRelationship>(json);
     }
 
-    public async Task<List<FriendOverviewItem>> GetFriendsOverviewAsync(CancellationToken cancellationToken = default)
+    public async Task<List<FriendOverviewItem>> GetFriendsOverviewAsync(CancellationToken cancellationToken = default, bool includeOffline = false)
     {
-        var json = await GetStringAsync("/passport/friends/overview", cancellationToken).ConfigureAwait(false);
+        var path = includeOffline ? "/passport/friends/overview?includeOffline=true" : "/passport/friends/overview";
+        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
         return JsonListParser.ParseList<FriendOverviewItem>(json);
     }
 
@@ -2854,9 +2862,9 @@ public sealed class SolarApiClient : ISolarApiClient
         return JsonListParser.ParseList<SnRealm>(json);
     }
 
-    public async Task<List<SnRealm>> GetPublicRealmsAsync(CancellationToken cancellationToken = default)
+    public async Task<List<SnRealm>> GetPublicRealmsAsync(CancellationToken cancellationToken = default, int offset = 0, int take = 10)
     {
-        var json = await GetStringAsync("/passport/realms/public", cancellationToken).ConfigureAwait(false);
+        var json = await GetStringAsync($"/passport/realms/public?offset={offset}&take={take}", cancellationToken).ConfigureAwait(false);
         return JsonListParser.ParseList<SnRealm>(json);
     }
 
@@ -2930,12 +2938,23 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         try
         {
-            return await GetAsync<DailyEventResponse>("/passport/accounts/me/calendar", cancellationToken)
-                .ConfigureAwait(false);
+            var today = DateTimeOffset.Now;
+            var path = $"/passport/accounts/me/calendar?year={today.Year}&month={today.Month}&includeNotableDays=true";
+            var payload = await GetAsync<JsonElement>(path, cancellationToken).ConfigureAwait(false);
+            if (payload.ValueKind == JsonValueKind.Object)
+                return payload.Deserialize<DailyEventResponse>(JsonDefaults.Options);
+            if (payload.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+                return null;
+            return JsonListParser.ParseList<DailyEventResponse>(payload.GetRawText())
+                .FirstOrDefault(day => day.Date?.Date == today.Date);
         }
         catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound)
         {
             return null;
+        }
+        catch (JsonException ex)
+        {
+            throw new SolarApiException("Failed to deserialize calendar response.", HttpStatusCode.OK, null, ex);
         }
     }
 
@@ -2986,9 +3005,9 @@ public sealed class SolarApiClient : ISolarApiClient
     public Task DeleteCalendarEventAsync(Guid eventId, CancellationToken cancellationToken = default)
         => DeleteAsync($"/passport/accounts/me/calendar/events/{eventId:D}", cancellationToken);
 
-    public async Task<List<SnTicket>> GetMyTicketsAsync(CancellationToken cancellationToken = default)
+    public async Task<List<SnTicket>> GetMyTicketsAsync(CancellationToken cancellationToken = default, int offset = 0, int take = 20)
     {
-        var json = await GetStringAsync("/passport/tickets/me", cancellationToken).ConfigureAwait(false);
+        var json = await GetStringAsync($"/passport/tickets/me?offset={offset}&take={take}", cancellationToken).ConfigureAwait(false);
         return JsonListParser.ParseList<SnTicket>(json);
     }
 
@@ -3013,16 +3032,10 @@ public sealed class SolarApiClient : ISolarApiClient
             cancellationToken);
     }
 
-    public async Task<int> GetTicketCountAsync(CancellationToken cancellationToken = default)
+    public Task<int> GetTicketCountAsync(CancellationToken cancellationToken = default, Guid? creatorId = null)
     {
-        try
-        {
-            return await GetAsync<int>("/passport/tickets/count", cancellationToken).ConfigureAwait(false);
-        }
-        catch (SolarApiException)
-        {
-            return 0;
-        }
+        var path = creatorId is { } id ? $"/passport/tickets/count?creatorId={id:D}" : "/passport/tickets/count";
+        return GetAsync<int>(path, cancellationToken);
     }
 
     public async Task<List<SnLocationPin>> GetMyPinsAsync(CancellationToken cancellationToken = default)
@@ -3031,9 +3044,11 @@ public sealed class SolarApiClient : ISolarApiClient
         return JsonListParser.ParseList<SnLocationPin>(json);
     }
 
-    public async Task<List<SnLocationPin>> GetNearbyPinsAsync(CancellationToken cancellationToken = default)
+    public async Task<List<SnLocationPin>> GetNearbyPinsAsync(CancellationToken cancellationToken = default, string? locationWkt = null)
     {
-        var json = await GetStringAsync("/passport/pins/nearby", cancellationToken).ConfigureAwait(false);
+        var path = "/passport/pins/nearby";
+        if (!string.IsNullOrWhiteSpace(locationWkt)) path += $"?locationWkt={Uri.EscapeDataString(locationWkt)}";
+        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
         return JsonListParser.ParseList<SnLocationPin>(json);
     }
 
@@ -3052,9 +3067,11 @@ public sealed class SolarApiClient : ISolarApiClient
         return JsonListParser.ParseList<SnMeet>(json);
     }
 
-    public async Task<List<SnMeet>> GetNearbyMeetsAsync(CancellationToken cancellationToken = default)
+    public async Task<List<SnMeet>> GetNearbyMeetsAsync(CancellationToken cancellationToken = default, string? locationWkt = null)
     {
-        var json = await GetStringAsync("/passport/meets/nearby", cancellationToken).ConfigureAwait(false);
+        var path = "/passport/meets/nearby";
+        if (!string.IsNullOrWhiteSpace(locationWkt)) path += $"?locationWkt={Uri.EscapeDataString(locationWkt)}";
+        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
         return JsonListParser.ParseList<SnMeet>(json);
     }
 
@@ -3089,7 +3106,7 @@ public sealed class SolarApiClient : ISolarApiClient
         try
         {
             return await GetAsync<NfcResolveResponse>(
-                $"/passport/nfc/lookup?q={Uri.EscapeDataString(query.Trim())}",
+                $"/passport/nfc/lookup?uid={Uri.EscapeDataString(query.Trim())}",
                 cancellationToken).ConfigureAwait(false);
         }
         catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound)

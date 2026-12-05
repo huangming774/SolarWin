@@ -114,12 +114,12 @@
                         Content="私聊"
                         Style="{StaticResource AccentButtonStyle}"
                         IsEnabled="{x:Bind ViewModel.CanMessage, Mode=OneWay}" />
-                    <Button Command="{x:Bind ViewModel.SendFriendRequestCommand}" Content="加好友" />
-                    <Button Command="{x:Bind ViewModel.SetCloseFriendCommand}" Content="密友" />
-                    <Button Command="{x:Bind ViewModel.BlockCommand}" Content="拉黑" />
-                    <Button Command="{x:Bind ViewModel.UnblockCommand}" Content="取消拉黑" />
-                    <Button Command="{x:Bind ViewModel.MuteCommand}" Content="静音" />
-                    <Button Command="{x:Bind ViewModel.UnmuteCommand}" Content="取消静音" />
+                    <Button Command="{x:Bind ViewModel.SendFriendRequestCommand}" Content="加好友" IsEnabled="{x:Bind ViewModel.CanManageRelationship, Mode=OneWay}" />
+                    <Button Command="{x:Bind ViewModel.SetCloseFriendCommand}" Content="密友" IsEnabled="{x:Bind ViewModel.CanManageRelationship, Mode=OneWay}" />
+                    <Button Command="{x:Bind ViewModel.BlockCommand}" Content="拉黑" IsEnabled="{x:Bind ViewModel.CanManageRelationship, Mode=OneWay}" />
+                    <Button Command="{x:Bind ViewModel.UnblockCommand}" Content="取消拉黑" IsEnabled="{x:Bind ViewModel.CanManageRelationship, Mode=OneWay}" />
+                    <Button Command="{x:Bind ViewModel.MuteCommand}" Content="静音" IsEnabled="{x:Bind ViewModel.CanManageRelationship, Mode=OneWay}" />
+                    <Button Command="{x:Bind ViewModel.UnmuteCommand}" Content="取消静音" IsEnabled="{x:Bind ViewModel.CanManageRelationship, Mode=OneWay}" />
                     <Button Command="{x:Bind ViewModel.RefreshCommand}" Content="刷新" />
                     <ProgressRing
                         Width="24"

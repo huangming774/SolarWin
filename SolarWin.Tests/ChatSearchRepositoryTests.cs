@@ -318,7 +318,8 @@ public class ChatSearchRepositoryTests
         // Simulates a database that ran the first revision, where content_rowid pointed at the
         // shadowing RowId column and every key collapsed to a numeric-prefix of the GUID.
         await using var db = await TempChatDatabase.CreateAsync(applyFts: false);
-        await db.AddMessageAsync("明天去露营吧");
+        // The broken index converts this key to 42, which cannot match the first row's _rowid_ (1).
+        await db.AddMessageAsync("明天去露营吧", rowId: Guid.Parse("42aaaaaa-0000-0000-0000-000000000000"));
         await db.ExecuteAsync("""
             CREATE VIRTUAL TABLE chat_messages_fts USING fts5(
                 Content, content='chat_messages', content_rowid='rowid', tokenize='trigram');
@@ -534,7 +535,8 @@ public class ChatSearchRepositoryTests
             DateTimeOffset? createdAt = null,
             DateTimeOffset? deletedAt = null,
             Guid? deletedTarget = null,
-            string? senderNick = null)
+            string? senderNick = null,
+            Guid? rowId = null)
         {
             var payload = new Dictionary<string, object>();
             if (deletedTarget is { } target)
@@ -558,7 +560,7 @@ public class ChatSearchRepositoryTests
                     (@row, @message, @room, @sequence, @created, @deleted, @type, @content,
                      @sender, 0, @payload, @synced, 0);
                 """;
-            command.Parameters.AddWithValue("@row", Stored(Guid.NewGuid()));
+            command.Parameters.AddWithValue("@row", Stored(rowId ?? Guid.NewGuid()));
             command.Parameters.AddWithValue("@message", Stored(messageId ?? Guid.NewGuid()));
             command.Parameters.AddWithValue("@room", Stored(roomId ?? Guid.NewGuid()));
             command.Parameters.AddWithValue("@sequence", roomSequence);
