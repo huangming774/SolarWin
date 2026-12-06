@@ -6,6 +6,8 @@ namespace SolarWin.Models;
 /// <summary>Chat message (OpenAPI SnChatMessage).</summary>
 public sealed class SnChatMessage
 {
+    internal SnChatMessage ShallowCopy() => (SnChatMessage)MemberwiseClone();
+
     [JsonPropertyName("created_at")]
     public DateTimeOffset? CreatedAt { get; set; }
 

@@ -97,26 +97,26 @@ public sealed class ChatSearchRepository : IChatSearchRepository
     /// stays cheap while its expression matches <c>ChatMessagesFtsDdl.CreateRetractionIndex</c>
     /// verbatim, and nothing about a mismatch surfaces as an error.
     /// </summary>
-    public static string BuildFtsQuery() => @"
+    public static string BuildFtsQuery(bool filterByRoom = false) => @"
 SELECT " + SelectColumns + @"
 FROM chat_messages_fts AS fts
 JOIN chat_messages AS m ON fts.rowid = m._rowid_
 LEFT JOIN chat_rooms AS r ON r.RoomId = m.RoomId
 WHERE chat_messages_fts MATCH @phrase
   AND " + SearchablePredicate + @"
-  AND (@roomId IS NULL OR m.RoomId = @roomId)
-ORDER BY m.CreatedAt DESC, m.RoomSequence DESC
+" + (filterByRoom ? " AND m.RoomId = @roomId" : "") + @"
+ORDER BY julianday(m.CreatedAt) DESC, m.RoomSequence DESC, m.RoomId, m.MessageId, m.RowId
 LIMIT @take OFFSET @offset;";
 
     /// <summary>The statement issued by <see cref="SearchByLikeAsync"/>. See <see cref="BuildFtsQuery"/>.</summary>
-    public static string BuildLikeQuery() => @"
+    public static string BuildLikeQuery(bool filterByRoom = false) => @"
 SELECT " + SelectColumns + @"
 FROM chat_messages AS m
 LEFT JOIN chat_rooms AS r ON r.RoomId = m.RoomId
 WHERE m.Content LIKE @pattern ESCAPE '\'
   AND " + SearchablePredicate + @"
-  AND (@roomId IS NULL OR m.RoomId = @roomId)
-ORDER BY m.CreatedAt DESC, m.RoomSequence DESC
+" + (filterByRoom ? " AND m.RoomId = @roomId" : "") + @"
+ORDER BY julianday(m.CreatedAt) DESC, m.RoomSequence DESC, m.RoomId, m.MessageId, m.RowId
 LIMIT @take OFFSET @offset;";
 
     public async Task<IReadOnlyList<ChatSearchRow>> SearchByFtsAsync(
@@ -130,20 +130,23 @@ LIMIT @take OFFSET @offset;";
 
         // Join on _rowid_, not rowid: the entity's Guid RowId column shadows SQLite's implicit
         // rowid (see ChatMessagesFtsDdl for the full explanation).
-        var sql = BuildFtsQuery();
+        var sql = BuildFtsQuery(roomId.HasValue);
 
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.Parameters.Add(new SqliteParameter("@phrase", SqliteType.Text) { Value = phrase });
-        command.Parameters.Add(new SqliteParameter("@roomId", SqliteType.Text)
+        if (roomId is { } room)
         {
-            Value = roomId is { } g ? NormaliseGuid(g) : DBNull.Value,
-        });
+            command.Parameters.Add(new SqliteParameter("@roomId", SqliteType.Text) { Value = NormaliseGuid(room) });
+        }
+
         command.Parameters.Add(new SqliteParameter("@take", SqliteType.Integer) { Value = take });
         command.Parameters.Add(new SqliteParameter("@offset", SqliteType.Integer) { Value = offset });
 
-        return await ReadRowsAsync(command, cancellationToken).ConfigureAwait(false);
+        var rows = await ReadRowsAsync(command, cancellationToken).ConfigureAwait(false);
+        _connectionFactory.EnsureCurrentConnection(connection);
+        return rows;
     }
 
     public async Task<IReadOnlyList<ChatSearchRow>> SearchByLikeAsync(
@@ -155,20 +158,23 @@ LIMIT @take OFFSET @offset;";
     {
         ArgumentException.ThrowIfNullOrEmpty(likePattern);
 
-        var sql = BuildLikeQuery();
+        var sql = BuildLikeQuery(roomId.HasValue);
 
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.Parameters.Add(new SqliteParameter("@pattern", SqliteType.Text) { Value = likePattern });
-        command.Parameters.Add(new SqliteParameter("@roomId", SqliteType.Text)
+        if (roomId is { } room)
         {
-            Value = roomId is { } g ? NormaliseGuid(g) : DBNull.Value,
-        });
+            command.Parameters.Add(new SqliteParameter("@roomId", SqliteType.Text) { Value = NormaliseGuid(room) });
+        }
+
         command.Parameters.Add(new SqliteParameter("@take", SqliteType.Integer) { Value = take });
         command.Parameters.Add(new SqliteParameter("@offset", SqliteType.Integer) { Value = offset });
 
-        return await ReadRowsAsync(command, cancellationToken).ConfigureAwait(false);
+        var rows = await ReadRowsAsync(command, cancellationToken).ConfigureAwait(false);
+        _connectionFactory.EnsureCurrentConnection(connection);
+        return rows;
     }
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)

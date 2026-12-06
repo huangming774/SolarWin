@@ -4,7 +4,19 @@ using SolarWin.Models;
 namespace SolarWin.Data;
 
 /// <summary>Write-side operations for the single-consumer SQLite pump (design v1.0 Phase 2).</summary>
-public abstract record ChatWriteOp;
+public abstract record ChatWriteOp
+{
+    /// <summary>Account captured when the op was enqueued. Empty when nothing was bound.</summary>
+    public Guid AccountId { get; init; }
+
+    /// <summary>Stopwatch timestamp taken when the op entered the queue. Zero if unknown.</summary>
+    internal long EnqueuedAtTimestamp { get; init; }
+
+    internal ChatSyncRepairTarget? CompletesRepair { get; init; }
+
+    /// <summary>Completed after SQLite commit: true when the commit succeeded.</summary>
+    internal TaskCompletionSource<bool>? CommitResult { get; init; }
+}
 
 /// <summary>Upsert one message (WS / send / API echo).</summary>
 public sealed record UpsertMessageOp(
@@ -45,18 +57,38 @@ public sealed record UpsertRoomsBatchOp(
     ChatMessageSource Source,
     bool RemoveMissing) : ChatWriteOp;
 
-/// <summary>Single-row read mark.</summary>
+/// <summary>Single-row read mark. <see cref="UnreadCount"/> replaces the stored count.</summary>
 public sealed record UpdateRoomReadOp(
     Guid RoomId,
     long LastReadSequence,
-    int UnreadCount = 0) : ChatWriteOp;
+    int UnreadCount = 0) : ChatWriteOp
+{
+    /// <summary>
+    /// True when <see cref="UnreadCount"/> is a replacement value.
+    /// A delta must stay false: coalescing two deltas would drop one of them.
+    /// </summary>
+    public bool UnreadCountIsAbsolute { get; init; } = true;
+}
 
-/// <summary>Socket / message-driven preview + unread bump.</summary>
+/// <summary>Socket / message-driven preview + unread update.</summary>
 public sealed record UpdateRoomPreviewOp(
     Guid RoomId,
     SnChatMessage? LastMessage,
     int? UnreadCount,
-    DateTimeOffset? LastActivity = null) : ChatWriteOp;
+    DateTimeOffset? LastActivity = null) : ChatWriteOp
+{
+    /// <summary>
+    /// True when <see cref="UnreadCount"/> is a replacement value.
+    /// Null <see cref="UnreadCount"/> is not an unread update at all.
+    /// </summary>
+    public bool UnreadCountIsAbsolute { get; init; } = true;
+
+    /// <summary>Summary sequence used when <see cref="LastMessage"/> is omitted.</summary>
+    public long MessageSequence { get; init; }
+
+    /// <summary>Summary change time used when the preview text is left unchanged.</summary>
+    public DateTimeOffset? ChangedAt { get; init; }
+}
 
 /// <summary>Hard-delete one room list row (not message history).</summary>
 public sealed record DeleteRoomListOp(Guid RoomId) : ChatWriteOp;

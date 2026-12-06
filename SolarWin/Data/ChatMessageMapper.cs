@@ -109,6 +109,141 @@ public static class ChatMessageMapper
         return dto;
     }
 
+    internal static SnChatMessage MergeExistingMessage(
+        SnChatMessage existing,
+        SnChatMessage incoming,
+        ChatMessageSource source)
+    {
+        if (incoming.DeletedAt is { } deleted)
+        {
+            return RetractedMessage(existing.Id == Guid.Empty ? incoming : existing, deleted);
+        }
+
+        if (existing.DeletedAt is { } previousDeletion)
+        {
+            return existing.RoomSequence <= 0 && incoming.RoomSequence > 0
+                ? RetractedMessage(incoming, previousDeletion)
+                : existing;
+        }
+
+        // A server acknowledgement must be able to adopt the optimistic row.
+        if (existing.Id == Guid.Empty && incoming.Id != Guid.Empty)
+        {
+            return incoming;
+        }
+
+        if (existing.Id != Guid.Empty && incoming.Id == Guid.Empty)
+        {
+            return existing;
+        }
+
+        var existingRevision = MessageRevision(existing);
+        var incomingRevision = MessageRevision(incoming);
+        if (incomingRevision < existingRevision)
+        {
+            return existing;
+        }
+
+        var merged = incoming.ShallowCopy();
+        merged.ClientMessageId ??= existing.ClientMessageId;
+        merged.CreatedAt ??= existing.CreatedAt;
+        if (merged.RoomSequence <= 0)
+        {
+            merged.RoomSequence = existing.RoomSequence;
+        }
+
+        // Omitted fields stay. A history row often repeats the body and drops attachments.
+        if (string.IsNullOrEmpty(merged.Content))
+        {
+            merged.Content = existing.Content;
+        }
+
+        var clearsAttachments = source == ChatMessageSource.Ws
+            && incomingRevision > existingRevision
+            && incoming.Attachments is { Count: 0 };
+        if (merged.Attachments is not { Count: > 0 } && !clearsAttachments)
+        {
+            merged.Attachments = existing.Attachments;
+        }
+
+        merged.Sender ??= existing.Sender;
+        if (merged.SenderId == Guid.Empty)
+        {
+            merged.SenderId = existing.SenderId;
+        }
+
+        merged.Type ??= existing.Type;
+        merged.Meta ??= existing.Meta;
+        merged.IsEncrypted |= existing.IsEncrypted;
+        merged.EncryptionMeta ??= existing.EncryptionMeta;
+        merged.Ciphertext ??= existing.Ciphertext;
+        merged.EncryptionHeader ??= existing.EncryptionHeader;
+        merged.EncryptionSignature ??= existing.EncryptionSignature;
+        merged.EncryptionScheme ??= existing.EncryptionScheme;
+        merged.EncryptionEpoch ??= existing.EncryptionEpoch;
+        merged.EncryptionMessageType ??= existing.EncryptionMessageType;
+        merged.Nonce ??= existing.Nonce;
+
+        // Same revision is not a newer edit. Keep the stored body and edit time
+        // when the incoming copy did not carry its own edit.
+        if (incomingRevision == existingRevision && incoming.EditedAt is null && existing.EditedAt is { } edited)
+        {
+            merged.Content = existing.Content;
+            merged.EditedAt = edited;
+        }
+        else
+        {
+            merged.EditedAt ??= existing.EditedAt;
+        }
+
+        merged.UpdatedAt ??= existing.UpdatedAt;
+        return merged;
+    }
+
+    internal static SnChatMessage NormalizeRetraction(SnChatMessage message)
+    {
+        if (message.DeletedAt is { } deletedAt)
+        {
+            return RetractedMessage(message, deletedAt);
+        }
+
+        if (message.Type is not ("messages.delete" or "message.delete")
+            || message.Meta is null || !message.Meta.TryGetValue("message_id", out var target)
+            || target.ValueKind != JsonValueKind.String || !Guid.TryParse(target.GetString(), out var id)
+            || id == Guid.Empty)
+        {
+            return message;
+        }
+
+        return RetractedMessage(new SnChatMessage { Id = id, ChatRoomId = message.ChatRoomId },
+            message.DeletedAt ?? message.UpdatedAt ?? message.CreatedAt ?? DateTimeOffset.UtcNow);
+    }
+
+    internal static SnChatMessage RetractedMessage(SnChatMessage message, DateTimeOffset deletedAt)
+        => new()
+        {
+            Id = message.Id,
+            ChatRoomId = message.ChatRoomId,
+            ClientMessageId = message.ClientMessageId,
+            RoomSequence = message.RoomSequence,
+            SenderId = message.SenderId,
+            CreatedAt = message.CreatedAt,
+            DeletedAt = message.DeletedAt ?? deletedAt,
+            Type = "text",
+            Content = "（已删除）",
+        };
+
+    private static DateTimeOffset MessageRevision(SnChatMessage message)
+    {
+        var updated = message.UpdatedAt ?? message.CreatedAt ?? DateTimeOffset.MinValue;
+        if (message.EditedAt is { } edited && edited > updated)
+        {
+            updated = edited;
+        }
+
+        return message.DeletedAt is { } deleted && deleted > updated ? deleted : updated;
+    }
+
     private static void ApplyDtoToEntity(
         ChatMessageEntity entity,
         SnChatMessage dto,

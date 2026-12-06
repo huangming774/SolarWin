@@ -83,14 +83,14 @@ public static class JsonListParser
     {
         if (string.IsNullOrWhiteSpace(json))
         {
-            return new Dictionary<string, TValue>(StringComparer.OrdinalIgnoreCase);
+            throw new JsonException("Expected a non-empty summary response.");
         }
 
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
         {
-            return new Dictionary<string, TValue>(StringComparer.OrdinalIgnoreCase);
+            throw new JsonException("Expected a summary object.");
         }
 
         // Some deployments wrap summary: { "data": { "uuid": {...} } }
@@ -106,18 +106,9 @@ public static class JsonListParser
         var map = new Dictionary<string, TValue>(StringComparer.OrdinalIgnoreCase);
         foreach (var prop in root.EnumerateObject())
         {
-            try
-            {
-                var value = prop.Value.Deserialize<TValue>(JsonDefaults.Options);
-                if (value is not null)
-                {
-                    map[prop.Name] = value;
-                }
-            }
-            catch (JsonException)
-            {
-                // skip bad summary entry
-            }
+            var value = prop.Value.Deserialize<TValue>(JsonDefaults.Options);
+            if (value is null) throw new JsonException("A summary entry was empty.");
+            map[prop.Name] = value;
         }
 
         return map;

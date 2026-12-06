@@ -16,7 +16,7 @@ public sealed class WritePumpFailureRegressionTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         fixture.BlockReady(entered);
         await using var pump = new ChatWritePump(fixture);
-        pump.Enqueue(new DeleteRoomMessagesOp(Guid.NewGuid()));
+        await pump.EnqueueAsync(new DeleteRoomMessagesOp(Guid.NewGuid()));
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
         fixture.Bind(second);
         await pump.CompleteAndDrainAsync();
@@ -30,7 +30,7 @@ public sealed class WritePumpFailureRegressionTests
         fixture.Bind(Guid.NewGuid());
         fixture.FailReady();
         await using var pump = new ChatWritePump(fixture);
-        pump.Enqueue(new DeleteRoomMessagesOp(Guid.NewGuid()));
+        await pump.EnqueueAsync(new DeleteRoomMessagesOp(Guid.NewGuid()));
         await pump.CompleteAndDrainAsync();
         Assert.Equal(0, pump.BatchesSucceeded);
         Assert.True(pump.BatchesFailed > 0);
@@ -42,7 +42,7 @@ public sealed class WritePumpFailureRegressionTests
     {
         await using var fixture = new SolarWinEfSqliteRegressionFixture();
         await using var pump = new ChatWritePump(fixture);
-        pump.Enqueue(new DeleteRoomMessagesOp(Guid.NewGuid()));
+        await pump.EnqueueAsync(new DeleteRoomMessagesOp(Guid.NewGuid()));
         await pump.CompleteAndDrainAsync();
         Assert.Equal(0, pump.BatchesSucceeded);
         Assert.Equal(1, pump.BatchesFailed);
@@ -56,7 +56,7 @@ public sealed class WritePumpFailureRegressionTests
         await using var fixture = new SolarWinEfSqliteRegressionFixture();
         var pump = new ChatWritePump(fixture);
         await pump.DisposeAsync();
-        pump.Enqueue(new DeleteRoomMessagesOp(Guid.NewGuid()));
+        await pump.EnqueueAsync(new DeleteRoomMessagesOp(Guid.NewGuid()));
         Assert.Equal(0, pump.EnqueuedTotal);
         Assert.Equal(1, pump.DroppedTotal);
         Assert.Equal(0, pump.QueueDepth);

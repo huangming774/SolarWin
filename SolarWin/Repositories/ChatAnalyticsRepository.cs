@@ -29,7 +29,7 @@ public sealed class ChatAnalyticsRepository : IChatAnalyticsRepository
                        CASE WHEN Type = 1 THEN '未命名群聊' ELSE '私聊' END)
             FROM chat_rooms
             WHERE DeletedAt IS NULL
-            ORDER BY Pinned DESC, LastActivity DESC;
+            ORDER BY Pinned DESC, julianday(LastActivity) DESC, RoomId;
             """;
 
         return await ExecuteAsync(async connection =>
@@ -254,6 +254,7 @@ public sealed class ChatAnalyticsRepository : IChatAnalyticsRepository
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            _connections.EnsureCurrentConnection(connection);
             yield return reader.GetString(0);
         }
     }
@@ -286,7 +287,7 @@ public sealed class ChatAnalyticsRepository : IChatAnalyticsRepository
                 FROM chat_messages AS deletion
                 WHERE deletion.RoomId = m.RoomId
                   AND deletion.Type = 'messages.delete'
-                  AND lower(COALESCE(json_extract(deletion.PayloadJson, '$.meta.message_id'), '')) = lower(m.MessageId)
+                  AND lower(json_extract(deletion.PayloadJson, '$.meta.message_id')) = lower(m.MessageId)
             )
             """);
         return string.Join("\nAND ", clauses);
@@ -344,7 +345,9 @@ public sealed class ChatAnalyticsRepository : IChatAnalyticsRepository
         try
         {
             await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            return await action(connection).ConfigureAwait(false);
+            var result = await action(connection).ConfigureAwait(false);
+            _connections.EnsureCurrentConnection(connection);
+            return result;
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 1 && ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase))
         {

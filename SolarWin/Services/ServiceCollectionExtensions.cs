@@ -91,7 +91,21 @@ public static class ServiceCollectionExtensions
         // LiveKit media for room realtime calls (voice / video)
         services.AddSingleton<IRealtimeCallService, LiveKitRealtimeCallService>();
         services.AddSingleton<IIncomingCallService, IncomingCallService>();
-        services.AddSingleton<IChatWebSocketService, ChatWebSocketService>();
+        services.AddSingleton<IChatWebSocketService>(provider =>
+        {
+            var socket = new ChatWebSocketService(provider.GetRequiredService<ITokenStorage>());
+            var cache = provider.GetRequiredService<IChatDataCache>();
+            socket.OrderedPacketReceived += async (packet, cancellationToken) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (packet.TryGetRetraction(out var roomId, out var targetId, out var deletionTime)
+                    && roomId != Guid.Empty)
+                {
+                    await cache.RetractRoomMessageAsync(roomId, targetId, deletionTime).ConfigureAwait(false);
+                }
+            };
+            return socket;
+        });
         services.AddSingleton<IChatMessageNotifier, ChatMessageNotifier>();
         // Messager API response cache (rooms / messages / members) — process-wide
         services.AddSingleton<IChatDataCache, ChatDataCache>();

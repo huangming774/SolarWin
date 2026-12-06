@@ -13,6 +13,7 @@ public sealed class AccountSessionService : IAccountSessionService
     private readonly ITokenStorage _tokens;
     private readonly IAccountDbContextFactory _accountDb;
     private readonly IChatWritePump _writePump;
+    private readonly IChatDataCache _chatCache;
     private readonly DysonFileImageLoader _dysonImages;
     private readonly object _sync = new();
     private List<SavedAccountProfile> _profiles = [];
@@ -21,11 +22,13 @@ public sealed class AccountSessionService : IAccountSessionService
         ITokenStorage tokens,
         IAccountDbContextFactory accountDb,
         IChatWritePump writePump,
+        IChatDataCache chatCache,
         DysonFileImageLoader dysonImages)
     {
         _tokens = tokens;
         _accountDb = accountDb;
         _writePump = writePump;
+        _chatCache = chatCache;
         _dysonImages = dysonImages;
         LoadProfiles();
         if (Guid.TryParse(SettingsStore.GetString(ActiveIdKey), out var id))
@@ -35,6 +38,8 @@ public sealed class AccountSessionService : IAccountSessionService
     }
 
     public Guid? ActiveAccountId { get; private set; }
+
+    public IChatAccountWriter? LocalChatWriter => _writePump.CurrentWriter;
 
     public IReadOnlyList<SavedAccountProfile> GetProfiles()
     {
@@ -84,6 +89,7 @@ public sealed class AccountSessionService : IAccountSessionService
 
         // Local SQLite bind + background migrate; start write pump (Phase 1–2).
         _accountDb.Bind(account.Id);
+        _chatCache.BindAccount(account.Id);
         _writePump.EnsureRunning();
     }
 
@@ -100,14 +106,7 @@ public sealed class AccountSessionService : IAccountSessionService
         }
 
         // Drain dual-write queue for the previous account before rebinding the db file.
-        try
-        {
-            await _writePump.CompleteAndDrainAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[AccountSession] write pump drain: {ex.Message}");
-        }
+        await _writePump.CompleteAndDrainAsync(cancellationToken).ConfigureAwait(false);
 
         // Snapshot current active into its slot
         if (ActiveAccountId is { } cur && cur != Guid.Empty)
@@ -134,6 +133,7 @@ public sealed class AccountSessionService : IAccountSessionService
         }
 
         _accountDb.Switch(accountId);
+        _chatCache.BindAccount(accountId);
         _writePump.EnsureRunning();
     }
 
@@ -151,14 +151,8 @@ public sealed class AccountSessionService : IAccountSessionService
         // Stop writing into the file we are about to delete.
         if (_accountDb.BoundAccountId == accountId)
         {
-            try
-            {
-                await _writePump.CompleteAndDrainAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[AccountSession] write pump drain on remove: {ex.Message}");
-            }
+            await _writePump.CompleteAndDrainAsync(cancellationToken).ConfigureAwait(false);
+            _chatCache.BindAccount(null);
         }
 
         // Drop per-account SQLite file(s).
@@ -181,6 +175,7 @@ public sealed class AccountSessionService : IAccountSessionService
     public async Task OnLoggedOutAsync(bool removeProfile, CancellationToken cancellationToken = default)
     {
         await _writePump.CompleteAndDrainAsync(cancellationToken).ConfigureAwait(false);
+        _chatCache.BindAccount(null);
         var id = ActiveAccountId;
         await _tokens.ClearAsync(cancellationToken).ConfigureAwait(false);
         if (_tokens is IMultiAccountTokenStorage multi && id is { } aid && aid != Guid.Empty)

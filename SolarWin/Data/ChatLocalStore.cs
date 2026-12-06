@@ -36,16 +36,17 @@ public sealed class ChatLocalStore : IChatLocalStore
             return await GetNewestMessagesAsync(roomId, take, cancellationToken).ConfigureAwait(false);
         }
 
-        if (_dbFactory.BoundAccountId is null)
+        if (_dbFactory.CaptureBinding() is not { } binding)
         {
             return Array.Empty<SnChatMessage>();
         }
 
         try
         {
-            await _dbFactory.WaitUntilReadyAsync(cancellationToken).ConfigureAwait(false);
+            await binding.Ready.WaitAsync(cancellationToken).ConfigureAwait(false);
+            _dbFactory.EnsureCurrentBinding(binding);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Debug.WriteLine($"[ChatLocalStore] DB not ready: {ex.Message}");
             return Array.Empty<SnChatMessage>();
@@ -53,25 +54,16 @@ public sealed class ChatLocalStore : IChatLocalStore
 
         try
         {
-            await using var db = _dbFactory.CreateDbContext();
-            var seq = newerThan.Value.RoomSequence;
-            var mid = newerThan.Value.MessageId;
-
-            // Pull ASC candidates at/after cursor sequence; filter Guid tie in memory.
-            var candidates = await db.Messages.AsNoTracking()
-                .Where(m => m.RoomId == roomId && m.RoomSequence >= seq)
-                .OrderBy(m => m.RoomSequence)
-                .ThenBy(m => m.MessageId)
-                .Take(take + 64)
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-            var rows = candidates
-                .Where(m =>
-                    m.RoomSequence > seq
-                    || (m.RoomSequence == seq && m.MessageId.CompareTo(mid) > 0))
-                .Take(take)
-                .ToList();
+            await using var db = _dbFactory.CreateDbContext(binding.AccountId);
+            var cursor = newerThan.Value;
+            var room = roomId.ToString("D").ToUpperInvariant();
+            var message = cursor.MessageId.ToString("D").ToUpperInvariant();
+            var rows = await db.Messages.FromSqlInterpolated($"""
+                SELECT * FROM chat_messages
+                WHERE RoomId = {room} AND (RoomSequence, MessageId) > ({cursor.RoomSequence}, {message})
+                ORDER BY RoomSequence, MessageId
+                LIMIT {take}
+                """).AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
 
             if (rows.Count == 0)
             {
@@ -84,9 +76,10 @@ public sealed class ChatLocalStore : IChatLocalStore
                 list.Add(ChatMessageMapper.ToDto(row));
             }
 
+            _dbFactory.EnsureCurrentBinding(binding);
             return list;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Debug.WriteLine($"[ChatLocalStore] GetNewerMessages failed: {ex.Message}");
             return Array.Empty<SnChatMessage>();
@@ -103,16 +96,17 @@ public sealed class ChatLocalStore : IChatLocalStore
             return null;
         }
 
-        if (_dbFactory.BoundAccountId is null)
+        if (_dbFactory.CaptureBinding() is not { } binding)
         {
             return null;
         }
 
         try
         {
-            await _dbFactory.WaitUntilReadyAsync(cancellationToken).ConfigureAwait(false);
+            await binding.Ready.WaitAsync(cancellationToken).ConfigureAwait(false);
+            _dbFactory.EnsureCurrentBinding(binding);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Debug.WriteLine($"[ChatLocalStore] DB not ready for FindMessage: {ex.Message}");
             return null;
@@ -120,15 +114,16 @@ public sealed class ChatLocalStore : IChatLocalStore
 
         try
         {
-            await using var db = _dbFactory.CreateDbContext();
+            await using var db = _dbFactory.CreateDbContext(binding.AccountId);
             var entity = await db.Messages.AsNoTracking()
                 .FirstOrDefaultAsync(
                     m => m.RoomId == roomId && m.MessageId == messageId,
                     cancellationToken)
                 .ConfigureAwait(false);
+            _dbFactory.EnsureCurrentBinding(binding);
             return entity is null ? null : ChatMessageMapper.ToDto(entity);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Debug.WriteLine($"[ChatLocalStore] FindMessage failed: {ex.Message}");
             return null;
@@ -146,16 +141,17 @@ public sealed class ChatLocalStore : IChatLocalStore
             return Array.Empty<SnChatMessage>();
         }
 
-        if (_dbFactory.BoundAccountId is null)
+        if (_dbFactory.CaptureBinding() is not { } binding)
         {
             return Array.Empty<SnChatMessage>();
         }
 
         try
         {
-            await _dbFactory.WaitUntilReadyAsync(cancellationToken).ConfigureAwait(false);
+            await binding.Ready.WaitAsync(cancellationToken).ConfigureAwait(false);
+            _dbFactory.EnsureCurrentBinding(binding);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Debug.WriteLine($"[ChatLocalStore] DB not ready: {ex.Message}");
             return Array.Empty<SnChatMessage>();
@@ -163,29 +159,19 @@ public sealed class ChatLocalStore : IChatLocalStore
 
         try
         {
-            await using var db = _dbFactory.CreateDbContext();
+            await using var db = _dbFactory.CreateDbContext(binding.AccountId);
 
-            // Keyset (design §2): pull DESC, filter cursor, reverse to ASC for UI.
-            // Guid tie-break is applied in-memory (SQLite EF may not translate Guid.CompareTo).
             List<Entities.ChatMessageEntity> rows;
             if (olderThan is { } cursor)
             {
-                var seq = cursor.RoomSequence;
-                var mid = cursor.MessageId;
-                var candidates = await db.Messages.AsNoTracking()
-                    .Where(m => m.RoomId == roomId && m.RoomSequence <= seq)
-                    .OrderByDescending(m => m.RoomSequence)
-                    .ThenByDescending(m => m.MessageId)
-                    .Take(take + 64)
-                    .ToListAsync(cancellationToken)
-                    .ConfigureAwait(false);
-
-                rows = candidates
-                    .Where(m =>
-                        m.RoomSequence < seq
-                        || (m.RoomSequence == seq && m.MessageId.CompareTo(mid) < 0))
-                    .Take(take)
-                    .ToList();
+                var room = roomId.ToString("D").ToUpperInvariant();
+                var message = cursor.MessageId.ToString("D").ToUpperInvariant();
+                rows = await db.Messages.FromSqlInterpolated($"""
+                    SELECT * FROM chat_messages
+                    WHERE RoomId = {room} AND (RoomSequence, MessageId) < ({cursor.RoomSequence}, {message})
+                    ORDER BY RoomSequence DESC, MessageId DESC
+                    LIMIT {take}
+                    """).AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -211,9 +197,10 @@ public sealed class ChatLocalStore : IChatLocalStore
                 list.Add(ChatMessageMapper.ToDto(row));
             }
 
+            _dbFactory.EnsureCurrentBinding(binding);
             return list;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Debug.WriteLine($"[ChatLocalStore] GetOlderMessages failed: {ex.Message}");
             return Array.Empty<SnChatMessage>();

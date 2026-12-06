@@ -13,6 +13,9 @@ namespace SolarWin.Services;
 public sealed class VideoMediaCache
 {
     private const long MaxCachedVideoBytes = 1024L * 1024 * 1024;
+
+    /// <summary>List thumbnails must not download a full movie just to grab one frame.</summary>
+    private const long MaxThumbnailSourceBytes = 32L * 1024 * 1024;
     private const long MaxCacheBytes = 2L * 1024 * 1024 * 1024;
     private const int MaxQueuedThumbnailOperations = 24;
     private static readonly TimeSpan MaxCacheAge = TimeSpan.FromDays(14);
@@ -73,7 +76,8 @@ public sealed class VideoMediaCache
                     await _thumbnailWorkGate.WaitAsync(sharedToken).ConfigureAwait(false);
                     try
                     {
-                        var localVideo = await GetLocalVideoAsync(url, fileName, mimeType, sharedToken).ConfigureAwait(false);
+                        var localVideo = await GetLocalVideoAsync(
+                            url, fileName, mimeType, sharedToken, MaxThumbnailSourceBytes).ConfigureAwait(false);
                         if (localVideo is null) return null;
 
                         var generated = await NativeVideoThumbnailer.GenerateAsync(
@@ -93,22 +97,32 @@ public sealed class VideoMediaCache
             cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<string?> GetLocalVideoAsync(
+    public Task<string?> GetLocalVideoAsync(
         string source,
         string? fileName,
         string? mimeType,
         CancellationToken cancellationToken = default)
+        => GetLocalVideoAsync(source, fileName, mimeType, cancellationToken, MaxCachedVideoBytes);
+
+    private async Task<string?> GetLocalVideoAsync(
+        string source,
+        string? fileName,
+        string? mimeType,
+        CancellationToken cancellationToken,
+        long maxBytes)
     {
         var url = NormalizeSource(source);
         if (url is null) return null;
         if (Path.IsPathRooted(url) && File.Exists(url)) return url;
 
         var key = Hash(url);
+        var directory = GetScopedDirectory(_videoRoot);
+        if (FindCachedVideo(directory, key) is { } cached) return cached;
         var extension = ResolveExtension(fileName, mimeType, url);
-        var outputPath = Path.Combine(GetScopedDirectory(_videoRoot), key + extension);
+        var outputPath = Path.Combine(directory, key + extension);
         if (IsUsable(outputPath)) return Touch(outputPath);
 
-        return await RunSharedAsync("video:" + outputPath, async sharedToken =>
+        return await RunSharedAsync($"video:{maxBytes}:{outputPath}", async sharedToken =>
         {
             if (IsUsable(outputPath)) return Touch(outputPath);
             var tempPath = outputPath + ".download-" + Guid.NewGuid().ToString("N");
@@ -127,7 +141,7 @@ public sealed class VideoMediaCache
 
                 using var response = await client.SendAsync(
                     request, HttpCompletionOption.ResponseHeadersRead, sharedToken).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength is > MaxCachedVideoBytes)
+                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength is long advertised && advertised > maxBytes)
                     return null;
 
                 await using var input = await response.Content.ReadAsStreamAsync(sharedToken).ConfigureAwait(false);
@@ -141,7 +155,7 @@ public sealed class VideoMediaCache
                     var read = await input.ReadAsync(buffer.AsMemory(), sharedToken).ConfigureAwait(false);
                     if (read == 0) break;
                     total += read;
-                    if (total > MaxCachedVideoBytes) return null;
+                    if (total > maxBytes) return null;
                     await output.WriteAsync(buffer.AsMemory(0, read), sharedToken).ConfigureAwait(false);
                 }
 
@@ -278,6 +292,25 @@ public sealed class VideoMediaCache
 
     private static string Hash(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+
+    private static string? FindCachedVideo(string directory, string key)
+    {
+        try
+        {
+            if (!Directory.Exists(directory)) return null;
+            foreach (var path in Directory.EnumerateFiles(directory, key + ".*"))
+            {
+                if (path.Contains(".download-", StringComparison.Ordinal)) continue;
+                if (IsUsable(path)) return Touch(path);
+            }
+        }
+        catch
+        {
+            // A cache lookup must not turn into a download failure.
+        }
+
+        return null;
+    }
 
     private static bool IsUsable(string path)
     {

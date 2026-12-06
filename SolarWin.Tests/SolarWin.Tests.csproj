@@ -30,6 +30,10 @@
   <!-- Link pure helper / mapper sources (no WinUI / Windows Runtime package identity) -->
   <ItemGroup>
     <Compile Include="..\SolarWin\Services\MlsEnvelopeJournal.cs" Link="Services\MlsEnvelopeJournal.cs" />
+    <Compile Include="..\SolarWin\Services\MlsFanoutOutbox.cs" Link="Services\MlsFanoutOutbox.cs" />
+    <Compile Include="..\SolarWin\Services\ChatOutgoingRequest.cs" Link="Services\ChatOutgoingRequest.cs" />
+    <Compile Include="..\SolarWin\Data\DatabaseFileCleanup.cs" Link="Data\DatabaseFileCleanup.cs" />
+    <Compile Include="..\SolarWin\Models\ChatApiRequests.cs" Link="Models\ChatApiRequests.cs" />
     <Compile Include="..\SolarWin\Collections\ObservableRangeCollection.cs" Link="Collections\ObservableRangeCollection.cs" />
     <Compile Include="..\SolarWin\Helpers\ApiErrorParser.cs" Link="Helpers\ApiErrorParser.cs" />
     <Compile Include="..\SolarWin\Helpers\ImagePreviewLayout.cs" Link="Helpers\ImagePreviewLayout.cs" />
@@ -64,6 +68,10 @@
     <Compile Include="..\SolarWin\Data\ChatWritePump.cs" Link="Data\ChatWritePump.cs" />
     <Compile Include="..\SolarWin\Data\ChatWriteOp.cs" Link="Data\ChatWriteOp.cs" />
     <Compile Include="..\SolarWin\Data\IChatWritePump.cs" Link="Data\IChatWritePump.cs" />
+    <Compile Include="..\SolarWin\Data\ChatLocalStore.cs" Link="Data\ChatLocalStore.cs" />
+    <Compile Include="..\SolarWin\Data\IChatLocalStore.cs" Link="Data\IChatLocalStore.cs" />
+    <Compile Include="..\SolarWin\Data\MessageKeysetCursor.cs" Link="Data\MessageKeysetCursor.cs" />
+    <Compile Include="..\SolarWin\Data\SqliteConnectionFactory.cs" Link="Data\SqliteConnectionFactory.cs" />
     <Compile Include="..\SolarWin\Data\RoomLocalStore.cs" Link="Data\RoomLocalStore.cs" />
     <Compile Include="..\SolarWin\Data\IRoomLocalStore.cs" Link="Data\IRoomLocalStore.cs" />
     <Compile Include="..\SolarWin\Data\IAccountDbContextFactory.cs" Link="Data\IAccountDbContextFactory.cs" />

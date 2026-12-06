@@ -51,6 +51,8 @@ public sealed class ChatWebSocketService : IChatWebSocketService
 
     public event EventHandler<ChatWsPacket>? PacketReceived;
 
+    public event Func<ChatWsPacket, CancellationToken, Task>? OrderedPacketReceived;
+
     public async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -281,7 +283,7 @@ public sealed class ChatWebSocketService : IChatWebSocketService
 
                 try
                 {
-                    HandleRawPacket(raw);
+                    await HandleRawPacketAsync(raw, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -323,7 +325,7 @@ public sealed class ChatWebSocketService : IChatWebSocketService
         }
     }
 
-    private void HandleRawPacket(string raw)
+    private async Task HandleRawPacketAsync(string raw, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
@@ -361,13 +363,23 @@ public sealed class ChatWebSocketService : IChatWebSocketService
             }
 
             var endpoint = root.TryGetProperty("endpoint", out var ep) ? ep.GetString() : null;
-            PacketReceived?.Invoke(this, new ChatWsPacket
+            var packet = new ChatWsPacket
             {
                 Type = type,
                 Data = data,
                 Endpoint = endpoint,
                 RawJson = raw,
-            });
+            };
+            PacketReceived?.Invoke(this, packet);
+            var orderedHandlers = OrderedPacketReceived;
+            if (orderedHandlers is not null)
+            {
+                foreach (Func<ChatWsPacket, CancellationToken, Task> handler in orderedHandlers.GetInvocationList())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await handler(packet, cancellationToken).ConfigureAwait(false);
+                }
+            }
         }
         catch (JsonException)
         {

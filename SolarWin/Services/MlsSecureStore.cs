@@ -10,6 +10,7 @@ public sealed record MlsSecureIdentity(byte[] DatabaseKey, byte[] Signer, byte[]
 public interface IMlsSecureStore
 {
     Task<MlsSecureIdentity?> LoadAsync(Guid accountId, CancellationToken cancellationToken = default);
+    Task<byte[]> GetOrCreateDatabaseKeyAsync(Guid accountId, CancellationToken cancellationToken = default);
     Task SaveAsync(Guid accountId, MlsSecureIdentity identity, CancellationToken cancellationToken = default);
     string GetDatabasePath(Guid accountId);
 }
@@ -49,25 +50,87 @@ public sealed class MlsSecureStore : IMlsSecureStore
         }
     }
 
+    public async Task<byte[]> GetOrCreateDatabaseKeyAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        var directory = GetAccountDirectory(accountId);
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "database-key.dpapi");
+        byte[] entropy = GetEntropy(accountId);
+        if (!File.Exists(path))
+        {
+            var database = GetDatabasePath(accountId);
+            if (File.Exists(database) && new FileInfo(database).Length > 0)
+            {
+                throw new CryptographicException("The existing MLS database has no saved key.");
+            }
+
+            var key = RandomNumberGenerator.GetBytes(32);
+            try
+            {
+                var protectedKey = ProtectedData.Protect(key, entropy, DataProtectionScope.CurrentUser);
+                try
+                {
+                    await WriteProtectedAsync(path, protectedKey, overwrite: false, cancellationToken).ConfigureAwait(false);
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    // A concurrent initializer published the key first.
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+            }
+        }
+
+        var bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+        var result = ProtectedData.Unprotect(bytes, entropy, DataProtectionScope.CurrentUser);
+        if (result.Length != 32)
+        {
+            CryptographicOperations.ZeroMemory(result);
+            throw new CryptographicException("MLS database key has invalid length.");
+        }
+
+        return result;
+    }
+
     public async Task SaveAsync(Guid accountId, MlsSecureIdentity identity, CancellationToken cancellationToken = default)
     {
         var directory = GetAccountDirectory(accountId);
         Directory.CreateDirectory(directory);
         var path = GetIdentityPath(accountId);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var plaintext = JsonSerializer.SerializeToUtf8Bytes(identity, JsonDefaults.Options);
         byte[]? protectedBytes = null;
         try
         {
             protectedBytes = ProtectedData.Protect(plaintext, GetEntropy(accountId), DataProtectionScope.CurrentUser);
-            await File.WriteAllBytesAsync(temporary, protectedBytes, cancellationToken).ConfigureAwait(false);
-            File.Move(temporary, path, overwrite: true);
+            await WriteProtectedAsync(path, protectedBytes, overwrite: true, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             CryptographicOperations.ZeroMemory(plaintext);
             if (protectedBytes is not null) CryptographicOperations.ZeroMemory(protectedBytes);
-            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
+    private static async Task WriteProtectedAsync(
+        string path, byte[] bytes, bool overwrite, CancellationToken cancellationToken)
+    {
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 4096, FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await stream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(temporary, path, overwrite);
+        }
+        finally
+        {
+            File.Delete(temporary);
         }
     }
 

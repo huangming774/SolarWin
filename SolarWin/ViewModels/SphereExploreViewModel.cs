@@ -152,15 +152,29 @@ public partial class SphereExploreViewModel : ObservableObject
         MyPublishers.Clear();
         PublisherInvites.Clear();
 
-        var mine = await _api.GetMyPublishersAsync().ConfigureAwait(true);
-        foreach (var p in mine)
+        var mineTask = FetchSectionAsync(() => _api.GetMyPublishersAsync());
+        var invitesTask = FetchSectionAsync(() => _api.GetPublisherInvitesAsync());
+        await Task.WhenAll(mineTask, invitesTask).ConfigureAwait(true);
+        var (mine, mineError) = await mineTask.ConfigureAwait(true);
+        if (mineError is not null)
         {
-            MyPublishers.Add(ToPublisherItem(p));
+            InfoMessage = Append(InfoMessage, "我的发布者: " + mineError.Message);
+        }
+        else if (mine is not null)
+        {
+            foreach (var p in mine)
+            {
+                MyPublishers.Add(ToPublisherItem(p));
+            }
         }
 
-        try
+        var (invites, inviteError) = await invitesTask.ConfigureAwait(true);
+        if (inviteError is not null)
         {
-            var invites = await _api.GetPublisherInvitesAsync().ConfigureAwait(true);
+            InfoMessage = Append(InfoMessage, "发布者邀请: " + inviteError.Message);
+        }
+        else if (invites is not null)
+        {
             foreach (var m in invites)
             {
                 var name = m.Publisher?.Name ?? m.PublisherId.ToString("D")[..8];
@@ -175,9 +189,6 @@ public partial class SphereExploreViewModel : ObservableObject
                 });
             }
         }
-        catch (SolarApiException)
-        {
-        }
     }
 
     private async Task LoadSubscriptionsAsync()
@@ -185,9 +196,17 @@ public partial class SphereExploreViewModel : ObservableObject
         PublisherSubscriptions.Clear();
         PostSubscriptions.Clear();
 
-        try
+        var pubsTask = FetchSectionAsync(() => _api.GetMyPublisherSubscriptionsAsync());
+        var postsTask = FetchSectionAsync(() => _api.GetMyPostSubscriptionsAsync());
+        await Task.WhenAll(pubsTask, postsTask).ConfigureAwait(true);
+
+        var (pubs, pubsError) = await pubsTask.ConfigureAwait(true);
+        if (pubsError is not null)
         {
-            var pubs = await _api.GetMyPublisherSubscriptionsAsync().ConfigureAwait(true);
+            InfoMessage = Append(InfoMessage, "发布者订阅: " + pubsError.Message);
+        }
+        else if (pubs is not null)
+        {
             foreach (var s in pubs)
             {
                 var p = s.Publisher;
@@ -202,14 +221,10 @@ public partial class SphereExploreViewModel : ObservableObject
                 });
             }
         }
-        catch (SolarApiException ex)
-        {
-            InfoMessage = Append(InfoMessage, "发布者订阅: " + ex.Message);
-        }
 
-        try
+        var (posts, _) = await postsTask.ConfigureAwait(true);
+        if (posts is not null)
         {
-            var posts = await _api.GetMyPostSubscriptionsAsync().ConfigureAwait(true);
             foreach (var s in posts)
             {
                 PostSubscriptions.Add(new SocialListItemViewModel(
@@ -219,9 +234,6 @@ public partial class SphereExploreViewModel : ObservableObject
                     s.CreatedAt?.ToLocalTime().ToString("g") ?? "",
                     s));
             }
-        }
-        catch (SolarApiException)
-        {
         }
     }
 
@@ -240,29 +252,30 @@ public partial class SphereExploreViewModel : ObservableObject
         Drafts.Clear();
         Featured.Clear();
 
-        try
+        var draftsTask = FetchSectionAsync(() => _api.GetDraftPostsAsync(take: 30));
+        var featuredTask = FetchSectionAsync(() => _api.GetFeaturedPostsAsync());
+        await Task.WhenAll(draftsTask, featuredTask).ConfigureAwait(true);
+
+        var (drafts, draftsError) = await draftsTask.ConfigureAwait(true);
+        if (draftsError is not null)
         {
-            var drafts = await _api.GetDraftPostsAsync(take: 30).ConfigureAwait(true);
+            InfoMessage = Append(InfoMessage, "草稿: " + draftsError.Message);
+        }
+        else if (drafts is not null)
+        {
             foreach (var post in drafts)
             {
                 Drafts.Add(new PostItemViewModel(post, _imageLoader));
             }
         }
-        catch (SolarApiException ex)
-        {
-            InfoMessage = Append(InfoMessage, "草稿: " + ex.Message);
-        }
 
-        try
+        var (featured, _) = await featuredTask.ConfigureAwait(true);
+        if (featured is not null)
         {
-            var featured = await _api.GetFeaturedPostsAsync().ConfigureAwait(true);
             foreach (var post in featured)
             {
                 Featured.Add(new PostItemViewModel(post, _imageLoader));
             }
-        }
-        catch (SolarApiException)
-        {
         }
     }
 
@@ -271,9 +284,13 @@ public partial class SphereExploreViewModel : ObservableObject
         Tags.Clear();
         Categories.Clear();
 
-        try
+        var tagsTask = FetchSectionAsync(() => _api.GetPostTagsAsync());
+        var categoriesTask = FetchSectionAsync(() => _api.GetPostCategoriesAsync());
+        await Task.WhenAll(tagsTask, categoriesTask).ConfigureAwait(true);
+
+        var (tags, _) = await tagsTask.ConfigureAwait(true);
+        if (tags is not null)
         {
-            var tags = await _api.GetPostTagsAsync().ConfigureAwait(true);
             foreach (var t in tags.Take(80))
             {
                 Tags.Add(new SocialListItemViewModel(
@@ -287,13 +304,10 @@ public partial class SphereExploreViewModel : ObservableObject
                 });
             }
         }
-        catch (SolarApiException)
-        {
-        }
 
-        try
+        var (cats, _) = await categoriesTask.ConfigureAwait(true);
+        if (cats is not null)
         {
-            var cats = await _api.GetPostCategoriesAsync().ConfigureAwait(true);
             foreach (var c in cats.Take(80))
             {
                 Categories.Add(new SocialListItemViewModel(
@@ -306,9 +320,6 @@ public partial class SphereExploreViewModel : ObservableObject
                     Slug = c.Slug,
                 });
             }
-        }
-        catch (SolarApiException)
-        {
         }
     }
 
@@ -690,32 +701,36 @@ public partial class SphereExploreViewModel : ObservableObject
             IsBusy = true;
             var query = StickerSearchQuery ?? string.Empty;
 
-            // Packs: GET /sphere/stickers (icon on pack)
-            var packs = await _api.SearchStickerPacksAsync(query).ConfigureAwait(true);
-            foreach (var pack in packs)
+            var packsTask = FetchSectionAsync(() => _api.SearchStickerPacksAsync(query));
+            var stickersTask = FetchSectionAsync(() => _api.SearchStickersAsync(query));
+            await Task.WhenAll(packsTask, stickersTask).ConfigureAwait(true);
+
+            var (packs, packsError) = await packsTask.ConfigureAwait(true);
+            var (stickers, stickersError) = await stickersTask.ConfigureAwait(true);
+            if (packs is not null)
             {
-                var item = new StickerPackItemViewModel(pack, _imageLoader);
-                StickerSearch.Add(item);
-                // Icons: FastWin2DImage binds IconFileId (GPU).
+                foreach (var pack in packs)
+                {
+                    var item = new StickerPackItemViewModel(pack, _imageLoader);
+                    StickerSearch.Add(item);
+                }
             }
 
-            // Stickers: GET /sphere/stickers/search (image on each sticker)
-            try
+            if (stickers is not null)
             {
-                var stickers = await _api.SearchStickersAsync(query).ConfigureAwait(true);
                 foreach (var s in stickers.OrderBy(x => x.Order).ThenBy(x => x.Name))
                 {
                     var vm = new StickerItemViewModel(s, _imageLoader);
                     StickerSearchHits.Add(vm);
-                    // Images: FastWin2DImage binds ImageFileId (GPU).
                 }
             }
-            catch (SolarApiException)
-            {
-                // Pack search still useful even if sticker search fails.
-            }
 
-            if (packs.Count == 0 && StickerSearchHits.Count == 0)
+            if (packsError is not null || stickersError is not null)
+            {
+                var message = packsError?.Message ?? stickersError?.Message;
+                _toast.Error(message ?? "贴纸搜索有部分失败");
+            }
+            else if ((packs?.Count ?? 0) == 0 && (stickers?.Count ?? 0) == 0)
             {
                 _toast.Show("没有找到贴纸包或贴纸");
             }
@@ -938,6 +953,19 @@ public partial class SphereExploreViewModel : ObservableObject
         {
             Slug = p.Name,
         };
+
+    private static async Task<(T? Value, SolarApiException? Error)> FetchSectionAsync<T>(Func<Task<T>> fetch)
+        where T : class
+    {
+        try
+        {
+            return (await fetch().ConfigureAwait(false), null);
+        }
+        catch (SolarApiException ex)
+        {
+            return (null, ex);
+        }
+    }
 
     private static async Task Safe(Func<Task> action)
     {

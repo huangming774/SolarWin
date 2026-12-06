@@ -18,6 +18,7 @@ namespace SolarWin.ViewModels;
 public partial class SettingsViewModel : ObservableObject
 {
     private readonly IAuthService _authService;
+    private readonly AuthSessionGate _authSession;
     private readonly IToastService _toast;
     private readonly IAccountSessionService _sessions;
     private readonly IDeepLinkService _deepLinks;
@@ -34,6 +35,7 @@ public partial class SettingsViewModel : ObservableObject
 
     public SettingsViewModel(
         IAuthService authService,
+        AuthSessionGate authSession,
         IToastService toast,
         IAccountSessionService sessions,
         IDeepLinkService deepLinks,
@@ -47,6 +49,7 @@ public partial class SettingsViewModel : ObservableObject
         ISolarApiClient api)
     {
         _authService = authService;
+        _authSession = authSession;
         _toast = toast;
         _sessions = sessions;
         _deepLinks = deepLinks;
@@ -113,7 +116,7 @@ public partial class SettingsViewModel : ObservableObject
     ];
 
     [ObservableProperty]
-    public partial string VersionText { get; set; } = "2.0.1";
+    public partial string VersionText { get; set; } = "2.0.3";
 
     [ObservableProperty]
     public partial string ThemeLabel { get; set; } = "跟随系统";
@@ -796,29 +799,26 @@ public partial class SettingsViewModel : ObservableObject
         {
             IsBusyClearChat = true;
             ClearLocalChatDataCommand.NotifyCanExecuteChanged();
+            await _authSession.Mutex.WaitAsync().ConfigureAwait(true);
             try
             {
+                if (_authService.CurrentAccount?.Id != id || _accountDb.BoundAccountId != id)
+                {
+                    throw new InvalidOperationException("账号已变更，请在当前账号下重新操作。");
+                }
+
                 await _writePump.CompleteAndDrainAsync().ConfigureAwait(true);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[Settings] drain before clear chat: {ex.Message}");
-            }
-
-            _chatCache.ClearMessageWindows();
-            _imageLoader.Clear();
-
-            if (_accountDb.BoundAccountId == id)
-            {
+                _chatCache.ClearMessageWindows();
+                _imageLoader.Clear();
                 _accountDb.ResetBoundDatabase();
+                _chatCache.BindAccount(id);
+                _writePump.EnsureRunning();
             }
-            else
+            finally
             {
-                _accountDb.Remove(id);
-                _accountDb.Bind(id);
+                _authSession.Mutex.Release();
             }
 
-            _writePump.EnsureRunning();
             RefreshCacheStats();
             RefreshWritePumpStats();
             StatusMessage = "已清除当前账号本地聊天数据库";
@@ -879,7 +879,9 @@ public partial class SettingsViewModel : ObservableObject
             $"丢弃 {_writePump.DroppedTotal} · " +
             $"批成功 {_writePump.BatchesSucceeded} · " +
             $"批失败 {_writePump.BatchesFailed} · " +
-            $"失败率 {_writePump.BatchFailureRate:P1}";
+            $"清理失败 {_writePump.CleanupFailed} · " +
+            $"失败率 {_writePump.BatchFailureRate:P1} · " +
+            $"待同步修复 {_writePump.PendingSyncRepairs.Count}";
     }
 
     [RelayCommand]
@@ -971,7 +973,7 @@ public partial class SettingsViewModel : ObservableObject
             var av = Assembly.GetExecutingAssembly().GetName().Version;
             if (av is null)
             {
-                return "2.0.1";
+                return "2.0.3";
             }
 
             return av.Revision == 0

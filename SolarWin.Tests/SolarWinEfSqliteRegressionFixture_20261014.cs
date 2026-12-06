@@ -29,6 +29,26 @@ internal sealed class SolarWinEfSqliteRegressionFixture : IAccountDbContextFacto
         }
     }
 
+    public AccountDbBinding? CaptureBinding()
+    {
+        lock (_gate)
+        {
+            _readyEntered?.TrySetResult();
+            return _boundAccountId is { } id ? new AccountDbBinding(id, PathFor_NoLock(id), _ready.Task) : null;
+        }
+    }
+
+    public void EnsureCurrentBinding(AccountDbBinding binding)
+    {
+        lock (_gate)
+        {
+            if (_boundAccountId != binding.AccountId || !ReferenceEquals(_ready.Task, binding.Ready))
+            {
+                throw new OperationCanceledException("The bound chat database changed.");
+            }
+        }
+    }
+
     public string? BoundDatabasePath
     {
         get
@@ -60,6 +80,15 @@ internal sealed class SolarWinEfSqliteRegressionFixture : IAccountDbContextFacto
     public void FailReady()
     {
         lock (_gate) _ready = FaultedReady();
+    }
+
+    public void ReleaseReady()
+    {
+        lock (_gate)
+        {
+            _ready.TrySetResult();
+            _readyEntered = null;
+        }
     }
 
     public void Bind(Guid accountId)

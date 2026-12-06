@@ -10,15 +10,14 @@ namespace SolarWin.Views;
 
 public sealed partial class HomePage : Page
 {
+    private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     public HomeViewModel ViewModel { get; }
 
     public HomePage()
     {
         ViewModel = App.Services.GetRequiredService<HomeViewModel>();
         InitializeComponent();
-        ViewModel.NavigateToUserProfile += OnNavigateToUserProfile;
-        ViewModel.NavigateToRealmDetail += OnNavigateToRealmDetail;
-        ViewModel.NavigateToChatDetail += OnNavigateToChatDetail;
+        Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
 
@@ -70,6 +69,12 @@ public sealed partial class HomePage : Page
         }
     }
 
+    private void Ticket_OnItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is SocialListItemViewModel ticket && ViewModel.OpenTicketCommand.CanExecute(ticket))
+            ViewModel.OpenTicketCommand.Execute(ticket);
+    }
+
     private void OnNavigateToUserProfile(object? sender, UserProfileNavArgs args)
     {
         Frame?.Navigate(typeof(UserProfilePage), args);
@@ -87,9 +92,59 @@ public sealed partial class HomePage : Page
 
     private void OnUnloaded(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
+        _clockTimer.Stop();
+        _clockTimer.Tick -= Clock_OnTick;
+        ViewModel.StopDashboard();
         ViewModel.NavigateToUserProfile -= OnNavigateToUserProfile;
         ViewModel.NavigateToRealmDetail -= OnNavigateToRealmDetail;
         ViewModel.NavigateToChatDetail -= OnNavigateToChatDetail;
-        Unloaded -= OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        ViewModel.NavigateToUserProfile += OnNavigateToUserProfile;
+        ViewModel.NavigateToRealmDetail += OnNavigateToRealmDetail;
+        ViewModel.NavigateToChatDetail += OnNavigateToChatDetail;
+        ViewModel.UpdateClock();
+        _clockTimer.Tick += Clock_OnTick;
+        _clockTimer.Start();
+        ArrangeDashboard(DashboardGrid.ActualWidth);
+    }
+
+    private void Clock_OnTick(object? sender, object e) => ViewModel.UpdateClock();
+
+    private void Dashboard_OnSizeChanged(object sender, SizeChangedEventArgs e) => ArrangeDashboard(e.NewSize.Width);
+
+    private void ArrangeDashboard(double width)
+    {
+        if (SocialColumn is null || TodayColumn is null || DiscoverColumn is null) return;
+        var columns = width >= 1080 ? 3 : width >= 700 ? 2 : 1;
+        DashboardColumn2.Width = columns >= 2 ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        DashboardColumn3.Width = columns == 3 ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        // Avoid reserving gutters for collapsed columns at compact widths.
+        DashboardGrid.ColumnSpacing = columns == 1 ? 0 : 20;
+        Grid.SetColumn(TodayColumn, columns == 1 ? 0 : 1);
+        Grid.SetRow(TodayColumn, columns == 1 ? 1 : 0);
+        Grid.SetColumn(DiscoverColumn, columns == 3 ? 2 : 0);
+        Grid.SetRow(DiscoverColumn, columns == 3 ? 0 : columns == 2 ? 1 : 2);
+        Grid.SetColumnSpan(DiscoverColumn, columns == 2 ? 2 : 1);
+    }
+
+    private void OpenFriends_OnClick(object sender, RoutedEventArgs e) => ViewModel.SelectedSectionIndex = 2;
+    private void OpenCalendar_OnClick(object sender, RoutedEventArgs e) => ViewModel.SelectedSectionIndex = 5;
+    private void OpenWeather_OnClick(object sender, RoutedEventArgs e) => Frame?.Navigate(typeof(WeatherPage));
+    private void OpenNotifications_OnClick(object sender, RoutedEventArgs e) => Frame?.Navigate(typeof(NotificationsPage));
+    private void OpenFeatured_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.FeaturedPost is { } post) Frame?.Navigate(typeof(PostDetailPage), post);
+    }
+    private void RecentChat_OnItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is ChatRoomListItem room) Frame?.Navigate(typeof(ChatDetailPage), room);
+    }
+    private void OnlineFriend_OnItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is HomeFriendItem { Account: { Name: { Length: > 0 } name } account })
+            Frame?.Navigate(typeof(UserProfilePage), new UserProfileNavArgs(name, account.Id, account.Nick));
     }
 }
