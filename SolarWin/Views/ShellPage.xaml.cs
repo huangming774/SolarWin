@@ -7,7 +7,9 @@ using SolarWin.Models;
 using SolarWin.Services;
 using SolarWin.ViewModels;
 using Windows.UI.ViewManagement;
+#if SOLARWIN_GLASS
 using WinUI.Composition.Hlsl;
+#endif
 
 namespace SolarWin.Views;
 
@@ -22,6 +24,35 @@ public sealed partial class ShellPage : Page
     private readonly AccessibilitySettings _accessibilitySettings = new();
     private XamlRoot? _glassXamlRoot;
 
+#if SOLARWIN_GLASS
+    private readonly LiquidGlassBrush _selectionGlass = new()
+    {
+        FallbackColor = Windows.UI.Color.FromArgb(255, 243, 243, 243),
+        BlurRadius = 6,
+        RefractionStrength = 42,
+        DispersionStrength = 1.2,
+        CornerRadius = 8,
+        BezelWidth = 12,
+        GlassThickness = 48,
+        RefractiveIndex = 1.55,
+        BorderThickness = 1.5,
+        HighlightStrength = 1.65,
+        HighlightSharpness = 3,
+        SpecularWidth = 1.6,
+        RefFresnelRange = 5,
+        RefFresnelHardness = 65,
+        RefFresnelFactor = 45,
+        GlareRange = 7,
+        GlareHardness = 60,
+        GlareFactor = 65,
+        GlareConvergence = 65,
+        GlareOppositeFactor = 25,
+        GlareAngle = -35,
+        InnerShadowStrength = 0.22,
+        Saturation = 1.2,
+    };
+#endif
+
     public MainViewModel ViewModel { get; }
 
     public ShellPage()
@@ -30,6 +61,11 @@ public sealed partial class ShellPage : Page
         _toast = App.Services.GetRequiredService<IToastService>();
         _incomingCalls = App.Services.GetRequiredService<IIncomingCallService>();
         InitializeComponent();
+#if SOLARWIN_GLASS
+        NavView.Resources["NavigationViewItemBackgroundSelected"] = _selectionGlass;
+        NavView.Resources["NavigationViewItemBackgroundSelectedPointerOver"] = _selectionGlass;
+        NavView.Resources["NavigationViewItemBackgroundSelectedPressed"] = _selectionGlass;
+#endif
 
         ViewModel.LoggedOut += OnLoggedOut;
         _toast.MessageRaised += OnToastMessage;
@@ -201,9 +237,10 @@ public sealed partial class ShellPage : Page
             return;
         }
 
-        var glass = (LiquidGlassBrush)NavView.Resources["NavigationSelectionGlassBrush"];
         var isDark = ActualTheme == ElementTheme.Dark;
         var highContrast = _accessibilitySettings.HighContrast;
+#if SOLARWIN_GLASS
+        var glass = _selectionGlass;
         glass.FallbackColor = highContrast
             ? _uiSettings.UIElementColor(UIElementType.Highlight)
             : isDark
@@ -223,6 +260,7 @@ public sealed partial class ShellPage : Page
         glass.IsEnabled = !highContrast && _uiSettings.AdvancedEffectsEnabled;
         UpdateSelectionRasterizationScale();
 
+#endif
         var hasWallpaper = WallpaperHelper.IsEnabled && WallpaperHelper.HasImage;
         var paneColor = highContrast
             ? _uiSettings.GetColorValue(UIColorType.Background)
@@ -239,12 +277,14 @@ public sealed partial class ShellPage : Page
 
     private void UpdateSelectionRasterizationScale()
     {
-        var glass = (LiquidGlassBrush)NavView.Resources["NavigationSelectionGlassBrush"];
+#if SOLARWIN_GLASS
+        var glass = _selectionGlass;
         var scale = XamlRoot?.RasterizationScale ?? 1.0;
         if (glass.RasterizationScale != scale)
         {
             glass.RasterizationScale = scale;
         }
+#endif
     }
 
     private void OnActualThemeChanged(FrameworkElement sender, object args) => ApplyNavChrome();
@@ -423,7 +463,9 @@ public sealed partial class ShellPage : Page
             _glassXamlRoot.Changed -= OnGlassXamlRootChanged;
             _glassXamlRoot = null;
         }
-        ((LiquidGlassBrush)NavView.Resources["NavigationSelectionGlassBrush"]).IsEnabled = false;
+#if SOLARWIN_GLASS
+        _selectionGlass.IsEnabled = false;
+#endif
         if (App.Window is MainWindow mainWindow)
         {
             mainWindow.TrayStateChanged -= OnTrayStateChanged;

@@ -4,7 +4,6 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:SolarWin.Controls"
-    xmlns:hlsl="using:WinUI.Composition.Hlsl"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
@@ -37,35 +36,6 @@
             <NavigationView.Resources>
                 <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
                 <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
-                <!-- Only the selected row uses glass; the native visual states move it. -->
-                <hlsl:LiquidGlassBrush
-                    x:Key="NavigationSelectionGlassBrush"
-                    FallbackColor="#FFF3F3F3"
-                    BlurRadius="6"
-                    RefractionStrength="42"
-                    DispersionStrength="1.2"
-                    CornerRadius="8"
-                    BezelWidth="12"
-                    GlassThickness="48"
-                    RefractiveIndex="1.55"
-                    BorderThickness="1.5"
-                    HighlightStrength="1.65"
-                    HighlightSharpness="3"
-                    SpecularWidth="1.6"
-                    RefFresnelRange="5"
-                    RefFresnelHardness="65"
-                    RefFresnelFactor="45"
-                    GlareRange="7"
-                    GlareHardness="60"
-                    GlareFactor="65"
-                    GlareConvergence="65"
-                    GlareOppositeFactor="25"
-                    GlareAngle="-35"
-                    InnerShadowStrength="0.22"
-                    Saturation="1.2" />
-                <StaticResource x:Key="NavigationViewItemBackgroundSelected" ResourceKey="NavigationSelectionGlassBrush" />
-                <StaticResource x:Key="NavigationViewItemBackgroundSelectedPointerOver" ResourceKey="NavigationSelectionGlassBrush" />
-                <StaticResource x:Key="NavigationViewItemBackgroundSelectedPressed" ResourceKey="NavigationSelectionGlassBrush" />
             </NavigationView.Resources>
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="首页" Tag="home">
