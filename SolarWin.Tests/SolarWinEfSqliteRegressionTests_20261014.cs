@@ -9,6 +9,52 @@ namespace SolarWin.Tests;
 public sealed class SolarWinEfSqliteRegressionTests_20261014
 {
     [Fact]
+    public async Task MessageKeysetDoesNotSkipRowsWithTheSameSequence()
+    {
+        await using var fixture = new SolarWinEfSqliteRegressionFixture();
+        var account = Guid.NewGuid();
+        var room = Guid.NewGuid();
+        await fixture.PrepareAsync(account);
+        var ids = Enumerable.Range(1, 150).Select(n => new Guid(n, 0, 0, new byte[8])).ToArray();
+
+        await using (var db = fixture.CreateDbContext(account))
+        {
+            foreach (var id in ids)
+            {
+                var row = NewMessage(room, id, DateTimeOffset.UtcNow);
+                row.RoomSequence = 7;
+                db.Messages.Add(row);
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        var store = new ChatLocalStore(fixture);
+        var older = await store.GetOlderMessagesAsync(room, new MessageKeysetCursor(7, ids[10]), 30);
+        var newer = await store.GetNewerMessagesAsync(room, new MessageKeysetCursor(7, ids[139]), 30);
+        Assert.Equal(ids.Take(10), older.Select(message => message.Id));
+        Assert.Equal(ids.Skip(140), newer.Select(message => message.Id));
+    }
+
+    [Fact]
+    public async Task ReadConnectionsRejectSupersededBindingEvenAfterReturningToSameAccount()
+    {
+        await using var fixture = new SolarWinEfSqliteRegressionFixture();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        await fixture.PrepareAsync(first);
+        await fixture.PrepareAsync(second);
+        fixture.Bind(first);
+
+        var connections = new SqliteConnectionFactory(fixture);
+        await using var connection = await connections.OpenReadOnlyConnectionAsync();
+        connections.EnsureCurrentConnection(connection);
+        fixture.Switch(second);
+        fixture.Switch(first);
+        Assert.Throws<OperationCanceledException>(() => connections.EnsureCurrentConnection(connection));
+    }
+
+    [Fact]
     public async Task RoomStore_OrdersDifferentOffsetsByInstant()
     {
         await using var fixture = new SolarWinEfSqliteRegressionFixture();
@@ -48,8 +94,8 @@ public sealed class SolarWinEfSqliteRegressionTests_20261014
 
             await using var pump = new ChatWritePump(fixture);
             pump.EnsureRunning();
-            pump.Enqueue(new DeleteMessageOp(roomId, messageId));
-            pump.Enqueue(new UpsertMessageOp(roomId, Message(roomId, messageId, "after"), ChatMessageSource.Api));
+            await pump.EnqueueAsync(new DeleteMessageOp(roomId, messageId));
+            await pump.EnqueueAsync(new UpsertMessageOp(roomId, Message(roomId, messageId, "after"), ChatMessageSource.Api));
             await pump.CompleteAndDrainAsync();
 
             await using var db = fixture.CreateDbContext(accountId);
@@ -65,8 +111,8 @@ public sealed class SolarWinEfSqliteRegressionTests_20261014
 
             await using var pump = new ChatWritePump(fixture);
             pump.EnsureRunning();
-            pump.Enqueue(new UpsertMessageOp(roomId, Message(roomId, messageId, "updated"), ChatMessageSource.Api));
-            pump.Enqueue(new DeleteMessageOp(roomId, messageId));
+            await pump.EnqueueAsync(new UpsertMessageOp(roomId, Message(roomId, messageId, "updated"), ChatMessageSource.Api));
+            await pump.EnqueueAsync(new DeleteMessageOp(roomId, messageId));
             await pump.CompleteAndDrainAsync();
 
             await using var db = fixture.CreateDbContext(accountId);
@@ -88,11 +134,11 @@ public sealed class SolarWinEfSqliteRegressionTests_20261014
 
             await using var pump = new ChatWritePump(fixture);
             pump.EnsureRunning();
-            pump.Enqueue(new UpsertMessageOp(
+            await pump.EnqueueAsync(new UpsertMessageOp(
                 roomId,
                 Message(roomId, firstMessageId, "new then deleted"),
                 ChatMessageSource.Api));
-            pump.Enqueue(new DeleteMessageOp(roomId, firstMessageId));
+            await pump.EnqueueAsync(new DeleteMessageOp(roomId, firstMessageId));
             await pump.CompleteAndDrainAsync();
 
             await using var db = fixture.CreateDbContext(accountId);
@@ -106,12 +152,12 @@ public sealed class SolarWinEfSqliteRegressionTests_20261014
 
             await using var pump = new ChatWritePump(fixture);
             pump.EnsureRunning();
-            pump.Enqueue(new DeleteMessageOp(roomId, secondMessageId));
-            pump.Enqueue(new UpsertMessageOp(
+            await pump.EnqueueAsync(new DeleteMessageOp(roomId, secondMessageId));
+            await pump.EnqueueAsync(new UpsertMessageOp(
                 roomId,
                 Message(roomId, secondMessageId, "recreated"),
                 ChatMessageSource.Api));
-            pump.Enqueue(new DeleteMessageOp(roomId, secondMessageId));
+            await pump.EnqueueAsync(new DeleteMessageOp(roomId, secondMessageId));
             await pump.CompleteAndDrainAsync();
 
             await using var db = fixture.CreateDbContext(accountId);
@@ -130,9 +176,9 @@ public sealed class SolarWinEfSqliteRegressionTests_20261014
 
         await using var pump = new ChatWritePump(fixture);
         pump.EnsureRunning();
-        pump.Enqueue(new UpsertMessageOp(roomId, Message(roomId, messageId, "before delete"), ChatMessageSource.Api));
-        pump.Enqueue(new DeleteMessageOp(roomId, messageId));
-        pump.Enqueue(new UpsertMessageOp(roomId, Message(roomId, messageId, "after delete"), ChatMessageSource.Api));
+        await pump.EnqueueAsync(new UpsertMessageOp(roomId, Message(roomId, messageId, "before delete"), ChatMessageSource.Api));
+        await pump.EnqueueAsync(new DeleteMessageOp(roomId, messageId));
+        await pump.EnqueueAsync(new UpsertMessageOp(roomId, Message(roomId, messageId, "after delete"), ChatMessageSource.Api));
         await pump.CompleteAndDrainAsync();
 
         await using var db = fixture.CreateDbContext(accountId);
@@ -171,6 +217,7 @@ public sealed class SolarWinEfSqliteRegressionTests_20261014
 
         await using var pump = new ChatWritePump(fixture);
         pump.EnsureRunning();
+        await pump.WaitForCleanupAsync().WaitAsync(TimeSpan.FromSeconds(15));
         await pump.CompleteAndDrainAsync();
 
         await using var after = fixture.CreateDbContext(accountId);
@@ -201,6 +248,7 @@ public sealed class SolarWinEfSqliteRegressionTests_20261014
 
         await using var pump = new ChatWritePump(fixture);
         pump.EnsureRunning();
+        await pump.WaitForCleanupAsync().WaitAsync(TimeSpan.FromSeconds(15));
         await pump.CompleteAndDrainAsync();
 
         await using var after = fixture.CreateDbContext(account);

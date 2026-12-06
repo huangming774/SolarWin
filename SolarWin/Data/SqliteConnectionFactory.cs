@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
 
 namespace SolarWin.Data;
@@ -5,6 +6,15 @@ namespace SolarWin.Data;
 public sealed class SqliteConnectionFactory : IDbConnectionFactory
 {
     private readonly IAccountDbContextFactory _accountFactory;
+    private readonly ConditionalWeakTable<SqliteConnection, AccountDbBinding> _bindings = new();
+
+    public void EnsureCurrentConnection(SqliteConnection connection)
+    {
+        if (_bindings.TryGetValue(connection, out var binding))
+        {
+            _accountFactory.EnsureCurrentBinding(binding);
+        }
+    }
 
     public SqliteConnectionFactory(IAccountDbContextFactory accountFactory)
     {
@@ -14,14 +24,15 @@ public sealed class SqliteConnectionFactory : IDbConnectionFactory
     public async Task<SqliteConnection> OpenReadOnlyConnectionAsync(
         CancellationToken cancellationToken = default)
     {
-        if (_accountFactory.BoundAccountId is null)
+        if (_accountFactory.CaptureBinding() is not { } binding)
         {
             throw new InvalidOperationException("尚未绑定登录账号的本地聊天数据库。");
         }
 
-        await _accountFactory.WaitUntilReadyAsync(cancellationToken).ConfigureAwait(false);
+        await binding.Ready.WaitAsync(cancellationToken).ConfigureAwait(false);
+        _accountFactory.EnsureCurrentBinding(binding);
 
-        var path = _accountFactory.BoundDatabasePath;
+        var path = binding.DatabasePath;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
             throw new FileNotFoundException("当前账号的本地聊天数据库不存在，请先打开聊天并完成同步。", path);
@@ -45,6 +56,8 @@ public sealed class SqliteConnectionFactory : IDbConnectionFactory
             // the read-only path needs it at least as much as the write path does.
             command.CommandText = "PRAGMA busy_timeout=5000; PRAGMA mmap_size=268435456;";
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            _accountFactory.EnsureCurrentBinding(binding);
+            _bindings.Add(connection, binding);
             return connection;
         }
         catch

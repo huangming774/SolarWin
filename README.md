@@ -4,7 +4,7 @@
 
 | 项 | 说明 |
 |----|------|
-| 当前版本 | **2.0.0** |
+| 当前版本 | **2.0.3** |
 | 产品显示名 | Solar Network |
 | 解决方案 | `SolarWin.slnx` |
 | 目标平台 | Windows 10 1809+（最低 10.0.17763）；MLS 加密仅 x64 |
@@ -223,7 +223,11 @@ dotnet test SolarWin.Tests/SolarWin.Tests.csproj -c Debug -p:Platform=x64 --no-b
 msbuild SolarWin/SolarWin.csproj /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64
 ```
 
-发布配置位于 `SolarWin/Properties/PublishProfiles/`（`win-x64` / `win-x86` / `win-arm64`）。CI 上 tag push 会自动构建便携 ZIP 与签名 MSIX 并发布 Release。
+GitHub Actions 在向 `master` 推送、提交 PR 或手动运行时执行测试，分别为 x86、x64 和 ARM64 生成自包含便携 ZIP 和 MSIX。在 Actions 的运行详情中按架构下载。便携版解压后运行 `SolarWin.exe`；普通 CI 的 MSIX 未签名，供打包检查使用。
+
+发布时，将项目版本、MSIX 清单版本和标签对齐（例如 `2.0.1`、`2.0.1.0`、`v2.0.1`）。在仓库 Actions secrets 中配置 `MSIX_PFX_BASE64` 和 `MSIX_PFX_PASSWORD`，证书主题须与清单 Publisher 一致。推送对应标签后，测试和三个架构打包全部成功才发布 GitHub Release，包含签名 MSIX、公开证书、ZIP 和 SHA-256 校验清单。侧载设备需要信任签名证书。
+
+桌面最低系统版本由清单声明为 Windows 10 1809（17763）。干净系统运行原生组件时可能还需要安装对应架构的 Microsoft Visual C++ Redistributable。x86 和 ARM64 使用系统导航选中样式。x64 包含原生 MLS 加密模块；x86 和 ARM64 缺少该模块，无法使用 MLS 加密聊天。当前 LiveKit NuGet 包只提供 x64 和 ARM64 的 Windows 原生库，x86 不支持依赖 LiveKit 的音视频通话。
 
 | 配置 | 行为 |
 |------|------|

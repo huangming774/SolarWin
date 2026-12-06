@@ -1,5 +1,8 @@
 namespace SolarWin.Data;
 
+/// <summary>Account, path and readiness gate captured together for one database bind.</summary>
+public sealed record AccountDbBinding(Guid AccountId, string DatabasePath, Task Ready);
+
 /// <summary>
 /// Per-account SQLite factory: Bind / Switch / Remove + migrate gate (design v1.0 Phase 1).
 /// Does not expose repositories or write pumps.
@@ -8,6 +11,10 @@ public interface IAccountDbContextFactory
 {
     /// <summary>Currently bound account; null if none.</summary>
     Guid? BoundAccountId { get; }
+
+    AccountDbBinding? CaptureBinding();
+
+    void EnsureCurrentBinding(AccountDbBinding binding);
 
     /// <summary>Absolute path of the bound account database file, or null.</summary>
     string? BoundDatabasePath { get; }

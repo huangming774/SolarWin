@@ -93,6 +93,9 @@ public partial class UserProfileViewModel : ObservableObject
     [ObservableProperty]
     public partial bool CanMessage { get; set; }
 
+    [ObservableProperty]
+    public partial bool CanManageRelationship { get; set; }
+
     /// <summary>Raised when DM room is ready; page navigates to ChatDetailPage.</summary>
     public event EventHandler<ChatRoomListItem>? DirectChatReady;
 
@@ -106,11 +109,6 @@ public partial class UserProfileViewModel : ObservableObject
 
         Title = args.DisplayName is { Length: > 0 } d ? d : $"@{args.Name}";
         Handle = $"@{args.Name.TrimStart('@')}";
-        if (args.AccountId is { } id)
-        {
-            _accountId = id;
-        }
-
         _ = LoadAsync(args.Name.TrimStart('@'));
     }
 
@@ -126,6 +124,9 @@ public partial class UserProfileViewModel : ObservableObject
         try
         {
             IsBusy = true;
+            _accountId = null;
+            CanMessage = false;
+            CanManageRelationship = false;
             ErrorMessage = null;
             Badges.Clear();
             BoardItems.Clear();
@@ -170,10 +171,11 @@ public partial class UserProfileViewModel : ObservableObject
             }
 
             _account = acc;
-            _accountId = acc.Id;
+            _accountId = acc.Id == Guid.Empty ? null : acc.Id;
             ApplyAccount(acc);
             accountName = string.IsNullOrWhiteSpace(acc.Name) ? accountName : acc.Name;
             CanMessage = acc.Id != Guid.Empty && acc.Id != _authService.CurrentAccount?.Id;
+            CanManageRelationship = CanMessage;
 
             await AsyncConcurrencyHelper.RunAsync(
                 4,

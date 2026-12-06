@@ -1,5 +1,8 @@
 using SolarWin.Models;
 
+using SolarWin.Data;
+using SolarWin.Data.Entities;
+
 namespace SolarWin.Services;
 
 /// <summary>
@@ -23,24 +26,35 @@ public interface IChatDataCache
     /// Update L1 room list. When <paramref name="persistSqlite"/>, enqueue full/partial room upsert
     /// (no Offline JSON rewrite).
     /// </summary>
-    void SetRooms(
+    ValueTask SetRoomsAsync(
         IReadOnlyList<SnChatRoom> rooms,
         bool persistSqlite = true,
         bool removeMissing = false);
 
     /// <summary>
     /// Persist rooms + summary rows to SQLite via write pump (full pull merge).
+    /// Returns whether a repair completion attached to this write was committed.
+    /// A write with no repair target returns true once it has been queued.
     /// </summary>
-    void PersistRoomsFull(
+    ValueTask<bool> PersistRoomsFullAsync(
         IReadOnlyList<SnChatRoom> rooms,
         IReadOnlyDictionary<string, ChatSummaryResponse>? summary,
-        bool removeMissing);
+        bool removeMissing,
+        ChatSyncRepairTarget? completedRepair = null);
 
     /// <summary>Local read mark → single-row SQLite UPDATE.</summary>
-    void MarkRoomReadPersisted(Guid roomId, long lastReadSequence = 0);
+    ValueTask MarkRoomReadPersistedAsync(Guid roomId, long lastReadSequence = 0);
+
+    /// <summary>Persist read cursors for many rooms and wait until that batch commits.</summary>
+    ValueTask MarkRoomsReadPersistedAsync(IReadOnlyList<(Guid RoomId, long LastReadSequence)> rooms);
 
     /// <summary>Preview / unread point update (socket or outbound message).</summary>
-    void UpdateRoomPreviewPersisted(Guid roomId, SnChatMessage? lastMessage, int? unreadCount);
+    ValueTask UpdateRoomPreviewPersistedAsync(
+        Guid roomId,
+        SnChatMessage? lastMessage,
+        int? unreadCount,
+        long messageSequence = 0,
+        DateTimeOffset? changedAt = null);
 
     bool IsRoomsFresh(TimeSpan? ttl = null);
 
@@ -68,7 +82,7 @@ public interface IChatDataCache
 
     /// <summary>
     /// Replace the in-memory message window for a room (L1 only — no SQLite dual-write).
-    /// Persistence is incremental via <see cref="UpsertRoomMessage"/>.
+    /// Persistence is incremental via <see cref="UpsertRoomMessageAsync"/>.
     /// </summary>
     void SetRoomMessages(
         Guid roomId,
@@ -79,17 +93,23 @@ public interface IChatDataCache
         int offset);
 
     /// <summary>Upsert a single message (WS / send / API). Dual-writes to SQLite. Returns true if newly added.</summary>
-    bool UpsertRoomMessage(Guid roomId, SnChatMessage message);
+    ValueTask<bool> UpsertRoomMessageAsync(Guid roomId, SnChatMessage message, ChatMessageSource source = ChatMessageSource.Ws);
+
+    ChatSyncRepairTarget? FindPendingRepair(Guid roomId);
+
+    ValueTask UpsertHistoryPageAsync(Guid roomId, IReadOnlyList<SnChatMessage> messages, ChatSyncRepairTarget? completedRepair = null);
 
     /// <summary>Clear all L1 per-room message windows (Phase 7 clear local chat).</summary>
     void ClearMessageWindows();
 
     void UpdateRoomSyncCursor(Guid roomId, long lastSyncTimestamp, Guid? lastSyncMessageId);
 
-    void InvalidateRoomMessages(Guid roomId);
+    ValueTask InvalidateRoomMessagesAsync(Guid roomId);
 
     /// <summary>Remove one message from the in-memory window and dual-write delete to SQLite.</summary>
-    void RemoveRoomMessage(Guid roomId, Guid messageId, string? clientMessageId = null);
+    ValueTask RetractRoomMessageAsync(Guid roomId, Guid messageId, DateTimeOffset deletedAt);
+
+    ValueTask RemoveRoomMessageAsync(Guid roomId, Guid messageId, string? clientMessageId = null);
 
     // —— Per-room members ——
     bool TryGetRoomMembers(Guid roomId, out IReadOnlyList<SnChatMember> members, out DateTimeOffset loadedAt);

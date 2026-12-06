@@ -1,3 +1,4 @@
+using SolarWin.Data;
 using SolarWin.Models;
 
 namespace SolarWin.Services;
@@ -6,6 +7,9 @@ namespace SolarWin.Services;
 public interface IAccountSessionService
 {
     Guid? ActiveAccountId { get; }
+
+    /// <summary>Local chat writer for <see cref="ActiveAccountId"/>. Null when the pump is stopped.</summary>
+    IChatAccountWriter? LocalChatWriter { get; }
 
     IReadOnlyList<SavedAccountProfile> GetProfiles();
 

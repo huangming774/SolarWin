@@ -31,6 +31,7 @@ public sealed class ChatDataCache : IChatDataCache
     private readonly IChatWritePump? _writePump;
     private readonly IRoomLocalStore? _roomStore;
     private Guid? _accountId;
+    private long _writerGeneration;
 
     public ChatDataCache(IChatWritePump? writePump = null, IRoomLocalStore? roomStore = null)
     {
@@ -96,6 +97,7 @@ public sealed class ChatDataCache : IChatDataCache
     {
         lock (_gate)
         {
+            _writerGeneration = 0;
             if (_accountId == accountId)
             {
                 return;
@@ -150,7 +152,7 @@ public sealed class ChatDataCache : IChatDataCache
         }
     }
 
-    public void SetRooms(
+    public async ValueTask SetRoomsAsync(
         IReadOnlyList<SnChatRoom> rooms,
         bool persistSqlite = true,
         bool removeMissing = false)
@@ -166,19 +168,21 @@ public sealed class ChatDataCache : IChatDataCache
 
         if (persistSqlite)
         {
-            PersistRoomsFull(rooms, summarySnapshot, removeMissing);
+            await PersistRoomsFullAsync(rooms, summarySnapshot, removeMissing);
         }
     }
 
-    public void PersistRoomsFull(
+    public async ValueTask<bool> PersistRoomsFullAsync(
         IReadOnlyList<SnChatRoom> rooms,
         IReadOnlyDictionary<string, ChatSummaryResponse>? summary,
-        bool removeMissing)
+        bool removeMissing,
+        ChatSyncRepairTarget? completedRepair = null)
     {
+        var writer = CaptureWriter();
         ArgumentNullException.ThrowIfNull(rooms);
         if (_writePump is null || rooms.Count == 0 && !removeMissing)
         {
-            return;
+            return completedRepair is null;
         }
 
         var pairs = new List<(SnChatRoom Room, ChatSummaryResponse? Summary)>(rooms.Count);
@@ -196,11 +200,32 @@ public sealed class ChatDataCache : IChatDataCache
             pairs.Add((room, s));
         }
 
-        EnqueueWrite(new UpsertRoomsBatchOp(pairs, ChatMessageSource.Api, removeMissing));
+        var commit = completedRepair is null
+            ? null
+            : new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var op = new UpsertRoomsBatchOp(pairs, ChatMessageSource.Api, removeMissing)
+        {
+            CompletesRepair = completedRepair,
+            CommitResult = commit,
+        };
+        if (writer is null)
+        {
+            commit?.TrySetResult(false);
+            return false;
+        }
+
+        await EnqueueWriteAsync(writer, op).ConfigureAwait(false);
+        if (commit is null)
+        {
+            return true;
+        }
+
+        return await commit.Task.ConfigureAwait(false);
     }
 
-    public void MarkRoomReadPersisted(Guid roomId, long lastReadSequence = 0)
+    public async ValueTask MarkRoomReadPersistedAsync(Guid roomId, long lastReadSequence = 0)
     {
+        var writer = CaptureWriter();
         if (roomId == Guid.Empty)
         {
             return;
@@ -215,17 +240,78 @@ public sealed class ChatDataCache : IChatDataCache
             }
         }
 
-        EnqueueWrite(new UpdateRoomReadOp(roomId, lastReadSequence, UnreadCount: 0));
+        await EnqueueWriteAsync(writer, new UpdateRoomReadOp(roomId, lastReadSequence, UnreadCount: 0));
     }
 
-    public void UpdateRoomPreviewPersisted(Guid roomId, SnChatMessage? lastMessage, int? unreadCount)
+    public async ValueTask MarkRoomsReadPersistedAsync(IReadOnlyList<(Guid RoomId, long LastReadSequence)> rooms)
     {
+        ArgumentNullException.ThrowIfNull(rooms);
+        var pending = rooms.Where(room => room.RoomId != Guid.Empty).ToArray();
+        if (pending.Length == 0)
+        {
+            return;
+        }
+
+        var writer = CaptureWriter();
+        if (writer is null || _writePump is null)
+        {
+            throw new InvalidOperationException("本地数据库未绑定，未能保存已读状态。");
+        }
+
+        TaskCompletionSource<bool>? commit = null;
+        for (var i = 0; i < pending.Length; i++)
+        {
+            var (roomId, lastReadSequence) = pending[i];
+            lock (_gate)
+            {
+                if (_summary.TryGetValue(roomId.ToString(), out var summary)
+                    || _summary.TryGetValue(roomId.ToString("D"), out summary))
+                {
+                    summary.UnreadCount = 0;
+                }
+            }
+
+            var isLast = i == pending.Length - 1;
+            if (isLast)
+            {
+                commit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+
+            await writer.EnqueueAsync(new UpdateRoomReadOp(roomId, lastReadSequence, UnreadCount: 0)
+            {
+                CommitResult = isLast ? commit : null,
+            }).ConfigureAwait(false);
+        }
+
+        if (commit is not null && !await commit.Task.ConfigureAwait(false))
+        {
+            throw new IOException("全部已读未能写入本地数据库。");
+        }
+    }
+
+    public async ValueTask UpdateRoomPreviewPersistedAsync(
+        Guid roomId,
+        SnChatMessage? lastMessage,
+        int? unreadCount,
+        long messageSequence = 0,
+        DateTimeOffset? changedAt = null)
+    {
+        var writer = CaptureWriter();
         if (roomId == Guid.Empty)
         {
             return;
         }
 
-        EnqueueWrite(new UpdateRoomPreviewOp(roomId, lastMessage, unreadCount, lastMessage?.CreatedAt));
+        var sequence = messageSequence > 0 ? messageSequence : lastMessage?.RoomSequence ?? 0;
+        await EnqueueWriteAsync(writer, new UpdateRoomPreviewOp(
+            roomId,
+            lastMessage,
+            unreadCount,
+            changedAt ?? lastMessage?.CreatedAt)
+        {
+            MessageSequence = sequence,
+            ChangedAt = changedAt,
+        });
     }
 
     public bool IsRoomsFresh(TimeSpan? ttl = null)
@@ -458,7 +544,7 @@ public sealed class ChatDataCache : IChatDataCache
 
         EvictMessageRoomsIfNeeded();
 
-        // Phase 7: SetRoomMessages is L1-only. SQLite dual-write is per-message via UpsertRoomMessage
+        // Phase 7: SetRoomMessages is L1-only. SQLite dual-write is per-message via UpsertRoomMessageAsync
         // (avoids full-window UpsertMessagesBatchOp on every PersistMessagesToCache).
     }
 
@@ -468,19 +554,71 @@ public sealed class ChatDataCache : IChatDataCache
         _messages.Clear();
     }
 
-    public bool UpsertRoomMessage(Guid roomId, SnChatMessage message)
+    public async ValueTask<bool> UpsertRoomMessageAsync(Guid roomId, SnChatMessage message, ChatMessageSource source = ChatMessageSource.Ws)
     {
-        if (roomId == Guid.Empty || message is null)
+        var writer = CaptureWriter();
+        if (roomId == Guid.Empty || message is null || message.Id == Guid.Empty && string.IsNullOrWhiteSpace(message.ClientMessageId))
         {
             return false;
         }
 
+        var added = UpsertMemoryMessage(roomId, message, source);
+        await EnqueueWriteAsync(writer, new UpsertMessageOp(roomId, message, source)).ConfigureAwait(false);
+        return added;
+    }
+
+    public ChatSyncRepairTarget? FindPendingRepair(Guid roomId)
+    {
+        var writer = CaptureWriter();
+        if (writer is null || _writePump is null)
+        {
+            return null;
+        }
+
+        foreach (var target in _writePump.PendingSyncRepairs)
+        {
+            if (target.AccountId == writer.AccountId && target.RoomId == roomId)
+            {
+                return target;
+            }
+        }
+
+        return null;
+    }
+
+    public ValueTask UpsertHistoryPageAsync(Guid roomId, IReadOnlyList<SnChatMessage> messages, ChatSyncRepairTarget? completedRepair = null)
+    {
+        var writer = CaptureWriter();
+        if (roomId == Guid.Empty || messages.Count == 0 && completedRepair is null)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        var page = messages.Select(ChatMessageMapper.NormalizeRetraction).Where(message => message.Id != Guid.Empty).ToArray();
+        if (page.Length == 0 && completedRepair is null)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        foreach (var message in page)
+        {
+            UpsertMemoryMessage(roomId, message, ChatMessageSource.Api);
+        }
+
+        return EnqueueWriteAsync(writer, new UpsertMessagesBatchOp(roomId, page, ChatMessageSource.Api)
+        {
+            CompletesRepair = completedRepair,
+        });
+    }
+
+    private bool UpsertMemoryMessage(Guid roomId, SnChatMessage message, ChatMessageSource source)
+    {
         FocusMessageRoom(roomId);
         var entry = _messages.GetOrAdd(roomId, id => new ChatRoomMessageCacheEntry { RoomId = id });
         bool added;
         lock (entry)
         {
-            added = UpsertRoomMessageCore(entry, message);
+            added = UpsertRoomMessageCore(entry, message, source);
         }
 
         if (added)
@@ -488,13 +626,9 @@ public sealed class ChatDataCache : IChatDataCache
             EvictMessageRoomsIfNeeded();
         }
 
-        // Always dual-write upsert (including in-place updates).
-        EnqueueWrite(new UpsertMessageOp(roomId, message, ChatMessageSource.Ws));
-
         return added;
     }
 
-    /// <summary>Phase 5: drop every room message window except <paramref name="roomId"/>.</summary>
     private void FocusMessageRoom(Guid roomId)
     {
         if (roomId == Guid.Empty)
@@ -511,7 +645,7 @@ public sealed class ChatDataCache : IChatDataCache
         }
     }
 
-    private static bool UpsertRoomMessageCore(ChatRoomMessageCacheEntry entry, SnChatMessage message)
+    private static bool UpsertRoomMessageCore(ChatRoomMessageCacheEntry entry, SnChatMessage message, ChatMessageSource source)
     {
         // Reconcile optimistic echo by client_message_id
         if (!string.IsNullOrEmpty(message.ClientMessageId))
@@ -522,7 +656,7 @@ public sealed class ChatDataCache : IChatDataCache
                 if (existing.Id == Guid.Empty
                     && string.Equals(existing.ClientMessageId, message.ClientMessageId, StringComparison.Ordinal))
                 {
-                    entry.Messages[i] = message;
+                    entry.Messages[i] = ChatMessageMapper.MergeExistingMessage(existing, message, source);
                     if (message.Id != Guid.Empty)
                     {
                         entry.KnownIds.Add(message.Id);
@@ -543,7 +677,7 @@ public sealed class ChatDataCache : IChatDataCache
                 {
                     if (entry.Messages[i].Id == message.Id)
                     {
-                        entry.Messages[i] = message;
+                        entry.Messages[i] = ChatMessageMapper.MergeExistingMessage(entry.Messages[i], message, source);
                         entry.UpdatedAt = DateTimeOffset.UtcNow;
                         return false;
                     }
@@ -645,19 +779,49 @@ public sealed class ChatDataCache : IChatDataCache
         }
     }
 
-    public void InvalidateRoomMessages(Guid roomId)
+    public async ValueTask InvalidateRoomMessagesAsync(Guid roomId)
     {
+        var writer = CaptureWriter();
         if (roomId == Guid.Empty)
         {
             return;
         }
 
         _messages.TryRemove(roomId, out _);
-        EnqueueWrite(new DeleteRoomMessagesOp(roomId));
+        await EnqueueWriteAsync(writer, new DeleteRoomMessagesOp(roomId));
     }
 
-    public void RemoveRoomMessage(Guid roomId, Guid messageId, string? clientMessageId = null)
+    public ValueTask RetractRoomMessageAsync(Guid roomId, Guid messageId, DateTimeOffset deletedAt)
     {
+        if (roomId == Guid.Empty || messageId == Guid.Empty)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        var writer = CaptureWriter();
+        if (_messages.TryGetValue(roomId, out var entry))
+        {
+            lock (entry)
+            {
+                var index = entry.Messages.FindIndex(message => message.Id == messageId);
+                if (index >= 0)
+                {
+                    entry.Messages[index] = ChatMessageMapper.RetractedMessage(entry.Messages[index], deletedAt);
+                }
+            }
+        }
+
+        return EnqueueWriteAsync(writer, new UpsertMessageOp(roomId, new SnChatMessage
+        {
+            Id = messageId,
+            ChatRoomId = roomId,
+            DeletedAt = deletedAt,
+        }, ChatMessageSource.Ws));
+    }
+
+    public async ValueTask RemoveRoomMessageAsync(Guid roomId, Guid messageId, string? clientMessageId = null)
+    {
+        var writer = CaptureWriter();
         if (roomId == Guid.Empty)
         {
             return;
@@ -688,14 +852,38 @@ public sealed class ChatDataCache : IChatDataCache
             }
         }
 
-        EnqueueWrite(new DeleteMessageOp(roomId, messageId, clientMessageId));
+        await EnqueueWriteAsync(writer, new DeleteMessageOp(roomId, messageId, clientMessageId));
     }
 
-    private void EnqueueWrite(ChatWriteOp op)
+    private IChatAccountWriter? CaptureWriter()
     {
+        lock (_gate)
+        {
+            var writer = _writePump?.CurrentWriter;
+            if (_accountId is not { } accountId || writer is null || writer.AccountId != accountId)
+            {
+                return null;
+            }
+
+            if (_writerGeneration == 0)
+            {
+                _writerGeneration = writer.Generation;
+            }
+
+            return writer.Generation == _writerGeneration ? writer : null;
+        }
+    }
+
+    private static async ValueTask EnqueueWriteAsync(IChatAccountWriter? writer, ChatWriteOp op)
+    {
+        if (writer is null)
+        {
+            return;
+        }
+
         try
         {
-            _writePump?.Enqueue(op);
+            await writer.EnqueueAsync(op).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

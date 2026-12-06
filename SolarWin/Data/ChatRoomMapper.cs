@@ -79,7 +79,7 @@ public static class ChatRoomMapper
         entity.LastMessageAt = last.CreatedAt ?? last.UpdatedAt;
         if (entity.LastMessageAt is { } at)
         {
-            entity.LastActivity = at;
+            if (at > entity.LastActivity) entity.LastActivity = at;
         }
 
         if (last.IsEncrypted)
@@ -201,6 +201,30 @@ public static class ChatRoomMapper
         return summary;
     }
 
+    private static bool ShouldApplySummary(ChatRoomEntity entity, SnChatMessage? incoming)
+    {
+        if (entity.LastMessageId is null && entity.LastMessageSequence is null && entity.LastMessageAt is null)
+        {
+            return true;
+        }
+
+        if (incoming is null)
+        {
+            return false;
+        }
+
+        if (incoming.RoomSequence > 0 && entity.LastMessageSequence is { } sequence)
+        {
+            if (incoming.RoomSequence != sequence) return incoming.RoomSequence > sequence;
+            // Keep the realtime preview at equal sequence. Snapshot metadata cannot
+            // distinguish an older edit from the already-applied version.
+            return incoming.DeletedAt is not null;
+        }
+
+        return (incoming.CreatedAt ?? incoming.UpdatedAt) is { } at
+            && (entity.LastMessageAt is not { } current || at > current);
+    }
+
     private static void ApplyRoomAndSummary(
         ChatRoomEntity entity,
         SnChatRoom room,
@@ -221,17 +245,22 @@ public static class ChatRoomMapper
         var activity = summary?.LastMessage?.CreatedAt
                        ?? room.UpdatedAt
                        ?? room.CreatedAt
-                       ?? DateTimeOffset.UtcNow;
-        entity.LastActivity = activity;
-
-        if (summary is not null)
+                       ?? (entity.LastActivity == default ? DateTimeOffset.UtcNow : entity.LastActivity);
+        if (activity > entity.LastActivity)
         {
-            entity.UnreadCount = Math.Max(0, summary.UnreadCount);
-            ApplyLastMessage(entity, summary.LastMessage);
+            entity.LastActivity = activity;
         }
-        else if (entity.LastActivity == default)
+
+        if (summary is not null && ShouldApplySummary(entity, summary.LastMessage))
         {
-            entity.LastActivity = DateTimeOffset.UtcNow;
+            // An already-read message must not restore an unread badge from an older response.
+            if (summary.LastMessage is not { RoomSequence: > 0 } latest
+                || latest.RoomSequence > entity.LastReadSequence || entity.LastReadSequence == 0)
+            {
+                entity.UnreadCount = Math.Max(0, summary.UnreadCount);
+            }
+
+            ApplyLastMessage(entity, summary.LastMessage);
         }
 
         if (lastReadSequence is { } seq && seq > entity.LastReadSequence)

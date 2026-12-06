@@ -21,6 +21,8 @@ public interface IChatWebSocketService : IAsyncDisposable
 
     event EventHandler<ChatWsPacket>? PacketReceived;
 
+    event Func<ChatWsPacket, CancellationToken, Task>? OrderedPacketReceived;
+
     Task ConnectAsync(CancellationToken cancellationToken = default);
 
     Task DisconnectAsync();
@@ -41,6 +43,49 @@ public sealed class ChatWsPacket
     public string? Endpoint { get; init; }
 
     public string? ErrorMessage { get; init; }
+
+    internal bool TryGetRetraction(out Guid roomId, out Guid targetId, out DateTimeOffset deletedAt)
+    {
+        roomId = targetId = Guid.Empty;
+        deletedAt = default;
+        if (Data is not { ValueKind: JsonValueKind.Object } data)
+        {
+            return false;
+        }
+
+        static bool IsDelete(string? type) => type?.Equals("messages.delete", StringComparison.OrdinalIgnoreCase) == true
+            || type?.Equals("message.delete", StringComparison.OrdinalIgnoreCase) == true;
+
+        if (!IsDelete(Type) && !(data.TryGetProperty("type", out var kind)
+            && kind.ValueKind == JsonValueKind.String && IsDelete(kind.GetString())))
+        {
+            return false;
+        }
+
+        if (data.TryGetProperty("chat_room_id", out var room) && room.ValueKind == JsonValueKind.String)
+        {
+            room.TryGetGuid(out roomId);
+        }
+
+        if (data.TryGetProperty("meta", out var meta) && meta.ValueKind == JsonValueKind.Object
+            && meta.TryGetProperty("message_id", out var target) && target.ValueKind == JsonValueKind.String)
+        {
+            target.TryGetGuid(out targetId);
+        }
+        else if (data.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
+        {
+            id.TryGetGuid(out targetId);
+        }
+
+        deletedAt = DateTimeOffset.UtcNow;
+        if (data.TryGetProperty("deleted_at", out var time) && time.ValueKind == JsonValueKind.String
+            && time.TryGetDateTimeOffset(out var parsed))
+        {
+            deletedAt = parsed;
+        }
+
+        return targetId != Guid.Empty;
+    }
 
     public string RawJson { get; init; } = string.Empty;
 }

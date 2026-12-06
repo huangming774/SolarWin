@@ -34,6 +34,14 @@ public partial class PostDetailViewModel : ObservableObject
     private string? _publisherName;
     private bool _publisherResolved;
     private bool _busyAction;
+    private int _subscriptionEpoch;
+    private int _subscriptionQueryEpoch;
+    private bool _subscriptionQueryInFlight;
+    private bool _subscriptionWriteInFlight;
+
+    private bool CanTogglePostSubscribe => !_busyAction && !_subscriptionQueryInFlight && _postId != Guid.Empty;
+
+    private void NotifySubscribeCommand() => TogglePostSubscribeCommand.NotifyCanExecuteChanged();
 
     public PostDetailViewModel(
         ISolarApiClient api,
@@ -330,9 +338,10 @@ public partial class PostDetailViewModel : ObservableObject
 
             ct.ThrowIfCancellationRequested();
             ApplyPost(post);
-            await LoadSubscriptionStateAsync(ct).ConfigureAwait(true);
-            await LoadAwardsPreviewAsync(ct).ConfigureAwait(true);
-            await LoadRepliesInternalAsync(reset: true, ct).ConfigureAwait(true);
+            await Task.WhenAll(
+                LoadSubscriptionStateAsync(ct),
+                LoadAwardsPreviewAsync(ct),
+                LoadRepliesInternalAsync(reset: true, ct)).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -380,20 +389,28 @@ public partial class PostDetailViewModel : ObservableObject
             new UserProfileNavArgs(name.TrimStart('@'), AuthorAccountId, AuthorName));
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanTogglePostSubscribe))]
     private async Task TogglePostSubscribeAsync()
     {
-        if (_busyAction || _postId == Guid.Empty)
+        if (_busyAction || _subscriptionQueryInFlight || _postId == Guid.Empty)
         {
             return;
         }
 
+        var writeEpoch = Interlocked.Increment(ref _subscriptionEpoch);
+        _subscriptionWriteInFlight = true;
         try
         {
             _busyAction = true;
+            NotifySubscribeCommand();
             if (IsPostSubscribed)
             {
                 await _api.UnsubscribePostAsync(_postId).ConfigureAwait(true);
+                if (writeEpoch != Volatile.Read(ref _subscriptionEpoch))
+                {
+                    return;
+                }
+
                 IsPostSubscribed = false;
                 SubscribeButtonText = "订阅帖";
                 _toast.Success("已取消帖子订阅");
@@ -401,10 +418,17 @@ public partial class PostDetailViewModel : ObservableObject
             else
             {
                 await _api.SubscribePostAsync(_postId).ConfigureAwait(true);
+                if (writeEpoch != Volatile.Read(ref _subscriptionEpoch))
+                {
+                    return;
+                }
+
                 IsPostSubscribed = true;
                 SubscribeButtonText = "已订阅帖";
                 _toast.Success("已订阅本帖更新");
             }
+
+            Interlocked.Increment(ref _subscriptionEpoch);
         }
         catch (SolarApiException ex)
         {
@@ -412,7 +436,9 @@ public partial class PostDetailViewModel : ObservableObject
         }
         finally
         {
+            _subscriptionWriteInFlight = false;
             _busyAction = false;
+            NotifySubscribeCommand();
         }
     }
 
@@ -495,10 +521,19 @@ public partial class PostDetailViewModel : ObservableObject
     private async Task LoadSubscriptionStateAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var epoch = Volatile.Read(ref _subscriptionEpoch);
+        var queryEpoch = Interlocked.Increment(ref _subscriptionQueryEpoch);
+        _subscriptionQueryInFlight = true;
+        NotifySubscribeCommand();
         try
         {
             var sub = await _api.GetPostSubscriptionAsync(_postId, cancellationToken).ConfigureAwait(true);
             cancellationToken.ThrowIfCancellationRequested();
+            if (epoch != _subscriptionEpoch || _subscriptionWriteInFlight)
+            {
+                return;
+            }
+
             IsPostSubscribed = sub is not null;
             SubscribeButtonText = IsPostSubscribed ? "已订阅帖" : "订阅帖";
         }
@@ -508,13 +543,21 @@ public partial class PostDetailViewModel : ObservableObject
         }
         catch (SolarApiException)
         {
-            if (cancellationToken.IsCancellationRequested)
+            if (cancellationToken.IsCancellationRequested || epoch != _subscriptionEpoch || _subscriptionWriteInFlight)
             {
                 return;
             }
 
             IsPostSubscribed = false;
             SubscribeButtonText = "订阅帖";
+        }
+        finally
+        {
+            if (queryEpoch == Volatile.Read(ref _subscriptionQueryEpoch))
+            {
+                _subscriptionQueryInFlight = false;
+                NotifySubscribeCommand();
+            }
         }
     }
 

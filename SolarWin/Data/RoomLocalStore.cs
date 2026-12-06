@@ -19,16 +19,17 @@ public sealed class RoomLocalStore : IRoomLocalStore
     public async Task<IReadOnlyList<ChatRoomEntity>> GetRoomsOrderedAsync(
         CancellationToken cancellationToken = default)
     {
-        if (_dbFactory.BoundAccountId is null)
+        if (_dbFactory.CaptureBinding() is not { } binding)
         {
             return Array.Empty<ChatRoomEntity>();
         }
 
         try
         {
-            await _dbFactory.WaitUntilReadyAsync(cancellationToken).ConfigureAwait(false);
+            await binding.Ready.WaitAsync(cancellationToken).ConfigureAwait(false);
+            _dbFactory.EnsureCurrentBinding(binding);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Debug.WriteLine($"[RoomLocalStore] DB not ready: {ex.Message}");
             return Array.Empty<ChatRoomEntity>();
@@ -36,10 +37,10 @@ public sealed class RoomLocalStore : IRoomLocalStore
 
         try
         {
-            await using var db = _dbFactory.CreateDbContext();
+            await using var db = _dbFactory.CreateDbContext(binding.AccountId);
             // DateTimeOffset is stored as SQLite TEXT. Raw string ordering is wrong when
             // equivalent instants have different offsets, so normalize through julianday.
-            return await db.Rooms.FromSqlRaw("""
+            var rows = await db.Rooms.FromSqlRaw("""
                     SELECT *
                     FROM chat_rooms
                     WHERE DeletedAt IS NULL
@@ -48,8 +49,10 @@ public sealed class RoomLocalStore : IRoomLocalStore
                 .AsNoTracking()
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
+            _dbFactory.EnsureCurrentBinding(binding);
+            return rows;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Debug.WriteLine($"[RoomLocalStore] GetRoomsOrdered failed: {ex.Message}");
             return Array.Empty<ChatRoomEntity>();
@@ -58,20 +61,23 @@ public sealed class RoomLocalStore : IRoomLocalStore
 
     public async Task<ChatRoomEntity?> GetRoomAsync(Guid roomId, CancellationToken cancellationToken = default)
     {
-        if (roomId == Guid.Empty || _dbFactory.BoundAccountId is null)
+        if (roomId == Guid.Empty || _dbFactory.CaptureBinding() is not { } binding)
         {
             return null;
         }
 
         try
         {
-            await _dbFactory.WaitUntilReadyAsync(cancellationToken).ConfigureAwait(false);
-            await using var db = _dbFactory.CreateDbContext();
-            return await db.Rooms.AsNoTracking()
+            await binding.Ready.WaitAsync(cancellationToken).ConfigureAwait(false);
+            _dbFactory.EnsureCurrentBinding(binding);
+            await using var db = _dbFactory.CreateDbContext(binding.AccountId);
+            var row = await db.Rooms.AsNoTracking()
                 .FirstOrDefaultAsync(r => r.RoomId == roomId && r.DeletedAt == null, cancellationToken)
                 .ConfigureAwait(false);
+            _dbFactory.EnsureCurrentBinding(binding);
+            return row;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Debug.WriteLine($"[RoomLocalStore] GetRoom failed: {ex.Message}");
             return null;
@@ -80,7 +86,7 @@ public sealed class RoomLocalStore : IRoomLocalStore
 
     public async Task<bool> TryImportLegacyJsonAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
-        if (accountId == Guid.Empty)
+        if (accountId == Guid.Empty || _dbFactory.CaptureBinding() is not { } binding || binding.AccountId != accountId)
         {
             return false;
         }
@@ -89,10 +95,12 @@ public sealed class RoomLocalStore : IRoomLocalStore
         {
             // Wait and acquire the context against the same account. A switch during the wait
             // therefore aborts the import instead of redirecting it to the new account's DB.
-            await _dbFactory.WaitUntilReadyAsync(cancellationToken).ConfigureAwait(false);
+            await binding.Ready.WaitAsync(cancellationToken).ConfigureAwait(false);
+            _dbFactory.EnsureCurrentBinding(binding);
             await using var db = _dbFactory.CreateDbContext(accountId);
             if (await db.Rooms.AnyAsync(cancellationToken).ConfigureAwait(false))
             {
+                _dbFactory.EnsureCurrentBinding(binding);
                 // Already has rows — drop legacy file if present.
                 OfflineCache.Remove($"chat_rooms_{accountId:N}");
                 return false;
@@ -115,7 +123,9 @@ public sealed class RoomLocalStore : IRoomLocalStore
                 db.Rooms.Add(ChatRoomMapper.ToEntity(room, summary: null, ChatMessageSource.Api));
             }
 
+            _dbFactory.EnsureCurrentBinding(binding);
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            _dbFactory.EnsureCurrentBinding(binding);
             OfflineCache.Remove(key);
             Debug.WriteLine($"[RoomLocalStore] Imported {rooms.Count} rooms from JSON for {accountId:N}");
             return true;

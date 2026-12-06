@@ -62,7 +62,7 @@ public sealed class SyncResponse
     public DateTimeOffset? CurrentTimestamp { get; set; }
 
     [JsonPropertyName("total_count")]
-    public int TotalCount { get; set; }
+    public int TotalCount { get; set; } = -1;
 }
 
 public sealed class ChatThreadResponse

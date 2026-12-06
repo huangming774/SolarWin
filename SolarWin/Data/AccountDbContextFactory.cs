@@ -27,6 +27,25 @@ public sealed class AccountDbContextFactory : IAccountDbContextFactory
         }
     }
 
+    public AccountDbBinding? CaptureBinding()
+    {
+        lock (_gate)
+        {
+            return _boundAccountId is { } id ? new AccountDbBinding(id, GetDatabasePath(id), _ready.Task) : null;
+        }
+    }
+
+    public void EnsureCurrentBinding(AccountDbBinding binding)
+    {
+        lock (_gate)
+        {
+            if (_boundAccountId != binding.AccountId || !ReferenceEquals(_ready.Task, binding.Ready))
+            {
+                throw new OperationCanceledException("The bound chat database changed.");
+            }
+        }
+    }
+
     public string? BoundDatabasePath
     {
         get
@@ -121,7 +140,10 @@ public sealed class AccountDbContextFactory : IAccountDbContextFactory
             }
         }
 
-        DeleteDatabaseFiles(accountId);
+        if (!DeleteDatabaseFiles(accountId))
+        {
+            throw new IOException("账号本地聊天库文件仍在磁盘上，未能删除。");
+        }
     }
 
     public void ResetBoundDatabase()
@@ -141,7 +163,12 @@ public sealed class AccountDbContextFactory : IAccountDbContextFactory
             _ready = CreateReadyTcs(alreadyFailed: true);
         }
 
-        DeleteDatabaseFiles(accountId);
+        if (!DeleteDatabaseFiles(accountId))
+        {
+            Bind(accountId);
+            throw new IOException("本地聊天库文件仍被占用或删除失败，旧内容还在磁盘上。");
+        }
+
         // Recreate empty schema for the same account (background migrate).
         Bind(accountId);
     }
@@ -309,37 +336,11 @@ public sealed class AccountDbContextFactory : IAccountDbContextFactory
         return Path.Combine(AppPaths.DbDirectory, $"{accountId:N}.db");
     }
 
-    private static void DeleteDatabaseFiles(Guid accountId)
+    private static bool DeleteDatabaseFiles(Guid accountId)
     {
-        try
-        {
-            // Release pooled connections so the file is not locked (Windows).
-            SqliteConnection.ClearAllPools();
-
-            var path = GetDatabasePath(accountId);
-            TryDelete(path);
-            TryDelete(path + "-wal");
-            TryDelete(path + "-shm");
-        }
-        catch
-        {
-            // best-effort cleanup
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch
-        {
-            // ignore locked files
-        }
+        SqliteConnection.ClearAllPools();
+        var path = GetDatabasePath(accountId);
+        return DatabaseFileCleanup.TryDeleteAll(path, path + "-wal", path + "-shm");
     }
 
     private static TaskCompletionSource CreateReadyTcs(bool alreadyFailed)

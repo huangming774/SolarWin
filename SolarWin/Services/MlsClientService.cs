@@ -41,6 +41,19 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         try
         {
             var context = await EnsureContextLockedAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await ResumeFanoutLockedAsync(context, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MLS] Pending member-add fanout will retry: {ex.Message}");
+            }
+
             await RefillKeyPackagesLockedAsync(context, force: context.IsNewIdentity, cancellationToken).ConfigureAwait(false);
             await ProcessPendingLockedAsync(context, cancellationToken).ConfigureAwait(false);
         }
@@ -263,11 +276,14 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
 
         var stored = await _secureStore.LoadAsync(accountId, cancellationToken).ConfigureAwait(false);
         var isNew = stored is null;
-        var databaseKey = stored?.DatabaseKey ?? RandomNumberGenerator.GetBytes(32);
+        var databaseKey = stored?.DatabaseKey
+            ?? await _secureStore.GetOrCreateDatabaseKeyAsync(accountId, cancellationToken).ConfigureAwait(false);
         IMlsNativeEngine? engine = null;
         try
         {
-            var journal = new MlsEnvelopeJournal(Path.Combine(Path.GetDirectoryName(_secureStore.GetDatabasePath(accountId))!, "envelope-receipts.json"));
+            var directory = Path.GetDirectoryName(_secureStore.GetDatabasePath(accountId))!;
+            var journal = new MlsEnvelopeJournal(Path.Combine(directory, "envelope-receipts.json"));
+            var fanout = new MlsFanoutOutbox(Path.Combine(directory, "member-add-outbox.json"));
             engine = await MlsNativeEngine.OpenAsync(_secureStore.GetDatabasePath(accountId), databaseKey, cancellationToken).ConfigureAwait(false);
             if (stored is null)
             {
@@ -275,7 +291,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
                 stored = new MlsSecureIdentity(databaseKey, identity.Signer, identity.PublicKey);
                 await _secureStore.SaveAsync(accountId, stored, cancellationToken).ConfigureAwait(false);
             }
-            _context = new Context(accountId, stored, engine, isNew, journal);
+            _context = new Context(accountId, stored, engine, isNew, journal, fanout);
             return _context;
         }
         catch
@@ -349,6 +365,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
 
     private async Task AddRoomMembersLockedAsync(Context context, SnChatRoom room, CancellationToken cancellationToken)
     {
+        await ResumeFanoutLockedAsync(context, cancellationToken).ConfigureAwait(false);
         var groupId = RequireMlsGroup(room);
         var deviceId = await _deviceIds.GetDeviceIdAsync(cancellationToken).ConfigureAwait(false);
         var members = await _api.GetChatMembersAsync(room.Id, cancellationToken).ConfigureAwait(false);
@@ -368,31 +385,74 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         var groupBytes = Encoding.UTF8.GetBytes(groupId);
         var result = await context.Engine.AddMembersAsync(groupBytes, context.Identity.Signer, packages, cancellationToken).ConfigureAwait(false);
         var epoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
-        var messageId = Guid.NewGuid().ToString("N");
-        await _api.FanoutMlsCommitAsync(groupId, new FanoutMlsCommitBody
+        var operationId = Guid.NewGuid().ToString("N");
+        var pending = new MlsFanoutOutbox.Pending
         {
+            OperationId = operationId,
+            GroupId = groupId,
             Epoch = epoch,
-            Ciphertext = result.Commit,
-            Header = HeaderBytes(new { v = 1, type = 2, epoch, scheme = Scheme }),
-            ClientMessageId = messageId,
-            Meta = new() { ["reason"] = JsonSerializer.SerializeToElement("member_add"), ["client_message_id"] = JsonSerializer.SerializeToElement(messageId) },
+            Commit = result.Commit,
+            Welcome = result.Welcome,
+            Targets = targets.ToDictionary(
+                pair => pair.Key.ToString("D"),
+                pair => pair.Value.ToList(),
+                StringComparer.OrdinalIgnoreCase),
+        };
+        var sent = await context.Outbox.SendOrKeepAsync(pending, SendFanoutAsync, cancellationToken).ConfigureAwait(false);
+        if (!sent)
+        {
+            throw new MlsClientException("成员邀请已在本机提交，但分发中断。网络恢复后会继续发送同一份密文。", recoverable: true);
+        }
+
+        await PublishGroupInfoLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ResumeFanoutLockedAsync(Context context, CancellationToken cancellationToken)
+    {
+        foreach (var pending in context.Outbox.Snapshot())
+        {
+            var sent = await context.Outbox.SendOrKeepAsync(pending, SendFanoutAsync, cancellationToken).ConfigureAwait(false);
+            if (!sent)
+            {
+                throw new MlsClientException("有尚未分发的 MLS 成员更新。", recoverable: true);
+            }
+        }
+    }
+
+    private async Task SendFanoutAsync(MlsFanoutOutbox.Pending pending, CancellationToken cancellationToken)
+    {
+        await _api.FanoutMlsCommitAsync(pending.GroupId, new FanoutMlsCommitBody
+        {
+            Epoch = pending.Epoch,
+            Ciphertext = pending.Commit,
+            Header = HeaderBytes(new { v = 1, type = 2, epoch = pending.Epoch, scheme = Scheme }),
+            ClientMessageId = pending.OperationId,
+            Meta = new()
+            {
+                ["reason"] = JsonSerializer.SerializeToElement("member_add"),
+                ["client_message_id"] = JsonSerializer.SerializeToElement(pending.OperationId),
+            },
         }, cancellationToken).ConfigureAwait(false);
 
-        foreach (var target in targets)
+        foreach (var target in pending.Targets)
         {
-            await _api.FanoutMlsWelcomeAsync(groupId, new FanoutMlsWelcomeBody
+            if (!Guid.TryParse(target.Key, out var accountId))
             {
-                RecipientAccountId = target.Key,
+                continue;
+            }
+
+            await _api.FanoutMlsWelcomeAsync(pending.GroupId, new FanoutMlsWelcomeBody
+            {
+                RecipientAccountId = accountId,
                 Payloads = target.Value.Select(id => new FanoutEnvelopeItemBody
                 {
                     RecipientDeviceId = id,
-                    Ciphertext = result.Welcome,
+                    Ciphertext = pending.Welcome,
                     Header = HeaderBytes(new { v = 1, type = 1, scheme = Scheme }),
-                    ClientMessageId = messageId,
+                    ClientMessageId = pending.OperationId,
                 }).ToList(),
             }, cancellationToken).ConfigureAwait(false);
         }
-        await PublishGroupInfoLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<int> ProcessPendingLockedAsync(Context context, CancellationToken cancellationToken)
@@ -541,13 +601,14 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         _processedMessages.Clear();
     }
 
-    private sealed class Context(Guid accountId, MlsSecureIdentity identity, IMlsNativeEngine engine, bool isNewIdentity, MlsEnvelopeJournal journal)
+    private sealed class Context(Guid accountId, MlsSecureIdentity identity, IMlsNativeEngine engine, bool isNewIdentity, MlsEnvelopeJournal journal, MlsFanoutOutbox outbox)
     {
         public Guid AccountId { get; } = accountId;
         public MlsSecureIdentity Identity { get; } = identity;
         public IMlsNativeEngine Engine { get; } = engine;
         public bool IsNewIdentity { get; set; } = isNewIdentity;
         public MlsEnvelopeJournal Journal { get; } = journal;
+        public MlsFanoutOutbox Outbox { get; } = outbox;
         public DateTimeOffset LastPendingPoll { get; set; }
         public HashSet<string> BlockedGroups { get; set; } = new(StringComparer.Ordinal);
     }

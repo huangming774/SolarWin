@@ -95,6 +95,8 @@ public partial class PublisherDetailViewModel : ObservableObject
         _ = LoadAsync();
     }
 
+    private int _loadGeneration;
+
     [RelayCommand]
     private async Task LoadAsync()
     {
@@ -103,15 +105,17 @@ public partial class PublisherDetailViewModel : ObservableObject
             return;
         }
 
+        var generation = Interlocked.Increment(ref _loadGeneration);
         try
         {
             IsBusy = true;
             ErrorMessage = null;
-            Members.Clear();
-            Features.Clear();
-            Collections.Clear();
 
             var pub = await _api.GetPublisherAsync(_name).ConfigureAwait(true);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
             Title = pub.Nick ?? pub.Name ?? _name;
             Handle = pub.Name is { } n ? $"@{n}" : Handle;
             Bio = pub.Bio ?? "（无简介）";
@@ -122,107 +126,177 @@ public partial class PublisherDetailViewModel : ObservableObject
             EditNick = pub.Nick ?? string.Empty;
             EditBio = pub.Bio ?? string.Empty;
 
-            await LoadPictureAsync(pub.Picture).ConfigureAwait(true);
-
-            try
-            {
-                var stats = await _api.GetPublisherStatsAsync(_name).ConfigureAwait(true);
-                StatsText = stats is null
-                    ? "统计暂无"
-                    : $"帖子 {stats.PostsCreated} · 订阅者 {stats.SubscribersCount} · 赞 {stats.UpvoteReceived} · 踩 {stats.DownvoteReceived}";
-            }
-            catch (SolarApiException)
-            {
-                StatsText = "统计未加载";
-            }
-
-            try
-            {
-                var sub = await _api.GetPublisherSubscriptionAsync(_name).ConfigureAwait(true);
-                IsSubscribed = sub is { IsActive: true };
-                SubscriptionText = IsSubscribed ? "已订阅" : "未订阅";
-            }
-            catch (SolarApiException)
-            {
-                SubscriptionText = "订阅状态未知";
-            }
-
-            try
-            {
-                var me = await _api.GetMyPublisherMembershipAsync(_name).ConfigureAwait(true);
-                MembershipText = me is null ? "非成员" : $"我的角色：{me.Role}";
-            }
-            catch (SolarApiException)
-            {
-                MembershipText = "成员身份未知";
-            }
-
-            try
-            {
-                var members = await _api.GetPublisherMembersAsync(_name).ConfigureAwait(true);
-                foreach (var m in members)
-                {
-                    var acc = m.Account;
-                    Members.Add(new SocialListItemViewModel(
-                        m.AccountId.ToString("D"),
-                        acc?.Nick ?? acc?.Name ?? "成员",
-                        acc?.Name is { } an ? $"@{an}" : "",
-                        m.Role.ToString(),
-                        m)
-                    {
-                        AccountId = m.AccountId,
-                    });
-                }
-            }
-            catch (SolarApiException)
-            {
-            }
-
-            try
-            {
-                var features = await _api.GetPublisherFeaturesAsync(_name).ConfigureAwait(true);
-                foreach (var kv in features)
-                {
-                    Features.Add(new SocialListItemViewModel(
-                        kv.Key,
-                        kv.Key,
-                        kv.Value ? "启用" : "关闭",
-                        "",
-                        kv));
-                }
-            }
-            catch (SolarApiException)
-            {
-            }
-
-            try
-            {
-                var cols = await _api.GetPublisherCollectionsAsync(_name).ConfigureAwait(true);
-                foreach (var c in cols)
-                {
-                    Collections.Add(new SocialListItemViewModel(
-                        c.Slug ?? c.Id.ToString("D"),
-                        c.Name ?? c.Slug ?? "合集",
-                        c.Description ?? "",
-                        $"条目 {c.ItemCount}",
-                        c)
-                    {
-                        Slug = c.Slug,
-                    });
-                }
-            }
-            catch (SolarApiException)
-            {
-            }
+            await Task.WhenAll(
+                LoadPictureAsync(pub.Picture),
+                LoadPublisherStatsAsync(generation),
+                LoadPublisherSubscriptionAsync(generation),
+                LoadPublisherMembershipAsync(generation),
+                LoadPublisherMembersAsync(generation),
+                LoadPublisherFeaturesAsync(generation),
+                LoadPublisherCollectionsAsync(generation)).ConfigureAwait(true);
         }
         catch (SolarApiException ex)
         {
-            ErrorMessage = ex.Message;
-            _toast.Error(ex.Message);
+            if (generation == _loadGeneration)
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error(ex.Message);
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (generation == _loadGeneration)
+            {
+                IsBusy = false;
+            }
+        }
+    }
+
+    private async Task LoadPublisherStatsAsync(int generation)
+    {
+        try
+        {
+            var stats = await _api.GetPublisherStatsAsync(_name).ConfigureAwait(true);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+            StatsText = stats is null
+                ? "统计暂无"
+                : $"帖子 {stats.PostsCreated} · 订阅者 {stats.SubscribersCount} · 赞 {stats.UpvoteReceived} · 踩 {stats.DownvoteReceived}";
+        }
+        catch (SolarApiException)
+        {
+            if (generation == _loadGeneration)
+            {
+                StatsText = "统计未加载";
+            }
+        }
+    }
+
+    private async Task LoadPublisherSubscriptionAsync(int generation)
+    {
+        try
+        {
+            var sub = await _api.GetPublisherSubscriptionAsync(_name).ConfigureAwait(true);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+            IsSubscribed = sub is { IsActive: true };
+            SubscriptionText = IsSubscribed ? "已订阅" : "未订阅";
+        }
+        catch (SolarApiException)
+        {
+            if (generation == _loadGeneration)
+            {
+                SubscriptionText = "订阅状态未知";
+            }
+        }
+    }
+
+    private async Task LoadPublisherMembershipAsync(int generation)
+    {
+        try
+        {
+            var me = await _api.GetMyPublisherMembershipAsync(_name).ConfigureAwait(true);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+            MembershipText = me is null ? "非成员" : $"我的角色：{me.Role}";
+        }
+        catch (SolarApiException)
+        {
+            if (generation == _loadGeneration)
+            {
+                MembershipText = "成员身份未知";
+            }
+        }
+    }
+
+    private async Task LoadPublisherMembersAsync(int generation)
+    {
+        try
+        {
+            var members = await _api.GetPublisherMembersAsync(_name).ConfigureAwait(true);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
+            Members.Clear();
+            foreach (var m in members)
+            {
+                var acc = m.Account;
+                Members.Add(new SocialListItemViewModel(
+                    m.AccountId.ToString("D"),
+                    acc?.Nick ?? acc?.Name ?? "成员",
+                    acc?.Name is { } an ? $"@{an}" : "",
+                    m.Role.ToString(),
+                    m)
+                {
+                    AccountId = m.AccountId,
+                });
+            }
+        }
+        catch (SolarApiException)
+        {
+        }
+    }
+
+    private async Task LoadPublisherFeaturesAsync(int generation)
+    {
+        try
+        {
+            var features = await _api.GetPublisherFeaturesAsync(_name).ConfigureAwait(true);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
+            Features.Clear();
+            foreach (var kv in features)
+            {
+                Features.Add(new SocialListItemViewModel(
+                    kv.Key,
+                    kv.Key,
+                    kv.Value ? "启用" : "关闭",
+                    "",
+                    kv));
+            }
+        }
+        catch (SolarApiException)
+        {
+        }
+    }
+
+    private async Task LoadPublisherCollectionsAsync(int generation)
+    {
+        try
+        {
+            var cols = await _api.GetPublisherCollectionsAsync(_name).ConfigureAwait(true);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
+            Collections.Clear();
+            foreach (var c in cols)
+            {
+                Collections.Add(new SocialListItemViewModel(
+                    c.Slug ?? c.Id.ToString("D"),
+                    c.Name ?? c.Slug ?? "合集",
+                    c.Description ?? "",
+                    $"条目 {c.ItemCount}",
+                    c)
+                {
+                    Slug = c.Slug,
+                });
+            }
+        }
+        catch (SolarApiException)
+        {
         }
     }
 

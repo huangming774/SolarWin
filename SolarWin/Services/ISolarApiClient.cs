@@ -670,7 +670,7 @@ public interface ISolarApiClient
 
     Task<List<SnAccountRelationship>> GetRelationshipRequestsAsync(CancellationToken cancellationToken = default);
 
-    Task<List<FriendOverviewItem>> GetFriendsOverviewAsync(CancellationToken cancellationToken = default);
+    Task<List<FriendOverviewItem>> GetFriendsOverviewAsync(CancellationToken cancellationToken = default, bool includeOffline = false);
 
     Task<List<SnAccount>> GetCloseFriendsAsync(CancellationToken cancellationToken = default);
 
@@ -703,7 +703,7 @@ public interface ISolarApiClient
     // Realms
     Task<List<SnRealm>> GetMyRealmsAsync(CancellationToken cancellationToken = default);
 
-    Task<List<SnRealm>> GetPublicRealmsAsync(CancellationToken cancellationToken = default);
+    Task<List<SnRealm>> GetPublicRealmsAsync(CancellationToken cancellationToken = default, int offset = 0, int take = 10);
 
     Task<SnRealm> GetRealmAsync(string slug, CancellationToken cancellationToken = default);
 
@@ -742,7 +742,7 @@ public interface ISolarApiClient
     Task DeleteCalendarEventAsync(Guid eventId, CancellationToken cancellationToken = default);
 
     // Tickets
-    Task<List<SnTicket>> GetMyTicketsAsync(CancellationToken cancellationToken = default);
+    Task<List<SnTicket>> GetMyTicketsAsync(CancellationToken cancellationToken = default, int offset = 0, int take = 20);
 
     Task<SnTicket> GetTicketAsync(Guid ticketId, CancellationToken cancellationToken = default);
 
@@ -750,12 +750,12 @@ public interface ISolarApiClient
 
     Task<SnTicketMessage> AddTicketMessageAsync(Guid ticketId, AddTicketMessageRequest request, CancellationToken cancellationToken = default);
 
-    Task<int> GetTicketCountAsync(CancellationToken cancellationToken = default);
+    Task<int> GetTicketCountAsync(CancellationToken cancellationToken = default, Guid? creatorId = null);
 
     // Nearby / Pins / Meets / NFC
     Task<List<SnLocationPin>> GetMyPinsAsync(CancellationToken cancellationToken = default);
 
-    Task<List<SnLocationPin>> GetNearbyPinsAsync(CancellationToken cancellationToken = default);
+    Task<List<SnLocationPin>> GetNearbyPinsAsync(CancellationToken cancellationToken = default, string? locationWkt = null);
 
     Task<SnLocationPin> CreatePinAsync(CreatePinRequest request, CancellationToken cancellationToken = default);
 
@@ -763,7 +763,7 @@ public interface ISolarApiClient
 
     Task<List<SnMeet>> GetMyMeetsAsync(CancellationToken cancellationToken = default);
 
-    Task<List<SnMeet>> GetNearbyMeetsAsync(CancellationToken cancellationToken = default);
+    Task<List<SnMeet>> GetNearbyMeetsAsync(CancellationToken cancellationToken = default, string? locationWkt = null);
 
     Task<SnMeet> CreateMeetAsync(CreateMeetRequest request, CancellationToken cancellationToken = default);
 

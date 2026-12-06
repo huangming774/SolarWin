@@ -82,6 +82,8 @@ public partial class RealmDetailViewModel : ObservableObject
         _ = LoadAsync();
     }
 
+    private int _loadGeneration;
+
     [RelayCommand]
     private async Task LoadAsync()
     {
@@ -90,12 +92,11 @@ public partial class RealmDetailViewModel : ObservableObject
             return;
         }
 
+        var generation = Interlocked.Increment(ref _loadGeneration);
         try
         {
             IsBusy = true;
             ErrorMessage = null;
-            Members.Clear();
-            Permissions.Clear();
 
             SnRealm realm;
             try
@@ -109,6 +110,11 @@ public partial class RealmDetailViewModel : ObservableObject
                     ?? throw new SolarApiException($"找不到领域：{_slug}");
             }
 
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
             Title = realm.Name ?? realm.Slug ?? _slug;
             SlugText = realm.Slug is { } s ? $"/{s}" : $"/{_slug}";
             Description = realm.Description ?? "（无描述）";
@@ -117,73 +123,35 @@ public partial class RealmDetailViewModel : ObservableObject
                 $"{(realm.IsCommunity ? " · 社区" : "")}" +
                 $" · Boost Lv{realm.BoostLevel} ({realm.BoostPoints:0.##})";
 
-            await LoadPictureAsync(realm.Picture).ConfigureAwait(true);
+            var meTask = SafeGetMyIdAsync();
+            await Task.WhenAll(
+                LoadPictureAsync(realm.Picture),
+                LoadRealmMembersAsync(generation),
+                LoadRealmPermissionsAsync(generation),
+                meTask).ConfigureAwait(true);
 
-            try
+            if (generation != _loadGeneration)
             {
-                var members = await _api.GetRealmMembersAsync(_slug).ConfigureAwait(true);
-                foreach (var m in members)
-                {
-                    var acc = m.Account;
-                    Members.Add(new SocialListItemViewModel(
-                        m.AccountId.ToString("D"),
-                        m.Nick ?? acc?.Nick ?? acc?.Name ?? "成员",
-                        acc?.Name is { } n ? $"@{n}" : $"角色 {m.Role}",
-                        $"Lv{m.Level} · 角色 {m.Role}" +
-                        (m.Label?.Name is { } lb ? $" · {lb}" : ""),
-                        m)
-                    {
-                        AccountId = m.AccountId,
-                        Slug = acc?.Name,
-                    });
-                }
-
-                MembershipText = $"成员 {Members.Count}";
-            }
-            catch (SolarApiException ex)
-            {
-                MembershipText = "成员列表不可用";
-                InfoSoft(ex.Message);
+                return;
             }
 
-            try
-            {
-                var perms = await _api.GetRealmRolePermissionsAsync(_slug).ConfigureAwait(true);
-                foreach (var p in perms)
-                {
-                    var flags = new List<string>();
-                    if (p.CanChat) flags.Add("聊天");
-                    if (p.CanPost) flags.Add("发帖");
-                    if (p.CanComment) flags.Add("评论");
-                    if (p.CanUploadMedia) flags.Add("媒体");
-                    if (p.CanModeratePosts) flags.Add("审帖");
-                    if (p.CanModerateChat) flags.Add("审聊");
-                    if (p.CanManageMembers) flags.Add("管成员");
-                    if (p.CanManageRealm) flags.Add("管社区");
-                    Permissions.Add(new SocialListItemViewModel(
-                        p.Id.ToString("D"),
-                        $"角色等级 {p.RoleLevel}",
-                        flags.Count == 0 ? "无特殊权限" : string.Join(" · ", flags),
-                        "",
-                        p));
-                }
-            }
-            catch (SolarApiException)
-            {
-            }
-
-            // Best-effort membership: if current user appears in members list
-            var me = (await SafeGetMyIdAsync().ConfigureAwait(true));
+            var me = await meTask.ConfigureAwait(true);
             IsMember = me is { } mid && Members.Any(x => x.AccountId == mid);
         }
         catch (SolarApiException ex)
         {
-            ErrorMessage = ex.Message;
-            _toast.Error(ex.Message);
+            if (generation == _loadGeneration)
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error(ex.Message);
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (generation == _loadGeneration)
+            {
+                IsBusy = false;
+            }
         }
     }
 
@@ -268,27 +236,98 @@ public partial class RealmDetailViewModel : ObservableObject
         OpenUserProfile?.Invoke(this, new UserProfileNavArgs(name, item.AccountId, item.Title));
     }
 
-    private async Task<SnRealm?> FindRealmFallbackAsync(string slug)
+    private async Task LoadRealmMembersAsync(int generation)
     {
         try
         {
-            var mine = await _api.GetMyRealmsAsync().ConfigureAwait(true);
-            var hit = mine.FirstOrDefault(r =>
-                string.Equals(r.Slug, slug, StringComparison.OrdinalIgnoreCase));
-            if (hit is not null)
+            var members = await _api.GetRealmMembersAsync(_slug).ConfigureAwait(true);
+            if (generation != _loadGeneration)
             {
-                return hit;
+                return;
+            }
+
+            Members.Clear();
+            foreach (var m in members)
+            {
+                var acc = m.Account;
+                Members.Add(new SocialListItemViewModel(
+                    m.AccountId.ToString("D"),
+                    m.Nick ?? acc?.Nick ?? acc?.Name ?? "成员",
+                    acc?.Name is { } n ? $"@{n}" : $"角色 {m.Role}",
+                    $"Lv{m.Level} · 角色 {m.Role}" +
+                    (m.Label?.Name is { } lb ? $" · {lb}" : ""),
+                    m)
+                {
+                    AccountId = m.AccountId,
+                    Slug = acc?.Name,
+                });
+            }
+
+            MembershipText = $"成员 {Members.Count}";
+        }
+        catch (SolarApiException ex)
+        {
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
+            MembershipText = "成员列表不可用";
+            InfoSoft(ex.Message);
+        }
+    }
+
+    private async Task LoadRealmPermissionsAsync(int generation)
+    {
+        try
+        {
+            var perms = await _api.GetRealmRolePermissionsAsync(_slug).ConfigureAwait(true);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
+            Permissions.Clear();
+            foreach (var p in perms)
+            {
+                var flags = new List<string>();
+                if (p.CanChat) flags.Add("聊天");
+                if (p.CanPost) flags.Add("发帖");
+                if (p.CanComment) flags.Add("评论");
+                if (p.CanUploadMedia) flags.Add("媒体");
+                if (p.CanModeratePosts) flags.Add("审帖");
+                if (p.CanModerateChat) flags.Add("审聊");
+                if (p.CanManageMembers) flags.Add("管成员");
+                if (p.CanManageRealm) flags.Add("管社区");
+                Permissions.Add(new SocialListItemViewModel(
+                    p.Id.ToString("D"),
+                    $"角色等级 {p.RoleLevel}",
+                    flags.Count == 0 ? "无特殊权限" : string.Join(" · ", flags),
+                    "",
+                    p));
             }
         }
         catch (SolarApiException)
         {
         }
+    }
 
+    private async Task<SnRealm?> FindRealmFallbackAsync(string slug)
+    {
+        var mineTask = FetchRealmsAsync(() => _api.GetMyRealmsAsync());
+        var publicTask = FetchRealmsAsync(() => _api.GetPublicRealmsAsync());
+        await Task.WhenAll(mineTask, publicTask).ConfigureAwait(true);
+        var mine = await mineTask.ConfigureAwait(true);
+        var pub = await publicTask.ConfigureAwait(true);
+        return mine?.FirstOrDefault(r => string.Equals(r.Slug, slug, StringComparison.OrdinalIgnoreCase))
+            ?? pub?.FirstOrDefault(r => string.Equals(r.Slug, slug, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static async Task<List<SnRealm>?> FetchRealmsAsync(Func<Task<List<SnRealm>>> fetch)
+    {
         try
         {
-            var pub = await _api.GetPublicRealmsAsync().ConfigureAwait(true);
-            return pub.FirstOrDefault(r =>
-                string.Equals(r.Slug, slug, StringComparison.OrdinalIgnoreCase));
+            return await fetch().ConfigureAwait(false);
         }
         catch (SolarApiException)
         {

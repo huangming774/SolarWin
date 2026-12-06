@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Threading.Channels;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using SolarWin.Data.Entities;
 using SolarWin.Helpers;
 using SolarWin.Models;
@@ -14,8 +16,23 @@ namespace SolarWin.Data;
 /// </summary>
 public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 {
-    public static readonly TimeSpan BatchWindow = TimeSpan.FromMilliseconds(50);
-    public const int BatchMaxOps = 100;
+    /// <summary>Commit once a taken batch reaches about this many row writes.</summary>
+    public const int RowBudget = 200;
+
+    /// <summary>Secondary cap so a burst of tiny ops still fits in one change tracker.</summary>
+    public const int BatchMaxOps = 128;
+
+    /// <summary>Used only while commits are already landing back-to-back. Idle batches do not wait.</summary>
+    public static readonly TimeSpan ShortBatchWindow = TimeSpan.FromMilliseconds(15);
+
+    /// <summary>A commit inside this gap means the next small batch should wait <see cref="ShortBatchWindow"/>.</summary>
+    public static readonly TimeSpan BurstGap = TimeSpan.FromMilliseconds(40);
+
+    /// <summary>Kept as the burst window so older callers still compile.</summary>
+    public static readonly TimeSpan BatchWindow = ShortBatchWindow;
+
+    /// <summary>Extra attempts after a SQLite busy/locked failure. The same batch is replayed in place.</summary>
+    internal const int BusyRetryLimit = 3;
 
     /// <summary>Design §1.7: max messages retained per room.</summary>
     public const int MaxMessagesPerRoom = 5000;
@@ -29,35 +46,77 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
     public const long SoftDbMaxBytes = 512L * 1024 * 1024;
 
     /// <summary>
-    /// Max queued write ops. A stalled DB (locked file etc.) must not pile up ops in
-    /// memory without bound; when full, the oldest op is dropped — the server remains
-    /// the source of truth and the next sync backfills the L2 mirror.
+    /// Max buffered write ops. The channel waits when full; callers await
+    /// <see cref="EnqueueAsync"/> instead of dropping queued work.
     /// </summary>
     public const int QueueCapacity = 4096;
 
+    /// <summary>How many recent enqueue-to-commit and backpressure samples are kept.</summary>
+    public const int MetricsCapacity = 256;
+
     private readonly IAccountDbContextFactory _dbFactory;
     private readonly object _lifecycle = new();
+    private readonly object _repairGate = new();
+    private readonly object _metricsGate = new();
+    private readonly Dictionary<(Guid AccountId, Guid RoomId), ChatSyncRepairTarget> _pendingRepairs = [];
+    private long _repairRevision;
+    private readonly long[] _commitLatencyTicks = new long[MetricsCapacity];
+    private readonly long[] _backpressureTicks = new long[MetricsCapacity];
 
-    private Channel<ChatWriteOp>? _channel;
+    private AccountWriter? _writer;
     private CancellationTokenSource? _cts;
     private Task? _consumer;
+    private Task? _drainTask;
     private bool _disposed;
     private bool _accepting = true;
+    private long _writerGeneration;
     private Guid? _evictionScheduledForAccount;
 
     private long _enqueuedTotal;
     private long _droppedTotal;
     private long _batchesSucceeded;
     private long _batchesFailed;
+    private long _cleanupFailed;
+    private int _commitLatencyCount;
+    private int _commitLatencyCursor;
+    private int _backpressureCount;
+    private int _backpressureCursor;
+    private long _rowsWritten;
+    private long _firstEnqueueTimestamp;
+    private long _lastCommitTimestamp;
+    private long _lastBusinessCommitTimestamp;
+    private int _cleanupRequested;
+    private TaskCompletionSource _cleanupComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal Task WaitForCleanupAsync() => _cleanupComplete.Task;
+    private readonly CleanupJob _cleanup = new();
 
     public ChatWritePump(IAccountDbContextFactory dbFactory)
     {
         _dbFactory = dbFactory;
     }
 
-    // Read from the channel itself: with DropOldest a manual counter can never be
-    // decremented for dropped ops and would drift permanently high.
-    public int QueueDepth => _channel?.Reader.Count ?? 0;
+    public int QueueDepth
+    {
+        get
+        {
+            lock (_lifecycle)
+            {
+                return _writer?.Depth ?? 0;
+            }
+        }
+    }
+
+    public IChatAccountWriter? CurrentWriter
+    {
+        get
+        {
+            lock (_lifecycle)
+            {
+                return _accepting ? _writer : null;
+            }
+        }
+    }
 
     public long EnqueuedTotal => Interlocked.Read(ref _enqueuedTotal);
 
@@ -66,6 +125,8 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
     public long BatchesSucceeded => Interlocked.Read(ref _batchesSucceeded);
 
     public long BatchesFailed => Interlocked.Read(ref _batchesFailed);
+
+    public long CleanupFailed => Interlocked.Read(ref _cleanupFailed);
 
     public double BatchFailureRate
     {
@@ -78,86 +139,181 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         }
     }
 
-    public void EnsureRunning()
+    public IReadOnlyCollection<ChatSyncRepairTarget> PendingSyncRepairs
     {
-        lock (_lifecycle)
+        get
         {
-            _accepting = true;
-            StartConsumer_NoLock();
+            lock (_repairGate)
+            {
+                return _pendingRepairs.Count == 0 ? [] : _pendingRepairs.Values.ToArray();
+            }
         }
     }
 
-    public void Enqueue(ChatWriteOp op)
+    public IReadOnlyList<ChatSyncRepairTarget> DrainPendingSyncRepairs()
     {
-        ArgumentNullException.ThrowIfNull(op);
+        lock (_repairGate)
+        {
+            if (_pendingRepairs.Count == 0)
+            {
+                return [];
+            }
+
+            var copy = _pendingRepairs.Values.ToArray();
+            _pendingRepairs.Clear();
+            return copy;
+        }
+    }
+
+    internal void ResetLoadSamples()
+    {
+        lock (_metricsGate)
+        {
+            _commitLatencyCount = 0;
+            _commitLatencyCursor = 0;
+            _backpressureCount = 0;
+            _backpressureCursor = 0;
+            _rowsWritten = 0;
+            _firstEnqueueTimestamp = 0;
+            _lastCommitTimestamp = 0;
+        }
+    }
+
+    public ChatWritePumpLoadSnapshot GetLoadSnapshot()
+    {
+        lock (_metricsGate)
+        {
+            var commit = CopyTicks(_commitLatencyTicks, _commitLatencyCount, _commitLatencyCursor);
+            var wait = CopyTicks(_backpressureTicks, _backpressureCount, _backpressureCursor);
+            var elapsedTicks = _lastCommitTimestamp - _firstEnqueueTimestamp;
+            var seconds = elapsedTicks <= 0
+                ? 0
+                : elapsedTicks / (double)Stopwatch.Frequency;
+            return new ChatWritePumpLoadSnapshot(
+                commit.Length,
+                Percentile(commit, 0.95),
+                Percentile(commit, 0.99),
+                wait.Length,
+                Percentile(wait, 0.95),
+                Percentile(wait, 0.99),
+                _rowsWritten,
+                seconds <= 0 ? 0 : _rowsWritten / seconds);
+        }
+    }
+
+    public void EnsureRunning()
+    {
         try
         {
-            ChannelWriter<ChatWriteOp>? writer;
             lock (_lifecycle)
             {
-                StartConsumer_NoLock();
-                writer = _channel?.Writer;
-            }
+                if (_disposed || _drainTask is { IsCompleted: false })
+                {
+                    return;
+                }
 
-            if (writer is null || !writer.TryWrite(op))
+                _accepting = true;
+                OpenWriter_NoLock();
+                EnsureConsumer_NoLock();
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[ChatWritePump] EnsureRunning: {ex.Message}");
+        }
+    }
+
+    public IChatAccountWriter OpenWriter()
+    {
+        lock (_lifecycle)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_accepting || _drainTask is { IsCompleted: false })
             {
-                Interlocked.Increment(ref _droppedTotal);
-                Debug.WriteLine($"[ChatWritePump] Dropped op {op.GetType().Name} (channel closed).");
-                return;
+                throw new InvalidOperationException("The chat writer is stopped or draining.");
             }
 
-            Interlocked.Increment(ref _enqueuedTotal);
+            var writer = OpenWriter_NoLock();
+            EnsureConsumer_NoLock();
+            return writer;
+        }
+    }
+
+    public ValueTask EnqueueAsync(ChatWriteOp op, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(op);
+        IChatAccountWriter writer;
+        try
+        {
+            lock (_lifecycle)
+            {
+                if (_disposed || !_accepting || _drainTask is { IsCompleted: false })
+                {
+                    Interlocked.Increment(ref _droppedTotal);
+                    Debug.WriteLine($"[ChatWritePump] Dropped op {op.GetType().Name} (pump stopped).");
+                    return ValueTask.CompletedTask;
+                }
+
+                writer = OpenWriter_NoLock();
+                EnsureConsumer_NoLock();
+            }
         }
         catch (Exception ex)
         {
             Interlocked.Increment(ref _droppedTotal);
             Debug.WriteLine($"[ChatWritePump] Enqueue failed: {ex.Message}");
+            return ValueTask.CompletedTask;
         }
+
+        return writer.EnqueueAsync(op, cancellationToken);
     }
 
-    public async Task CompleteAndDrainAsync(CancellationToken cancellationToken = default)
+    public Task CompleteAndDrainAsync(CancellationToken cancellationToken = default)
     {
-        Task? consumer;
-        CancellationTokenSource? cts;
+        Task drain;
         lock (_lifecycle)
         {
-            try
+            _accepting = false;
+            if (_drainTask is not { IsCompleted: false })
             {
-                _accepting = false;
-                // Complete writer so the consumer drains remaining items then exits.
-                _channel?.Writer.TryComplete();
-            }
-            catch
-            {
-                // ignore
+                _writer?.StopAccepting();
+                var writer = _writer;
+                var consumer = _consumer;
+                var cts = _cts;
+                _drainTask = Task.Run(() => DrainWriterAsync(writer, consumer, cts));
             }
 
-            consumer = _consumer;
-            cts = _cts;
-            _channel = null;
-            _consumer = null;
-            _cts = null;
-            _evictionScheduledForAccount = null;
+            drain = _drainTask;
         }
 
-        if (consumer is not null)
+        return drain.WaitAsync(cancellationToken);
+    }
+
+    private async Task DrainWriterAsync(AccountWriter? writer, Task? consumer, CancellationTokenSource? cts)
+    {
+        try
         {
-            try
+            if (writer is not null)
             {
-                await consumer.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await writer.CloseAfterInFlightAsync().ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+
+            if (consumer is not null)
             {
-                try { cts?.Cancel(); } catch { /* ignore */ }
-                throw;
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[ChatWritePump] Drain observed: {ex.Message}");
+                await consumer.ConfigureAwait(false);
             }
         }
-
-        try { cts?.Dispose(); } catch { /* ignore */ }
+        finally
+        {
+            lock (_lifecycle)
+            {
+                _writer = null;
+                _consumer = null;
+                _cts = null;
+                _evictionScheduledForAccount = null;
+                cts?.Dispose();
+            }
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -166,95 +322,102 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         await CompleteAndDrainAsync().ConfigureAwait(false);
     }
 
-    private void StartConsumer_NoLock()
+    private IChatAccountWriter OpenWriter_NoLock()
     {
-        if (_disposed || !_accepting) return;
+        if (_drainTask is { IsCompleted: false })
+        {
+            throw new InvalidOperationException("The chat writer is draining.");
+        }
+
+        var accountId = _dbFactory.BoundAccountId ?? Guid.Empty;
+        if (_writer is { IsClosed: false } current && current.AccountId == accountId)
+        {
+            return current;
+        }
+
+        if (_consumer is { IsCompleted: false })
+        {
+            throw new InvalidOperationException("The previous account writer is still draining.");
+        }
+
+        return StartWriter_NoLock(accountId);
+    }
+
+    private AccountWriter StartWriter_NoLock(Guid accountId)
+    {
+        var generation = ++_writerGeneration;
+        var writer = new AccountWriter(this, accountId, generation);
+        var cts = new CancellationTokenSource();
+        _writer = writer;
+        _cts = cts;
+        ScheduleEvictionIfNeeded_NoLock(accountId);
+        return writer;
+    }
+
+    private void EnsureConsumer_NoLock()
+    {
+        if (_disposed || !_accepting || _writer is null)
+        {
+            return;
+        }
+
         if (_consumer is { IsCompleted: false })
         {
             return;
         }
 
-        var channel = Channel.CreateBounded<ChatWriteOp>(
-            new BoundedChannelOptions(QueueCapacity)
-            {
-                SingleReader = true,
-                SingleWriter = false,
-                AllowSynchronousContinuations = false,
-                FullMode = BoundedChannelFullMode.DropOldest,
-            },
-            droppedOp =>
-            {
-                Interlocked.Increment(ref _droppedTotal);
-                Debug.WriteLine($"[ChatWritePump] Evicted queued op {droppedOp.GetType().Name}.");
-            });
-        var cts = new CancellationTokenSource();
-        _channel = channel;
-        _cts = cts;
-        _consumer = ConsumeAsync(channel.Reader, _dbFactory.BoundAccountId, cts.Token);
-
-        // One-shot full eviction after this account's migrate gate opens.
-        ScheduleEvictionIfNeeded_NoLock(channel.Writer);
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        var writer = _writer;
+        var token = _cts.Token;
+        // Don't run the consumer inline: the caller may still hold the lifecycle lock.
+        _consumer = Task.Run(() => ConsumeAsync(writer, token), token);
     }
 
-    private void ScheduleEvictionIfNeeded_NoLock(ChannelWriter<ChatWriteOp> writer)
+    private void ScheduleEvictionIfNeeded_NoLock(Guid accountId)
     {
-        var accountId = _dbFactory.BoundAccountId;
-        if (accountId is not { } id || id == Guid.Empty)
+        if (accountId == Guid.Empty || _evictionScheduledForAccount == accountId)
         {
             return;
         }
 
-        if (_evictionScheduledForAccount == id)
-        {
-            return;
-        }
-
-        _evictionScheduledForAccount = id;
-        if (writer.TryWrite(new RunFullEvictionOp()))
-        {
-            Interlocked.Increment(ref _enqueuedTotal);
-        }
+        _evictionScheduledForAccount = accountId;
+        _cleanup.Reset();
+        _cleanupComplete = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref _cleanupRequested, 1);
     }
 
-    private async Task ConsumeAsync(ChannelReader<ChatWriteOp> reader, Guid? accountId, CancellationToken cancellationToken)
+    private async Task ConsumeAsync(AccountWriter writer, CancellationToken cancellationToken)
     {
+        var reader = writer.Reader;
+        var accountId = writer.AccountId == Guid.Empty ? (Guid?)null : writer.AccountId;
         try
         {
-            while (await reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+            while (!cancellationToken.IsCancellationRequested)
             {
-                var batch = new List<ChatWriteOp>(BatchMaxOps);
-                while (batch.Count < BatchMaxOps && reader.TryRead(out var op))
+                var batch = await TakeBatchAsync(reader, cancellationToken).ConfigureAwait(false);
+                if (batch.Count > 0)
                 {
-                    batch.Add(op);
-                }
-
-                if (batch.Count < BatchMaxOps)
-                {
-                    using var windowCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    windowCts.CancelAfter(BatchWindow);
-                    try
-                    {
-                        while (batch.Count < BatchMaxOps
-                               && await reader.WaitToReadAsync(windowCts.Token).ConfigureAwait(false))
-                        {
-                            while (batch.Count < BatchMaxOps && reader.TryRead(out var more))
-                            {
-                                batch.Add(more);
-                            }
-                        }
-                    }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                    {
-                        // batch window elapsed
-                    }
-                }
-
-                if (batch.Count == 0)
-                {
+                    await CommitTakenAsync(batch, accountId, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 
-                await RunBatchCountedAsync(CoalesceBatch(batch), accountId, cancellationToken).ConfigureAwait(false);
+                if (!writer.IsClosed && Volatile.Read(ref _cleanupRequested) != 0 && reader.Count == 0)
+                {
+                    var more = await CleanupOneSliceWithRetryAsync(accountId, cancellationToken).ConfigureAwait(false);
+                    if (!more)
+                    {
+                        Volatile.Write(ref _cleanupRequested, 0);
+                        _cleanupComplete.TrySetResult();
+                    }
+
+                    continue;
+                }
+
+                if (!await reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    break;
+                }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -270,38 +433,275 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             Debug.WriteLine($"[ChatWritePump] Consumer stopped: {ex}");
         }
 
-        // Drain anything left after writer completed (cancellation may have aborted WaitToRead).
         try
         {
-            var tail = new List<ChatWriteOp>();
-            while (reader.TryRead(out var op))
+            while (true)
             {
-                tail.Add(op);
-            }
+                var tail = new List<ChatWriteOp>();
+                Drain(reader, tail);
+                if (tail.Count == 0)
+                {
+                    break;
+                }
 
-            if (tail.Count > 0)
-            {
-                await RunBatchCountedAsync(CoalesceBatch(tail), accountId, CancellationToken.None).ConfigureAwait(false);
+                await CommitTakenAsync(tail, accountId, CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"[ChatWritePump] Tail drain failed: {ex.Message}");
         }
+        finally
+        {
+            _cleanupComplete.TrySetResult();
+        }
     }
 
-    private async Task RunBatchCountedAsync(List<ChatWriteOp> batch, Guid? accountId, CancellationToken cancellationToken)
+    /// <summary>
+    /// Take what is already queued, stopping at the row budget. An idle batch commits
+    /// immediately. A burst of small commits waits one short window so they can merge.
+    /// </summary>
+    private async Task<List<ChatWriteOp>> TakeBatchAsync(
+        ChannelReader<ChatWriteOp> reader,
+        CancellationToken cancellationToken)
     {
+        var batch = new List<ChatWriteOp>();
+        Drain(reader, batch);
+        if (batch.Count == 0 || HitsBudget(batch) || reader.Count > 0 || !InBurst())
+        {
+            return batch;
+        }
+
+        using var windowCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        windowCts.CancelAfter(ShortBatchWindow);
         try
         {
-            await ProcessBatchAsync(batch, accountId, cancellationToken).ConfigureAwait(false);
-            Interlocked.Increment(ref _batchesSucceeded);
+            while (!HitsBudget(batch)
+                   && await reader.WaitToReadAsync(windowCts.Token).ConfigureAwait(false))
+            {
+                Drain(reader, batch);
+            }
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            Interlocked.Increment(ref _batchesFailed);
-            // Never surface to UI (design Phase 2).
-            Debug.WriteLine($"[ChatWritePump] Batch failed: {ex}");
+            // short burst window elapsed
+        }
+        catch (ChannelClosedException)
+        {
+            // writer closed while we were waiting for more
+        }
+
+        return batch;
+    }
+
+    private void Drain(ChannelReader<ChatWriteOp> reader, List<ChatWriteOp> batch)
+    {
+        while (!HitsBudget(batch) && reader.TryPeek(out var next))
+        {
+            if (next is RunFullEvictionOp)
+            {
+                reader.TryRead(out _);
+                Volatile.Write(ref _cleanupRequested, 1);
+                continue;
+            }
+
+            if (next is UpsertRoomsBatchOp { RemoveMissing: true })
+            {
+                if (batch.Count > 0)
+                {
+                    return;
+                }
+
+                if (reader.TryRead(out var snapshot) && snapshot is not null)
+                {
+                    batch.Add(snapshot);
+                }
+
+                return;
+            }
+
+            if (!reader.TryRead(out var op) || op is null)
+            {
+                return;
+            }
+
+            batch.Add(op);
+            if (op is UpsertMessagesBatchOp page && page.Messages.Count > RowBudget)
+            {
+                return;
+            }
+        }
+    }
+
+    private bool InBurst()
+    {
+        var last = Interlocked.Read(ref _lastBusinessCommitTimestamp);
+        if (last == 0)
+        {
+            return false;
+        }
+
+        return Stopwatch.GetTimestamp() - last < BurstGap.Ticks * Stopwatch.Frequency / TimeSpan.TicksPerSecond;
+    }
+
+    private static bool HitsBudget(List<ChatWriteOp> batch)
+    {
+        if (batch.Count == 0)
+        {
+            return false;
+        }
+
+        return batch.Count >= BatchMaxOps || EstimateRows(batch) >= RowBudget;
+    }
+
+    private async Task CommitTakenAsync(
+        List<ChatWriteOp> batch,
+        Guid? accountId,
+        CancellationToken cancellationToken)
+    {
+        foreach (var piece in SplitForCommit(batch))
+        {
+            var coalesced = CoalesceBatch(piece);
+            if (coalesced.Count == 0)
+            {
+                continue;
+            }
+
+            await CommitBusinessWithRetryAsync(coalesced, accountId, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// History pages may cross the row budget and are sliced. A full room snapshot that
+    /// deletes missing rows stays one transaction, even when it is large.
+    /// </summary>
+    private static List<List<ChatWriteOp>> SplitForCommit(List<ChatWriteOp> batch)
+    {
+        var result = new List<List<ChatWriteOp>>();
+        var current = new List<ChatWriteOp>();
+        var rows = 0;
+
+        void Flush()
+        {
+            if (current.Count == 0)
+            {
+                return;
+            }
+
+            result.Add(current);
+            current = new List<ChatWriteOp>();
+            rows = 0;
+        }
+
+        foreach (var op in batch)
+        {
+            if (op is UpsertRoomsBatchOp { RemoveMissing: true })
+            {
+                Flush();
+                result.Add([op]);
+                continue;
+            }
+
+            if (op is UpsertMessagesBatchOp page && page.Messages.Count > RowBudget)
+            {
+                Flush();
+                var remaining = page.Messages.Count;
+                foreach (var slice in page.Messages.Chunk(RowBudget))
+                {
+                    remaining -= slice.Length;
+                    result.Add([page with { Messages = slice, CompletesRepair = remaining == 0 ? page.CompletesRepair : null }]);
+                }
+
+                continue;
+            }
+
+            var opRows = Math.Max(1, EstimateRows([op]));
+            if (current.Count > 0 && (rows + opRows > RowBudget || current.Count >= BatchMaxOps))
+            {
+                Flush();
+            }
+
+            current.Add(op);
+            rows += opRows;
+        }
+
+        Flush();
+        return result;
+    }
+
+    private async Task CommitBusinessWithRetryAsync(
+        List<ChatWriteOp> batch,
+        Guid? accountId,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var rows = await ProcessBatchAsync(batch, accountId, cancellationToken).ConfigureAwait(false);
+                Interlocked.Increment(ref _batchesSucceeded);
+                Interlocked.Exchange(ref _lastBusinessCommitTimestamp, Stopwatch.GetTimestamp());
+                RecordCommit(batch, rows);
+                ConfirmRepairs(batch, accountId);
+                FinishCommits(batch, committed: true);
+                return;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                FinishCommits(batch, committed: false);
+                throw;
+            }
+            catch (Exception ex) when (IsSqliteBusy(ex)
+                                       && attempt < BusyRetryLimit
+                                       && !cancellationToken.IsCancellationRequested)
+            {
+                Debug.WriteLine($"[ChatWritePump] SQLite busy, retry {attempt + 1}/{BusyRetryLimit}: {ex.Message}");
+                await Task.Delay(TimeSpan.FromMilliseconds(20 * (attempt + 1)), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Interlocked.Increment(ref _batchesFailed);
+                RecordSyncRepair(batch, accountId);
+                FinishCommits(batch, committed: false);
+
+                Debug.WriteLine($"[ChatWritePump] Batch failed: {ex}");
+                return;
+            }
+        }
+    }
+
+    /// <returns>True when another cleanup slice should run.</returns>
+    private async Task<bool> CleanupOneSliceWithRetryAsync(Guid? accountId, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await RunCleanupSliceAsync(_cleanup, accountId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (IsSqliteBusy(ex)
+                                       && attempt < BusyRetryLimit
+                                       && !cancellationToken.IsCancellationRequested)
+            {
+                Debug.WriteLine($"[ChatWritePump] Cleanup busy, retry {attempt + 1}/{BusyRetryLimit}: {ex.Message}");
+                await Task.Delay(TimeSpan.FromMilliseconds(20 * (attempt + 1)), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Interlocked.Increment(ref _cleanupFailed);
+                if (IsSqliteBusy(ex) && accountId is { } id && id != Guid.Empty)
+                {
+                    RecordRepairTarget(id, Guid.Empty);
+                }
+
+                _cleanup.Reset();
+                Debug.WriteLine($"[ChatWritePump] Cleanup failed: {ex.Message}");
+                return false;
+            }
         }
     }
 
@@ -309,7 +709,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
     /// Collapse idempotent updates before touching SQLite. Ordering-sensitive operations
     /// (delete versus upsert, page replacement, eviction) deliberately remain in place.
     /// </summary>
-    private static List<ChatWriteOp> CoalesceBatch(List<ChatWriteOp> batch)
+    internal static List<ChatWriteOp> CoalesceBatch(List<ChatWriteOp> batch)
     {
         if (batch.Count < 2)
         {
@@ -318,40 +718,21 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 
         var keep = new bool[batch.Count];
         Array.Fill(keep, true);
-        var messageUpdates = new HashSet<(Guid RoomId, string Key, int Barrier)>();
-        var messageBarriers = new Dictionary<(Guid RoomId, string Key), int>();
-        var roomReads = new Dictionary<Guid, int>();
+        var roomReads = new Dictionary<(Guid AccountId, Guid RoomId), int>();
         var roomDeletes = new HashSet<Guid>();
 
         for (var i = batch.Count - 1; i >= 0; i--)
         {
             switch (batch[i])
             {
-                case UpsertMessageOp upsert:
+                case UpdateRoomReadOp read when read.UnreadCountIsAbsolute && read.RoomId != Guid.Empty:
                 {
-                    var roomId = upsert.RoomId != Guid.Empty ? upsert.RoomId : upsert.Message.ChatRoomId;
-                    var key = upsert.Message.Id != Guid.Empty
-                        ? "m:" + upsert.Message.Id.ToString("N")
-                        : !string.IsNullOrWhiteSpace(upsert.Message.ClientMessageId)
-                            ? "c:" + upsert.Message.ClientMessageId
-                            : null;
-                    var identity = (roomId, key!);
-                    var barrier = key is not null && messageBarriers.TryGetValue(identity, out var value)
-                        ? value
-                        : 0;
-                    if (roomId != Guid.Empty && key is not null
-                        && !messageUpdates.Add((roomId, key, barrier)))
+                    var readKey = (read.AccountId, read.RoomId);
+                    if (roomReads.TryGetValue(readKey, out var laterIndex)
+                        && batch[laterIndex] is UpdateRoomReadOp later
+                        && later.UnreadCountIsAbsolute
+                        && later.AccountId == read.AccountId)
                     {
-                        keep[i] = false;
-                    }
-
-                    break;
-                }
-                case UpdateRoomReadOp read when read.RoomId != Guid.Empty:
-                    if (roomReads.TryGetValue(read.RoomId, out var laterIndex)
-                        && batch[laterIndex] is UpdateRoomReadOp later)
-                    {
-                        // The newest unread count wins, while the read cursor is monotonic.
                         batch[laterIndex] = later with
                         {
                             LastReadSequence = Math.Max(read.LastReadSequence, later.LastReadSequence),
@@ -360,35 +741,46 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                     }
                     else
                     {
-                        roomReads[read.RoomId] = i;
-                    }
-
-                    break;
-                case DeleteRoomListOp deleteRoom when deleteRoom.RoomId != Guid.Empty:
-                    if (!roomDeletes.Add(deleteRoom.RoomId)) keep[i] = false;
-                    break;
-                case DeleteMessageOp deleteMessage when deleteMessage.RoomId != Guid.Empty:
-                {
-                    // A delete is an ordering barrier. In reverse, incrementing the generation
-                    // makes an upsert before the delete distinct from an upsert after it.
-                    if (deleteMessage.MessageId != Guid.Empty)
-                    {
-                        IncrementMessageBarrier(
-                            messageBarriers,
-                            deleteMessage.RoomId,
-                            "m:" + deleteMessage.MessageId.ToString("N"));
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(deleteMessage.ClientMessageId))
-                    {
-                        IncrementMessageBarrier(
-                            messageBarriers,
-                            deleteMessage.RoomId,
-                            "c:" + deleteMessage.ClientMessageId);
+                        roomReads[readKey] = i;
                     }
 
                     break;
                 }
+                case DeleteRoomListOp deleteRoom when deleteRoom.RoomId != Guid.Empty:
+                    roomReads.Remove((batch[i].AccountId, deleteRoom.RoomId));
+                    if (!roomDeletes.Add(deleteRoom.RoomId))
+                    {
+                        keep[i] = false;
+                    }
+
+                    break;
+                case DeleteRoomMessagesOp clear when clear.RoomId != Guid.Empty:
+                    roomReads.Remove((batch[i].AccountId, clear.RoomId));
+                    break;
+                case UpsertRoomOp room when room.Room.Id != Guid.Empty:
+                    roomReads.Remove((batch[i].AccountId, room.Room.Id));
+                    roomDeletes.Remove(room.Room.Id);
+                    break;
+                case UpsertRoomsBatchOp rooms:
+                    if (rooms.RemoveMissing)
+                    {
+                        roomReads.Clear();
+                        roomDeletes.Clear();
+                        break;
+                    }
+
+                    foreach (var (room, _) in rooms.Rooms)
+                    {
+                        if (room.Id == Guid.Empty)
+                        {
+                            continue;
+                        }
+
+                        roomReads.Remove((batch[i].AccountId, room.Id));
+                        roomDeletes.Remove(room.Id);
+                    }
+
+                    break;
             }
         }
 
@@ -401,23 +793,30 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         return result;
     }
 
-    private static void IncrementMessageBarrier(
-        Dictionary<(Guid RoomId, string Key), int> barriers,
-        Guid roomId,
-        string key)
-    {
-        var identity = (roomId, key);
-        barriers[identity] = barriers.TryGetValue(identity, out var current)
-            ? current + 1
-            : 1;
-    }
-
-    private async Task ProcessBatchAsync(List<ChatWriteOp> batch, Guid? accountId, CancellationToken cancellationToken)
+    private async Task<int> ProcessBatchAsync(List<ChatWriteOp> batch, Guid? accountId, CancellationToken cancellationToken)
     {
         if (accountId is null || _dbFactory.BoundAccountId != accountId)
         {
             Interlocked.Add(ref _droppedTotal, batch.Count);
             throw new InvalidOperationException("No account database is bound.");
+        }
+
+        var writeOps = new List<ChatWriteOp>(batch.Count);
+        foreach (var op in batch)
+        {
+            if (op.AccountId != Guid.Empty && op.AccountId != accountId)
+            {
+                Interlocked.Increment(ref _droppedTotal);
+                Debug.WriteLine($"[ChatWritePump] Skipped {op.GetType().Name} for account {op.AccountId}.");
+                continue;
+            }
+
+            writeOps.Add(op);
+        }
+
+        if (writeOps.Count == 0)
+        {
+            return 0;
         }
 
         try
@@ -426,31 +825,37 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         }
         catch
         {
-            Interlocked.Add(ref _droppedTotal, batch.Count);
+            Interlocked.Add(ref _droppedTotal, writeOps.Count);
             throw;
         }
 
         await using var db = _dbFactory.CreateDbContext(accountId.Value);
-        var runFullEviction = batch.Any(static op => op is RunFullEvictionOp);
-        var writeOps = batch.Where(static op => op is not RunFullEvictionOp).ToList();
-
-        if (writeOps.Count > 0)
+        await using var transaction = await db.Database
+            .BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+        try
         {
-            await using var transaction = await db.Database
-                .BeginTransactionAsync(cancellationToken)
-                .ConfigureAwait(false);
             await PrefetchBatchRowsAsync(db, writeOps, cancellationToken).ConfigureAwait(false);
 
+            MessageBatchIndex? messageIndex = null;
             foreach (var op in writeOps)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 switch (op)
                 {
                     case UpsertMessageOp upsert:
-                        UpsertOne(db, upsert.RoomId, upsert.Message, upsert.Source);
-                        if (upsert.RoomId != Guid.Empty)
+                        var applied = UpsertOne(db, messageIndex ??= new MessageBatchIndex(db), upsert.RoomId, upsert.Message, upsert.Source);
+                        if (upsert.RoomId != Guid.Empty && applied is { Id: var id } && id != Guid.Empty)
                         {
-                            UpdateRoomPreviewIfNewer(db, upsert.RoomId, upsert.Message);
+                            if (applied.DeletedAt is null)
+                            {
+                                UpdateRoomPreviewIfNewer(db, upsert.RoomId, applied);
+                            }
+                            else if (db.Rooms.Local.FirstOrDefault(row => row.RoomId == upsert.RoomId) is { } room
+                                && room.LastMessageId == applied.Id)
+                            {
+                                ChatRoomMapper.ApplyLastMessage(room, applied);
+                            }
                         }
 
                         break;
@@ -458,16 +863,18 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                     case UpsertMessagesBatchOp page:
                         foreach (var msg in page.Messages)
                         {
-                            UpsertOne(db, page.RoomId, msg, page.Source);
+                            UpsertOne(db, messageIndex ??= new MessageBatchIndex(db), page.RoomId, msg, page.Source);
                         }
 
                         break;
 
                     case DeleteMessageOp del:
                         await DeleteMessageAsync(db, del, cancellationToken).ConfigureAwait(false);
+                        messageIndex = null;
                         break;
 
                     case DeleteRoomMessagesOp delRoom:
+                        messageIndex = null;
                         DetachTrackedRoomMessages(db, delRoom.RoomId);
                         await db.Messages
                             .Where(m => m.RoomId == delRoom.RoomId)
@@ -503,16 +910,235 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return EstimateRows(writeOps);
+        }
+        catch
+        {
+            await RollbackQuietlyAsync(transaction).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <returns>True when another slice remains. The job advances only after the slice succeeds.</returns>
+    private async Task<bool> RunCleanupSliceAsync(
+        CleanupJob job,
+        Guid? accountId,
+        CancellationToken cancellationToken)
+    {
+        if (job.Finished)
+        {
+            return false;
         }
 
-        // Retention is deliberately outside every real-time write transaction. The
-        // maintenance marker is queued once per account bind and runs as a cold task.
-        if (runFullEviction)
+        if (accountId is null || _dbFactory.BoundAccountId != accountId)
         {
-            db.ChangeTracker.Clear();
-            await EvictAllRoomsAsync(db, cancellationToken).ConfigureAwait(false);
-            await EvictByFileSizeIfNeededAsync(db, cancellationToken).ConfigureAwait(false);
+            job.Reset();
+            return false;
         }
+
+        await _dbFactory.WaitUntilReadyAsync(cancellationToken).ConfigureAwait(false);
+        await using var db = _dbFactory.CreateDbContext(accountId.Value);
+
+        if (!job.RoomsLoaded)
+        {
+            job.Rooms = await db.Messages
+                .AsNoTracking()
+                .Select(m => m.RoomId)
+                .Distinct()
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            job.RoomsLoaded = true;
+            job.Index = 0;
+            job.AgeDone = false;
+            return true;
+        }
+
+        if (!job.InFileSize)
+        {
+            if (job.Index >= job.Rooms.Count)
+            {
+                job.InFileSize = true;
+                return true;
+            }
+
+            var roomId = job.Rooms[job.Index];
+            if (!job.AgeDone)
+            {
+                var deleted = await DeleteAgedSliceAsync(db, roomId, cancellationToken).ConfigureAwait(false);
+                if (deleted < EvictionDeleteBatch)
+                {
+                    job.AgeDone = true;
+                }
+
+                return true;
+            }
+
+            var trimmed = await DeleteCountSliceAsync(db, roomId, cancellationToken).ConfigureAwait(false);
+            if (trimmed < EvictionDeleteBatch)
+            {
+                job.Index++;
+                job.AgeDone = false;
+            }
+
+            return true;
+        }
+
+        if (!await ExceedsSoftCapAsync(db, cancellationToken).ConfigureAwait(false))
+        {
+            job.Finished = true;
+            return false;
+        }
+
+        var dropped = await DeleteGlobalAgeSliceAsync(db, cancellationToken).ConfigureAwait(false);
+        if (dropped < EvictionDeleteBatch)
+        {
+            job.Finished = true;
+            return false;
+        }
+
+        return true;
+    }
+
+    private static async Task<bool> ExceedsSoftCapAsync(SolarWinDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var connection = db.Database.GetDbConnection();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT (p.page_count - f.freelist_count) * s.page_size
+                FROM pragma_page_count() p, pragma_freelist_count() f, pragma_page_size() s;
+                """;
+            var liveBytes = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
+            if (liveBytes > SoftDbMaxBytes)
+            {
+                return true;
+            }
+
+            if (!File.Exists(connection.DataSource + "-wal"))
+            {
+                return false;
+            }
+
+            command.CommandText = "PRAGMA wal_checkpoint(PASSIVE);";
+            await using var checkpoint = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await checkpoint.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            // Count only frames still needed by the WAL. A checkpointed WAL can keep
+            // its allocated file size and reuse those frames on the next write.
+            var frames = Math.Max(0, checkpoint.GetInt64(1) - checkpoint.GetInt64(2));
+            await checkpoint.DisposeAsync().ConfigureAwait(false);
+            command.CommandText = "PRAGMA page_size;";
+            var pageSize = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
+            return liveBytes + frames * pageSize > SoftDbMaxBytes;
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<int> DeleteAgedSliceAsync(
+        SolarWinDbContext db,
+        Guid roomId,
+        CancellationToken cancellationToken)
+    {
+        var cutoff = DateTimeOffset.UtcNow - MaxMessageAge;
+        var cutoffText = cutoff.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        var oldIds = await db.Messages
+            .FromSqlInterpolated($"""
+                SELECT * FROM chat_messages
+                WHERE RoomId = {roomId.ToString("D").ToUpperInvariant()}
+                  AND julianday(COALESCE(CreatedAt, SyncedAt)) < julianday({cutoffText})
+                """)
+            .AsNoTracking()
+            .OrderBy(m => m.RoomSequence)
+            .ThenBy(m => m.MessageId)
+            .Select(m => m.RowId)
+            .Take(EvictionDeleteBatch)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (oldIds.Count == 0)
+        {
+            return 0;
+        }
+
+        DetachTrackedMessages(db, oldIds);
+        await db.Messages
+            .Where(m => oldIds.Contains(m.RowId))
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return oldIds.Count;
+    }
+
+    private static async Task<int> DeleteCountSliceAsync(
+        SolarWinDbContext db,
+        Guid roomId,
+        CancellationToken cancellationToken)
+    {
+        var total = await db.Messages.CountAsync(m => m.RoomId == roomId, cancellationToken)
+            .ConfigureAwait(false);
+        var excess = total - MaxMessagesPerRoom;
+        if (excess <= 0)
+        {
+            return 0;
+        }
+
+        var take = Math.Min(excess, EvictionDeleteBatch);
+        var oldest = await db.Messages
+            .AsNoTracking()
+            .Where(m => m.RoomId == roomId)
+            .OrderBy(m => m.RoomSequence)
+            .ThenBy(m => m.MessageId)
+            .Select(m => m.RowId)
+            .Take(take)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (oldest.Count == 0)
+        {
+            return 0;
+        }
+
+        DetachTrackedMessages(db, oldest);
+        await db.Messages
+            .Where(m => oldest.Contains(m.RowId))
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return oldest.Count;
+    }
+
+    private static async Task<int> DeleteGlobalAgeSliceAsync(
+        SolarWinDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var cutoff = DateTimeOffset.UtcNow - MaxMessageAge;
+        var cutoffText = cutoff.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        var oldIds = await db.Messages
+            .FromSqlInterpolated($"""
+                SELECT * FROM chat_messages
+                WHERE julianday(COALESCE(CreatedAt, SyncedAt)) < julianday({cutoffText})
+                """)
+            .AsNoTracking()
+            .OrderBy(m => m.RoomSequence)
+            .Select(m => m.RowId)
+            .Take(EvictionDeleteBatch)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (oldIds.Count == 0)
+        {
+            return 0;
+        }
+
+        DetachTrackedMessages(db, oldIds);
+        await db.Messages
+            .Where(m => oldIds.Contains(m.RowId))
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return oldIds.Count;
     }
 
     private static async Task PrefetchBatchRowsAsync(
@@ -521,15 +1147,43 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         CancellationToken cancellationToken)
     {
         var roomIds = new HashSet<Guid>();
-        var messageIds = new HashSet<Guid>();
-        var clientIds = new HashSet<string>(StringComparer.Ordinal);
+        var messagesByRoom = new Dictionary<Guid, HashSet<Guid>>();
+        var clientsByRoom = new Dictionary<Guid, HashSet<string>>();
+
+        void AddMessageIdentity(Guid roomId, Guid messageId, string? clientMessageId)
+        {
+            // Upsert and delete both no-op when the room id is missing, so there is nothing to prefetch.
+            if (roomId == Guid.Empty)
+            {
+                return;
+            }
+
+            roomIds.Add(roomId);
+            if (messageId != Guid.Empty)
+            {
+                if (!messagesByRoom.TryGetValue(roomId, out var ids))
+                {
+                    messagesByRoom[roomId] = ids = [];
+                }
+
+                ids.Add(messageId);
+            }
+
+            if (!string.IsNullOrWhiteSpace(clientMessageId))
+            {
+                if (!clientsByRoom.TryGetValue(roomId, out var ids))
+                {
+                    clientsByRoom[roomId] = ids = new HashSet<string>(StringComparer.Ordinal);
+                }
+
+                ids.Add(clientMessageId);
+            }
+        }
 
         void AddMessage(Guid requestedRoomId, SnChatMessage message)
         {
             var roomId = requestedRoomId != Guid.Empty ? requestedRoomId : message.ChatRoomId;
-            if (roomId != Guid.Empty) roomIds.Add(roomId);
-            if (message.Id != Guid.Empty) messageIds.Add(message.Id);
-            if (!string.IsNullOrWhiteSpace(message.ClientMessageId)) clientIds.Add(message.ClientMessageId);
+            AddMessageIdentity(roomId, message.Id, message.ClientMessageId);
         }
 
         foreach (var op in batch)
@@ -548,15 +1202,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                         roomIds.Add(delete.RoomId);
                     }
 
-                    if (delete.MessageId != Guid.Empty)
-                    {
-                        messageIds.Add(delete.MessageId);
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(delete.ClientMessageId))
-                    {
-                        clientIds.Add(delete.ClientMessageId);
-                    }
+                    AddMessageIdentity(delete.RoomId, delete.MessageId, delete.ClientMessageId);
 
                     break;
                 case UpsertRoomOp room when room.Room.Id != Guid.Empty:
@@ -582,19 +1228,35 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                 .LoadAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        foreach (var chunk in messageIds.Chunk(400))
+        foreach (var (roomId, ids) in messagesByRoom)
         {
-            await db.Messages
-                .Where(m => chunk.Contains(m.MessageId))
-                .LoadAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var chunk in ids.Chunk(400))
+            {
+                var idChunk = chunk;
+                var scopedRoomId = roomId;
+                await db.Messages
+                    .Where(message => message.RoomId == scopedRoomId
+                                      && message.MessageId != Guid.Empty
+                                      && idChunk.Contains(message.MessageId))
+                    .LoadAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
 
-        foreach (var chunk in clientIds.Chunk(400))
+        foreach (var (roomId, ids) in clientsByRoom)
         {
-            await db.Messages
-                .Where(m => m.ClientMessageId != null
-                            && chunk.Contains(m.ClientMessageId))
-                .LoadAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var chunk in ids.Chunk(400))
+            {
+                var idChunk = chunk;
+                var scopedRoomId = roomId;
+                await db.Messages
+                    .Where(message => message.RoomId == scopedRoomId
+                                      && message.ClientMessageId != null
+                                      && message.ClientMessageId != ""
+                                      && idChunk.Contains(message.ClientMessageId))
+                    .LoadAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
     }
 
@@ -754,22 +1416,37 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             return;
         }
 
+        var previousSequence = row.LastMessageSequence ?? 0;
+        var previousActivity = row.LastActivity;
+        var previousUnread = row.UnreadCount;
+        var readThrough = row.LastReadSequence;
+        var incomingSeq = op.MessageSequence > 0
+            ? op.MessageSequence
+            : op.LastMessage?.RoomSequence ?? 0;
+        var changedAt = op.ChangedAt ?? (op.LastMessage is null ? null : op.LastActivity);
+        if (op.LastMessage is not null
+            && op.LastMessage.RoomSequence > 0
+            && previousSequence > 0
+            && op.LastMessage.RoomSequence < previousSequence)
+        {
+            return;
+        }
+
+        if (op.UnreadCount is { } unread)
+        {
+            var raisesUnread = unread > previousUnread;
+            var coveredByRead = incomingSeq > 0 && incomingSeq <= readThrough;
+            var olderChange = changedAt is { } at
+                && previousActivity >= at
+                && incomingSeq <= previousSequence;
+            if (!(raisesUnread && (coveredByRead || olderChange)))
+            {
+                row.UnreadCount = Math.Max(0, unread);
+            }
+        }
+
         if (op.LastMessage is not null)
         {
-            // Explicit summary/socket path: still ignore strictly older sequences when known.
-            if (op.LastMessage.RoomSequence > 0
-                && row.LastMessageSequence is { } curSeq
-                && op.LastMessage.RoomSequence < curSeq)
-            {
-                if (op.UnreadCount is { } unreadOnly)
-                {
-                    row.UnreadCount = Math.Max(0, unreadOnly);
-                    row.SyncedAt = DateTimeOffset.UtcNow;
-                }
-
-                return;
-            }
-
             ChatRoomMapper.ApplyLastMessage(row, op.LastMessage);
         }
 
@@ -778,55 +1455,89 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             row.LastActivity = act;
         }
 
-        if (op.UnreadCount is { } unread)
-        {
-            row.UnreadCount = Math.Max(0, unread);
-        }
-
         row.SyncedAt = DateTimeOffset.UtcNow;
     }
 
-    private static void UpsertOne(
+    private static SnChatMessage? UpsertOne(
         SolarWinDbContext db,
+        MessageBatchIndex index,
         Guid roomId,
         SnChatMessage message,
         ChatMessageSource source)
     {
-        if (message is null)
+        if (message is null || message.Id == Guid.Empty && string.IsNullOrWhiteSpace(message.ClientMessageId))
         {
-            return;
+            return null;
         }
 
         var effectiveRoom = roomId != Guid.Empty ? roomId : message.ChatRoomId;
         if (effectiveRoom == Guid.Empty)
         {
-            return;
+            return null;
         }
 
-        // Prefer change-tracker (same batch may Add then re-upsert before SaveChanges).
-        ChatMessageEntity? existing = null;
-
-        if (message.Id != Guid.Empty)
-        {
-            existing = db.Messages.Local.FirstOrDefault(
-                m => m.RoomId == effectiveRoom && m.MessageId == message.Id);
-        }
-
-        if (existing is null && !string.IsNullOrWhiteSpace(message.ClientMessageId))
-        {
-            var clientId = message.ClientMessageId;
-            existing = db.Messages.Local.FirstOrDefault(
-                m => m.RoomId == effectiveRoom
-                     && string.Equals(m.ClientMessageId, clientId, StringComparison.Ordinal));
-        }
-
+        var existing = index.Find(effectiveRoom, message);
         if (existing is null)
         {
-            db.Messages.Add(ChatMessageMapper.ToEntity(message, effectiveRoom, source));
+            if (message.DeletedAt is { } deleted)
+            {
+                message = ChatMessageMapper.RetractedMessage(message, deleted);
+            }
+
+            var row = ChatMessageMapper.ToEntity(message, effectiveRoom, source);
+            db.Messages.Add(row);
+            index.Add(row);
+            return message;
         }
-        else
+
+        var previous = ChatMessageMapper.ToDto(existing);
+        var merged = ChatMessageMapper.MergeExistingMessage(previous, message, source);
+        if (ReferenceEquals(previous, merged))
         {
-            ChatMessageMapper.UpdateEntity(existing, message, effectiveRoom, source);
+            return null;
+        }
+
+        index.Remove(existing);
+        ChatMessageMapper.UpdateEntity(existing, merged, effectiveRoom, source);
+        index.Add(existing);
+        return merged;
+    }
+
+    private sealed class MessageBatchIndex
+    {
+        private readonly Dictionary<(Guid Room, Guid Message), ChatMessageEntity> _messages = [];
+        private readonly Dictionary<(Guid Room, string Client), ChatMessageEntity> _clients = [];
+
+        public MessageBatchIndex(SolarWinDbContext db)
+        {
+            foreach (var row in db.Messages.Local)
+            {
+                Add(row);
+            }
+        }
+
+        public ChatMessageEntity? Find(Guid roomId, SnChatMessage message)
+        {
+            if (message.Id != Guid.Empty && _messages.TryGetValue((roomId, message.Id), out var row))
+            {
+                return row;
+            }
+
+            return !string.IsNullOrWhiteSpace(message.ClientMessageId)
+                ? _clients.GetValueOrDefault((roomId, message.ClientMessageId))
+                : null;
+        }
+
+        public void Add(ChatMessageEntity row)
+        {
+            if (row.MessageId != Guid.Empty) _messages[(row.RoomId, row.MessageId)] = row;
+            if (!string.IsNullOrWhiteSpace(row.ClientMessageId)) _clients[(row.RoomId, row.ClientMessageId)] = row;
+        }
+
+        public void Remove(ChatMessageEntity row)
+        {
+            if (row.MessageId != Guid.Empty) _messages.Remove((row.RoomId, row.MessageId));
+            if (!string.IsNullOrWhiteSpace(row.ClientMessageId)) _clients.Remove((row.RoomId, row.ClientMessageId));
         }
     }
 
@@ -844,7 +1555,9 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         {
             DetachTrackedMessages(db, del.RoomId, del.MessageId, clientMessageId: null);
             await db.Messages
-                .Where(m => m.RoomId == del.RoomId && m.MessageId == del.MessageId)
+                .Where(m => m.RoomId == del.RoomId
+                            && m.MessageId != Guid.Empty
+                            && m.MessageId == del.MessageId)
                 .ExecuteDeleteAsync(cancellationToken)
                 .ConfigureAwait(false);
             return;
@@ -925,151 +1638,469 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         }
     }
 
-    private static async Task EvictRoomAsync(
-        SolarWinDbContext db,
-        Guid roomId,
-        CancellationToken cancellationToken)
+    private void NoteEnqueued(long timestamp)
     {
-        if (roomId == Guid.Empty)
+        Interlocked.Increment(ref _enqueuedTotal);
+        if (timestamp <= 0)
         {
             return;
         }
 
-        var cutoff = DateTimeOffset.UtcNow - MaxMessageAge;
-        var cutoffText = cutoff.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
-
-        // Age: delete oldest-by-sequence in batches.
-        while (true)
+        lock (_metricsGate)
         {
-            var oldIds = await db.Messages
-                .FromSqlInterpolated($"""
-                    SELECT * FROM chat_messages
-                    WHERE RoomId = {roomId.ToString("D").ToUpperInvariant()}
-                      AND julianday(COALESCE(CreatedAt, SyncedAt)) < julianday({cutoffText})
-                    """)
-                .AsNoTracking()
-                .OrderBy(m => m.RoomSequence)
-                .ThenBy(m => m.MessageId)
-                .Select(m => m.RowId)
-                .Take(EvictionDeleteBatch)
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-            if (oldIds.Count == 0)
+            if (_firstEnqueueTimestamp == 0)
             {
-                break;
+                _firstEnqueueTimestamp = timestamp;
             }
-
-            DetachTrackedMessages(db, oldIds);
-            await db.Messages
-                .Where(m => oldIds.Contains(m.RowId))
-                .ExecuteDeleteAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-            if (oldIds.Count < EvictionDeleteBatch)
-            {
-                break;
-            }
-        }
-
-        // Count cap: keep newest MaxMessagesPerRoom by RoomSequence.
-        var total = await db.Messages.CountAsync(m => m.RoomId == roomId, cancellationToken)
-            .ConfigureAwait(false);
-        var excess = total - MaxMessagesPerRoom;
-        while (excess > 0)
-        {
-            var take = Math.Min(excess, EvictionDeleteBatch);
-            var oldest = await db.Messages
-                .AsNoTracking()
-                .Where(m => m.RoomId == roomId)
-                .OrderBy(m => m.RoomSequence)
-                .ThenBy(m => m.MessageId)
-                .Select(m => m.RowId)
-                .Take(take)
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-            if (oldest.Count == 0)
-            {
-                break;
-            }
-
-            DetachTrackedMessages(db, oldest);
-            await db.Messages
-                .Where(m => oldest.Contains(m.RowId))
-                .ExecuteDeleteAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-            excess -= oldest.Count;
         }
     }
 
-    private static async Task EvictAllRoomsAsync(SolarWinDbContext db, CancellationToken cancellationToken)
+    private void RecordBackpressure(long ticks)
     {
-        var roomIds = await db.Messages
-            .AsNoTracking()
-            .Select(m => m.RoomId)
-            .Distinct()
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        foreach (var roomId in roomIds)
-        {
-            await EvictRoomAsync(db, roomId, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private async Task EvictByFileSizeIfNeededAsync(SolarWinDbContext db, CancellationToken cancellationToken)
-    {
-        var path = _dbFactory.BoundDatabasePath;
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        if (ticks <= 0)
         {
             return;
         }
 
-        long length;
+        lock (_metricsGate)
+        {
+            _backpressureTicks[_backpressureCursor] = ticks;
+            _backpressureCursor = (_backpressureCursor + 1) % MetricsCapacity;
+            if (_backpressureCount < MetricsCapacity)
+            {
+                _backpressureCount++;
+            }
+        }
+    }
+
+    private void RecordCommit(IReadOnlyList<ChatWriteOp> batch, int rows)
+    {
+        var now = Stopwatch.GetTimestamp();
+        lock (_metricsGate)
+        {
+            _rowsWritten += rows;
+            _lastCommitTimestamp = now;
+            foreach (var op in batch)
+            {
+                if (op.EnqueuedAtTimestamp <= 0)
+                {
+                    continue;
+                }
+
+                _commitLatencyTicks[_commitLatencyCursor] = now - op.EnqueuedAtTimestamp;
+                _commitLatencyCursor = (_commitLatencyCursor + 1) % MetricsCapacity;
+                if (_commitLatencyCount < MetricsCapacity)
+                {
+                    _commitLatencyCount++;
+                }
+            }
+        }
+    }
+
+    private void RecordSyncRepair(IReadOnlyList<ChatWriteOp> batch, Guid? accountId)
+    {
+        var recorded = 0;
+        foreach (var op in batch)
+        {
+            var account = op.AccountId != Guid.Empty ? op.AccountId : accountId ?? Guid.Empty;
+            if (account == Guid.Empty)
+            {
+                continue;
+            }
+
+            var rooms = 0;
+            foreach (var roomId in EnumerateRooms(op))
+            {
+                if (op is UpsertMessageOp { Message.DeletedAt: { } deletedAt } retraction)
+                {
+                    RecordRepairTarget(account, roomId, retraction.Message.Id, deletedAt);
+                }
+                else
+                {
+                    RecordRepairTarget(account, roomId);
+                }
+
+                rooms++;
+                recorded++;
+            }
+
+            if (rooms == 0)
+            {
+                RecordRepairTarget(account, Guid.Empty);
+                recorded++;
+            }
+        }
+
+        if (recorded == 0 && accountId is { } fallback && fallback != Guid.Empty)
+        {
+            RecordRepairTarget(fallback, Guid.Empty);
+            recorded++;
+        }
+
+        if (recorded > 0)
+        {
+            Debug.WriteLine($"[ChatWritePump] Recorded {recorded} sync repair target(s) after a SQLite write failure.");
+        }
+    }
+
+    private void RecordRepairTarget(Guid accountId, Guid roomId, Guid messageId = default, DateTimeOffset? deletedAt = null)
+    {
+        lock (_repairGate)
+        {
+            var key = (accountId, roomId);
+            var retractions = _pendingRepairs.GetValueOrDefault(key).Retractions;
+            if (messageId != Guid.Empty && deletedAt is { } time)
+            {
+                var updated = retractions?.ToDictionary(pair => pair.Key, pair => pair.Value) ?? [];
+                updated[messageId] = time;
+                retractions = updated;
+            }
+
+            _pendingRepairs[key] = new ChatSyncRepairTarget(accountId, roomId, ++_repairRevision)
+            {
+                Retractions = retractions,
+            };
+        }
+    }
+
+    private static void FinishCommits(IReadOnlyList<ChatWriteOp> batch, bool committed)
+    {
+        foreach (var op in batch)
+        {
+            op.CommitResult?.TrySetResult(committed);
+        }
+    }
+
+    private void ConfirmRepairs(IReadOnlyList<ChatWriteOp> batch, Guid? accountId)
+    {
+        lock (_repairGate)
+        {
+            foreach (var op in batch)
+            {
+                if (op.CompletesRepair is { } target && target.AccountId == accountId
+                    && _pendingRepairs.TryGetValue((target.AccountId, target.RoomId), out var current)
+                    && current == target)
+                {
+                    _pendingRepairs.Remove((target.AccountId, target.RoomId));
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<Guid> EnumerateRooms(ChatWriteOp op)
+    {
+        switch (op)
+        {
+            case UpsertMessageOp upsert:
+                var messageRoom = upsert.RoomId != Guid.Empty ? upsert.RoomId : upsert.Message.ChatRoomId;
+                if (messageRoom != Guid.Empty) yield return messageRoom;
+                break;
+            case UpsertMessagesBatchOp page when page.RoomId != Guid.Empty:
+                yield return page.RoomId;
+                break;
+            case DeleteMessageOp delete when delete.RoomId != Guid.Empty:
+                yield return delete.RoomId;
+                break;
+            case DeleteRoomMessagesOp deleteRoom when deleteRoom.RoomId != Guid.Empty:
+                yield return deleteRoom.RoomId;
+                break;
+            case UpsertRoomOp roomOp when roomOp.Room.Id != Guid.Empty:
+                yield return roomOp.Room.Id;
+                break;
+            case UpsertRoomsBatchOp { RemoveMissing: true }:
+                yield return Guid.Empty;
+                break;
+            case UpsertRoomsBatchOp rooms:
+                foreach (var (listedRoom, _) in rooms.Rooms)
+                {
+                    if (listedRoom.Id != Guid.Empty) yield return listedRoom.Id;
+                }
+
+                break;
+            case UpdateRoomReadOp read when read.RoomId != Guid.Empty:
+                yield return read.RoomId;
+                break;
+            case UpdateRoomPreviewOp preview when preview.RoomId != Guid.Empty:
+                yield return preview.RoomId;
+                break;
+            case DeleteRoomListOp list when list.RoomId != Guid.Empty:
+                yield return list.RoomId;
+                break;
+            case RunFullEvictionOp:
+                yield return Guid.Empty;
+                break;
+        }
+    }
+
+    private static int EstimateRows(IReadOnlyList<ChatWriteOp> batch)
+    {
+        var rows = 0;
+        foreach (var op in batch)
+        {
+            rows += op switch
+            {
+                UpsertMessageOp => 1,
+                UpsertMessagesBatchOp page => page.Messages.Count,
+                DeleteMessageOp => 1,
+                UpsertRoomOp => 1,
+                UpsertRoomsBatchOp rooms => rooms.Rooms.Count,
+                UpdateRoomReadOp => 1,
+                UpdateRoomPreviewOp => 1,
+                DeleteRoomListOp => 1,
+                DeleteRoomMessagesOp => 1,
+                _ => 0,
+            };
+        }
+
+        return rows;
+    }
+
+    private static bool IsSqliteBusy(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is SqliteException sqlite && sqlite.SqliteErrorCode is 5 or 6)
+            {
+                return true;
+            }
+
+            if (current is AggregateException aggregate && aggregate.InnerExceptions.Any(IsSqliteBusy))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static async Task RollbackQuietlyAsync(IDbContextTransaction transaction)
+    {
         try
         {
-            length = new FileInfo(path).Length;
+            await transaction.RollbackAsync().ConfigureAwait(false);
         }
-        catch
+        catch (Exception ex)
         {
-            return;
+            Debug.WriteLine($"[ChatWritePump] Rollback: {ex.Message}");
+        }
+    }
+
+    private static long[] CopyTicks(long[] ring, int count, int cursor)
+    {
+        if (count <= 0)
+        {
+            return [];
         }
 
-        if (length <= SoftDbMaxBytes)
+        var copy = new long[count];
+        var start = count < ring.Length ? 0 : cursor;
+        for (var i = 0; i < count; i++)
         {
-            return;
+            copy[i] = ring[(start + i) % ring.Length];
         }
 
-        // Another full pass (already ran room rules); if still huge, drop oldest globally in batches.
-        Debug.WriteLine($"[ChatWritePump] DB size {length} > {SoftDbMaxBytes}; extra global trim.");
-        var cutoff = DateTimeOffset.UtcNow - MaxMessageAge;
-        var cutoffText = cutoff.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
-        while (true)
-        {
-            var oldIds = await db.Messages
-                .FromSqlInterpolated($"""
-                    SELECT * FROM chat_messages
-                    WHERE julianday(COALESCE(CreatedAt, SyncedAt)) < julianday({cutoffText})
-                    """)
-                .AsNoTracking()
-                .OrderBy(m => m.RoomSequence)
-                .Select(m => m.RowId)
-                .Take(EvictionDeleteBatch)
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
+        Array.Sort(copy);
+        return copy;
+    }
 
-            if (oldIds.Count == 0)
+    private static TimeSpan Percentile(long[] sortedTicks, double percentile)
+    {
+        if (sortedTicks.Length == 0)
+        {
+            return TimeSpan.Zero;
+        }
+
+        var rank = (int)Math.Ceiling(percentile * sortedTicks.Length) - 1;
+        if (rank < 0)
+        {
+            rank = 0;
+        }
+
+        if (rank >= sortedTicks.Length)
+        {
+            rank = sortedTicks.Length - 1;
+        }
+
+        return TimeSpan.FromSeconds(sortedTicks[rank] / (double)Stopwatch.Frequency);
+    }
+
+    private sealed class CleanupJob
+    {
+        public bool RoomsLoaded { get; set; }
+
+        public List<Guid> Rooms { get; set; } = [];
+
+        public int Index { get; set; }
+
+        public bool AgeDone { get; set; }
+
+        public bool InFileSize { get; set; }
+
+        public bool Finished { get; set; }
+
+        public void Reset()
+        {
+            RoomsLoaded = false;
+            Rooms = [];
+            Index = 0;
+            AgeDone = false;
+            InFileSize = false;
+            Finished = false;
+        }
+    }
+
+    /// <summary>
+    /// One bounded channel and one consumer, bound to a single account and generation.
+    /// Closing it rejects later enqueues so they cannot land in the next account.
+    /// </summary>
+    private sealed class AccountWriter : IChatAccountWriter
+    {
+        private readonly ChatWritePump _pump;
+        private readonly Channel<ChatWriteOp> _channel;
+        private readonly SemaphoreSlim _admit = new(1, 1);
+        private int _closed;
+
+        public AccountWriter(ChatWritePump pump, Guid accountId, long generation)
+        {
+            _pump = pump;
+            AccountId = accountId;
+            Generation = generation;
+            _channel = Channel.CreateBounded<ChatWriteOp>(new BoundedChannelOptions(QueueCapacity)
             {
-                break;
+                SingleReader = true,
+                SingleWriter = false,
+                AllowSynchronousContinuations = false,
+                FullMode = BoundedChannelFullMode.Wait,
+            });
+        }
+
+        public Guid AccountId { get; }
+
+        public long Generation { get; }
+
+        public bool IsClosed => Volatile.Read(ref _closed) != 0;
+
+        public int Depth => _channel.Reader.Count;
+
+        public ChannelReader<ChatWriteOp> Reader => _channel.Reader;
+
+        public ValueTask EnqueueAsync(ChatWriteOp op, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(op);
+            if (IsClosed)
+            {
+                _pump.CountDropped(op);
+                return ValueTask.CompletedTask;
             }
 
-            DetachTrackedMessages(db, oldIds);
-            await db.Messages
-                .Where(m => oldIds.Contains(m.RowId))
-                .ExecuteDeleteAsync(cancellationToken)
-                .ConfigureAwait(false);
+            // Fast path keeps the caller synchronous while a slot is free.
+            // A full queue keeps this admit lock until WriteAsync enters, so a later
+            // op cannot pass a delete that is already waiting.
+            if (!_admit.Wait(0, cancellationToken))
+            {
+                return EnqueueSlowAsync(op, cancellationToken);
+            }
+
+            if (IsClosed)
+            {
+                _pump.CountDropped(op);
+                _admit.Release();
+                return ValueTask.CompletedTask;
+            }
+
+            if (TryWrite(op))
+            {
+                _admit.Release();
+                return ValueTask.CompletedTask;
+            }
+
+            return WriteWhileHoldingAdmitAsync(op, cancellationToken);
         }
+
+        public void StopAccepting() => Volatile.Write(ref _closed, 1);
+
+        public async Task CloseAfterInFlightAsync()
+        {
+            await _admit.WaitAsync().ConfigureAwait(false);
+            _channel.Writer.TryComplete();
+            _admit.Release();
+        }
+
+        private bool TryWrite(ChatWriteOp op)
+        {
+            var requested = Stopwatch.GetTimestamp();
+            var stamped = op with
+            {
+                AccountId = AccountId,
+                EnqueuedAtTimestamp = requested,
+            };
+            if (!_channel.Writer.TryWrite(stamped))
+            {
+                return false;
+            }
+
+            _pump.NoteEnqueued(requested);
+            return true;
+        }
+
+        private async ValueTask EnqueueSlowAsync(ChatWriteOp op, CancellationToken cancellationToken)
+        {
+            await _admit.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (IsClosed)
+            {
+                _pump.CountDropped(op);
+                _admit.Release();
+                return;
+            }
+
+            if (TryWrite(op))
+            {
+                _admit.Release();
+                return;
+            }
+
+            await WriteWhileHoldingAdmitAsync(op, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async ValueTask WriteWhileHoldingAdmitAsync(ChatWriteOp op, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var requested = Stopwatch.GetTimestamp();
+                var stamped = op with
+                {
+                    AccountId = AccountId,
+                    EnqueuedAtTimestamp = requested,
+                };
+                await _channel.Writer.WriteAsync(stamped, cancellationToken).ConfigureAwait(false);
+                _pump.NoteEnqueued(requested);
+                _pump.RecordBackpressure(Stopwatch.GetTimestamp() - requested);
+            }
+            catch (ChannelClosedException)
+            {
+                _pump.CountDropped(op);
+            }
+            catch (OperationCanceledException)
+            {
+                _pump.CountDropped(op);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _pump.CountDropped(op);
+                Debug.WriteLine($"[ChatWritePump] Enqueue failed: {ex.Message}");
+            }
+            finally
+            {
+                _admit.Release();
+            }
+        }
+    }
+
+    private void CountDropped(ChatWriteOp op)
+    {
+        Interlocked.Increment(ref _droppedTotal);
+        op.CommitResult?.TrySetResult(false);
+        Debug.WriteLine($"[ChatWritePump] Dropped op {op.GetType().Name} (writer closed).");
     }
 }
