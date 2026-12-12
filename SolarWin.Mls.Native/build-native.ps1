@@ -9,4 +9,4 @@ $env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
 if ($LASTEXITCODE) { throw 'SolarWin MLS native build failed.' }
 $outputDirectory = Join-Path $targetDirectory 'win-x64'
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $targetDirectory "$target/release/solarwin_mls_native.dll") -Destination (Join-Path $outputDirectory 'SolarWin.Mls.Native.dll')
+Copy-Item -LiteralPath (Join-Path $targetDirectory "$target/release/solarwin_mls_native.dll") -Destination (Join-Path $outputDirectory 'SolarWin.Mls.Native.dll') -Force

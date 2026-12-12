@@ -30,10 +30,13 @@ jobs:
         run: |
           rustup toolchain install 1.89.0-x86_64-pc-windows-msvc --profile minimal
           if ($LASTEXITCODE) { throw 'Rust installation failed.' }
-          if (!(Get-Command perl -ErrorAction SilentlyContinue)) {
-            choco install strawberryperl --yes --no-progress
-            if ($LASTEXITCODE) { throw 'Perl installation failed.' }
-            "C:/Strawberry/perl/bin" >> $env:GITHUB_PATH
+          $perl = Get-Command perl -ErrorAction SilentlyContinue
+          if (!$perl -or $perl.Source -like '*\Git\*') {
+            if (!(Test-Path 'C:/Strawberry/perl/bin/perl.exe')) {
+              choco install strawberryperl --yes --no-progress
+              if ($LASTEXITCODE) { throw 'Perl installation failed.' }
+            }
+            'C:/Strawberry/perl/bin' >> $env:GITHUB_PATH
           }
           if (!(Get-Command nasm -ErrorAction SilentlyContinue)) {
             choco install nasm --yes --no-progress
@@ -43,8 +46,10 @@ jobs:
             }
           }
       - name: Build the x64 MLS engine from source
+        shell: pwsh
         run: ./SolarWin.Mls.Native/build-native.ps1
       - name: Test x64 with the newly built MLS engine
+        shell: pwsh
         env:
           SOLARWIN_REQUIRE_NATIVE_MLS_TESTS: '1'
         run: dotnet test SolarWin.Tests/SolarWin.Tests.csproj -c Release --arch x64 --nologo
