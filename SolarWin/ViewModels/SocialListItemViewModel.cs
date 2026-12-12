@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Xaml;
 
 namespace SolarWin.ViewModels;
 
@@ -33,4 +34,13 @@ public partial class SocialListItemViewModel : ObservableObject
     public Guid? AccountId { get; init; }
 
     public string? Slug { get; init; }
+
+    public string Initials =>
+        string.IsNullOrWhiteSpace(Title) ? "?" : Title.Trim()[..1].ToUpperInvariant();
+
+    public Visibility SubtitleVisibility =>
+        string.IsNullOrWhiteSpace(Subtitle) ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility MetaVisibility =>
+        string.IsNullOrWhiteSpace(Meta) ? Visibility.Collapsed : Visibility.Visible;
 }

@@ -72,6 +72,14 @@ struct AddMembersRequest {
     group_id: String,
     signer: String,
     key_packages: Vec<String>,
+    operation_id: Option<String>,
+    targets: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct MemberAddOutboxRequest {
+    group_id: Option<String>,
+    operation_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -203,23 +211,48 @@ fn operation(engine: &MlsEngine, name: &str, request: &str) -> Result<Value, Str
             ))?;
             Ok(json!({ "group_info": b64(bytes) }))
         }
-        "add_members" => {
+        "add_members" | "add_members_with_outbox" => {
             let req: AddMembersRequest = parse(request)?;
             let packages = req
                 .key_packages
                 .iter()
                 .map(|x| unb64(x, "key_packages"))
                 .collect::<Result<Vec<_>, _>>()?;
-            let result = block_on(engine.add_members(
-                unb64(&req.group_id, "group_id")?,
-                unb64(&req.signer, "signer")?,
-                packages,
-            ))?;
+            let group = unb64(&req.group_id, "group_id")?;
+            let signer = unb64(&req.signer, "signer")?;
+            if name == "add_members_with_outbox" {
+                let operation_id = req.operation_id.ok_or("Missing MLS member-add operation ID")?;
+                let targets = req.targets.ok_or("Missing MLS member-add targets")?;
+                block_on(engine.add_members_with_outbox(group, signer, packages, operation_id, targets))?;
+                return Ok(json!({}));
+            }
+            let result = block_on(engine.add_members(group, signer, packages))?;
             Ok(json!({
                 "commit": b64(result.commit),
                 "welcome": b64(result.welcome),
                 "group_info": result.group_info.map(b64),
             }))
+        }
+        "member_add_outbox" => {
+            let req: MemberAddOutboxRequest = parse(request)?;
+            let group = req.group_id.as_deref().map(|id| unb64(id, "group_id")).transpose()?;
+            let entries = block_on(engine.member_add_outbox(group.as_deref()))?;
+            let items = entries.into_iter().map(|entry| -> Result<Value, String> {
+                let mut item: Value = serde_json::from_slice(&entry).map_err(|e| e.to_string())?;
+                for field in ["commit", "welcome"] {
+                    let bytes: Vec<u8> = serde_json::from_value(item[field].take()).map_err(|e| e.to_string())?;
+                    item[field] = json!(b64(bytes));
+                }
+                Ok(item)
+            }).collect::<Result<Vec<_>, _>>()?;
+            Ok(json!(items))
+        }
+        "clear_member_add_outbox" => {
+            let req: MemberAddOutboxRequest = parse(request)?;
+            let group = unb64(req.group_id.as_deref().ok_or("Missing MLS group ID")?, "group_id")?;
+            let id = req.operation_id.as_deref().ok_or("Missing MLS member-add operation ID")?;
+            block_on(engine.clear_member_add_outbox(&group, id))?;
+            Ok(json!({}))
         }
         "remove_members" => {
             let req: RemoveMembersRequest = parse(request)?;

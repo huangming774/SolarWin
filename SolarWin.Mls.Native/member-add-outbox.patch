@@ -1,0 +1,161 @@
+--- a/rust/src/api/engine.rs
++++ b/rust/src/api/engine.rs
+@@ -286,10 +286,20 @@
+     /// Diff a session's snapshot, write it back, and release the operation
+     /// lock.
+     async fn commit(&self, session: OpSession<'_>, group_id: Option<&[u8]>) -> Result<(), String> {
++        self.commit_with_entry(session, group_id, None).await
++    }
++
++    async fn commit_with_entry(
++        &self,
++        session: OpSession<'_>,
++        group_id: Option<&[u8]>,
++        entry: Option<(Vec<u8>, Vec<u8>)>,
++    ) -> Result<(), String> {
+         // Destructuring keeps the guard alive until this function returns, so
+         // the write-back still happens under the lock.
+         let OpSession { _guard, provider } = session;
+-        let updates = provider.into_storage().into_updates();
++        let mut updates = provider.into_storage().into_updates();
++        updates.upserts.extend(entry);
+         if updates.upserts.is_empty() && updates.deletes.is_empty() {
+             return Ok(());
+         }
+@@ -1070,14 +1080,64 @@
+     // MEMBER MANAGEMENT (mutating)
+     // ═══════════════════════════════════════════════════════════
+ 
++    #[cfg(not(target_arch = "wasm32"))]
++    pub async fn member_add_outbox(&self, group_id: Option<&[u8]>) -> Result<Vec<Vec<u8>>, String> {
++        let _guard = self.op_lock.lock().await;
++        self.db()?.load_member_add_outbox(group_id).await
++    }
++
++    #[cfg(not(target_arch = "wasm32"))]
++    pub async fn clear_member_add_outbox(&self, group_id: &[u8], operation_id: &str) -> Result<(), String> {
++        let _guard = self.op_lock.lock().await;
++        if let Some(payload) = self.db()?.load_member_add_outbox(Some(group_id)).await?.first() {
++            let value: serde_json::Value = serde_json::from_slice(payload).map_err(|e| e.to_string())?;
++            if value.get("operation_id").and_then(|id| id.as_str()) != Some(operation_id) {
++                return Err("MLS member-add operation changed".into());
++            }
++            let updates = crate::encrypted_db::StorageUpdates {
++                upserts: Vec::new(),
++                deletes: vec![crate::encrypted_db::member_add_outbox_key(group_id)],
++            };
++            self.db()?.save_updates(updates, Some(group_id)).await?;
++        }
++        Ok(())
++    }
++
++    #[cfg(not(target_arch = "wasm32"))]
++    pub async fn add_members_with_outbox(
++        &self,
++        group_id_bytes: Vec<u8>,
++        signer_bytes: Vec<u8>,
++        key_packages_bytes: Vec<Vec<u8>>,
++        operation_id: String,
++        targets: serde_json::Value,
++    ) -> Result<(), String> {
++        self.add_members_inner(group_id_bytes, signer_bytes, key_packages_bytes, Some((operation_id, targets))).await?;
++        Ok(())
++    }
++
+     pub async fn add_members(
+         &self,
+         group_id_bytes: Vec<u8>,
+         signer_bytes: Vec<u8>,
+         key_packages_bytes: Vec<Vec<u8>>,
+     ) -> Result<AddMembersResult, String> {
+-        let signer = signer_from_bytes(signer_bytes)?;
+-        let provider = self.load_for_group(&group_id_bytes).await?;
++        self.add_members_inner(group_id_bytes, signer_bytes, key_packages_bytes, None).await
++    }
++
++    async fn add_members_inner(
++        &self,
++        group_id_bytes: Vec<u8>,
++        signer_bytes: Vec<u8>,
++        key_packages_bytes: Vec<Vec<u8>>,
++        outbox: Option<(String, serde_json::Value)>,
++    ) -> Result<AddMembersResult, String> {
++        let signer = signer_from_bytes(signer_bytes)?;
++        let provider = self.load_for_group(&group_id_bytes).await?;
++        #[cfg(not(target_arch = "wasm32"))]
++        if outbox.is_some() && !self.db()?.load_member_add_outbox(Some(&group_id_bytes)).await?.is_empty() {
++            return Err("MLS group already has a pending member add".into());
++        }
+         let mut group = load_group(&group_id_bytes, &provider)?;
+ 
+         let mut key_packages = Vec::with_capacity(key_packages_bytes.len());
+@@ -1102,7 +1162,25 @@
+         let welcome_bytes = welcome_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
+         let gi_bytes = group_info_opt.map(|gi| gi.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize group info: {}", e))?;
+ 
+-        self.commit(provider, Some(&group_id_bytes)).await?;
++        #[cfg(not(target_arch = "wasm32"))]
++        let outbox_entry = if let Some((operation_id, targets)) = outbox {
++            let group_id = std::str::from_utf8(&group_id_bytes).map_err(|e| e.to_string())?;
++            let payload = serde_json::to_vec(&serde_json::json!({
++                "group_id": group_id,
++                "operation_id": operation_id,
++                "epoch": group.epoch().as_u64(),
++                "commit": &commit_bytes,
++                "welcome": &welcome_bytes,
++                "targets": targets,
++            })).map_err(|e| e.to_string())?;
++            Some((crate::encrypted_db::member_add_outbox_key(&group_id_bytes), payload))
++        } else {
++            None
++        };
++        #[cfg(target_arch = "wasm32")]
++        let outbox_entry = { let _ = outbox; None };
++
++        self.commit_with_entry(provider, Some(&group_id_bytes), outbox_entry).await?;
+ 
+         Ok(AddMembersResult { commit: commit_bytes, welcome: welcome_bytes, group_info: gi_bytes })
+     }
+--- a/rust/src/encrypted_db.rs
++++ b/rust/src/encrypted_db.rs
+@@ -56,6 +56,14 @@
+ /// Check if a storage key belongs to the global scope (not group-specific).
+ pub fn is_global_key(key: &[u8]) -> bool {
+     GLOBAL_LABELS.iter().any(|label| key.starts_with(label))
++}
++
++#[cfg(not(target_arch = "wasm32"))]
++const MEMBER_ADD_OUTBOX_PREFIX: &[u8] = b"SolarWinMemberAddOutbox\0";
++
++#[cfg(not(target_arch = "wasm32"))]
++pub(crate) fn member_add_outbox_key(group_id: &[u8]) -> Vec<u8> {
++    [MEMBER_ADD_OUTBOX_PREFIX, group_id].concat()
+ }
+ 
+ /// Updates to persist after a snapshot operation.
+@@ -369,6 +377,25 @@
+             result.push(row.map_err(|e| format!("Row error: {e}"))?);
+         }
+         Ok(result)
++    }
++
++    pub(crate) async fn load_member_add_outbox(&self, group_id: Option<&[u8]>) -> Result<Vec<Vec<u8>>, String> {
++        let conn = self.conn.lock().unwrap();
++        let values = if let Some(group_id) = group_id {
++            let mut stmt = conn.prepare("SELECT value FROM mls_storage WHERE key = ?1")
++                .map_err(|e| e.to_string())?;
++            let rows = stmt.query_map(rusqlite::params![member_add_outbox_key(group_id)], |row| row.get(0))
++                .map_err(|e| e.to_string())?;
++            rows.collect::<Result<Vec<Vec<u8>>, _>>()
++        } else {
++            let mut stmt = conn.prepare("SELECT value FROM mls_storage WHERE key >= ?1 AND key < ?2")
++                .map_err(|e| e.to_string())?;
++            let prefix_end = &b"SolarWinMemberAddOutbox\x01"[..];
++            let rows = stmt.query_map(rusqlite::params![MEMBER_ADD_OUTBOX_PREFIX, prefix_end], |row| row.get(0))
++                .map_err(|e| e.to_string())?;
++            rows.collect::<Result<Vec<Vec<u8>>, _>>()
++        };
++        values.map_err(|e| e.to_string())
+     }
+ 
+     /// Save updates (upserts + deletes) in a transaction.

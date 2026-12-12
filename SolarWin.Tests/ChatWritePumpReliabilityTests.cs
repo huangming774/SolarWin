@@ -365,6 +365,78 @@ public sealed class ChatWritePumpReliabilityTests
     }
 
     [Fact]
+    public async Task MarkAllReadRollsBackEveryRoomAndRetainsNewerUnread()
+    {
+        await using var fixture = new SolarWinEfSqliteRegressionFixture();
+        var accountId = Guid.NewGuid();
+        var requestedAt = DateTimeOffset.UtcNow;
+        var roomIds = Enumerable.Range(0, 205).Select(_ => Guid.NewGuid()).ToArray();
+        var newerRoom = roomIds[0];
+        await fixture.PrepareAsync(accountId);
+        await using (var db = fixture.CreateDbContext(accountId))
+        {
+            db.Rooms.AddRange(roomIds.Select(id => new ChatRoomEntity
+            {
+                RoomId = id,
+                Name = id == roomIds[^1] ? "fail-read" : "room",
+                LastMessageSequence = id == newerRoom ? 42 : 41,
+                LastMessageAt = requestedAt.AddSeconds(-1),
+                LastActivity = requestedAt,
+                LastReadSequence = 40,
+                UnreadCount = 1,
+                SyncedAt = requestedAt,
+                Source = ChatMessageSource.Api,
+            }));
+            await db.SaveChangesAsync();
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TRIGGER test_mark_read_failure BEFORE UPDATE ON chat_rooms
+                WHEN NEW.Name = 'fail-read' AND NEW.UnreadCount = 0
+                BEGIN SELECT RAISE(ABORT, 'mark-all failure'); END;
+                """);
+        }
+
+        await using var pump = new ChatWritePump(fixture);
+        var operation = new MarkRoomsReadOp(roomIds.Select(id => (id, 41L)).ToArray(), requestedAt);
+        var failed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await pump.EnqueueAsync(operation with { CommitResult = failed });
+        Assert.False(await failed.Task.WaitAsync(TimeSpan.FromSeconds(20)));
+        await pump.CompleteAndDrainAsync();
+
+        await using (var db = fixture.CreateDbContext(accountId))
+        {
+            Assert.All(await db.Rooms.AsNoTracking().ToListAsync(), room =>
+            {
+                Assert.Equal(40, room.LastReadSequence);
+                Assert.Equal(1, room.UnreadCount);
+            });
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER test_mark_read_failure");
+        }
+
+        pump.EnsureRunning();
+        var succeeded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await pump.EnqueueAsync(operation with { CommitResult = succeeded });
+        Assert.True(await succeeded.Task.WaitAsync(TimeSpan.FromSeconds(20)));
+        await pump.CompleteAndDrainAsync();
+
+        await using var after = fixture.CreateDbContext(accountId);
+        Assert.All(await after.Rooms.AsNoTracking().ToListAsync(), room =>
+        {
+            Assert.Equal(41, room.LastReadSequence);
+            Assert.Equal(room.RoomId == newerRoom ? 1 : 0, room.UnreadCount);
+        });
+    }
+
+    [Fact]
+    public void CoalescingPreservesReadOperationWithCommitReceipt()
+    {
+        var roomId = Guid.NewGuid();
+        var first = new UpdateRoomReadOp(roomId, 41) { CommitResult = new TaskCompletionSource<bool>() };
+        var later = new UpdateRoomReadOp(roomId, 42);
+        var batch = ChatWritePump.CoalesceBatch([first, later]);
+        Assert.Collection(batch, operation => Assert.Same(first, operation), operation => Assert.Same(later, operation));
+    }
+
+    [Fact]
     public async Task HistoryPageDoesNotOverwriteNewerRealtime()
     {
         await using var fixture = new SolarWinEfSqliteRegressionFixture();

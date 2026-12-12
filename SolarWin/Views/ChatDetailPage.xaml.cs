@@ -1,6 +1,7 @@
 using System.Numerics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Composition;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
@@ -11,6 +12,7 @@ using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
 using SolarWin.ViewModels;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
 using Windows.System;
 using WinRT.Interop;
@@ -267,7 +269,7 @@ public sealed partial class ChatDetailPage : Page
         visual.StartAnimation(nameof(visual.Opacity), fade);
     }
 
-    private void DraftBox_OnKeyDown(object sender, KeyRoutedEventArgs e)
+    private void DraftBox_OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // Autocomplete keyboard navigation
         if (ViewModel.HasSuggestions)
@@ -306,7 +308,7 @@ public sealed partial class ChatDetailPage : Page
             }
             else if (e.Key == VirtualKey.Enter)
             {
-                // Enter applies suggestion when popup is open (send with Ctrl+Enter / empty selection)
+                // Enter applies suggestion when popup is open
                 if (ViewModel.TryApplySelectedSuggestion())
                 {
                     e.Handled = true;
@@ -323,6 +325,13 @@ public sealed partial class ChatDetailPage : Page
 
         if (e.Key == VirtualKey.Enter)
         {
+            // Shift + Enter inserts a newline; plain Enter sends.
+            var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
+            if (shift.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+            {
+                return;
+            }
+
             if (ViewModel.SendCommand.CanExecute(null))
             {
                 ViewModel.SendCommand.Execute(null);
@@ -330,6 +339,66 @@ public sealed partial class ChatDetailPage : Page
 
             e.Handled = true;
         }
+    }
+
+    private void ThreadDraftBox_OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter && ViewModel.SendThreadReplyCommand.CanExecute(null))
+        {
+            ViewModel.SendThreadReplyCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void MessageRow_OnPointerEntered(object sender, PointerRoutedEventArgs e)
+        => SetHoverActionsVisible(sender as Panel, visible: true);
+
+    private void MessageRow_OnPointerExited(object sender, PointerRoutedEventArgs e)
+        => SetHoverActionsVisible(sender as Panel, visible: false);
+
+    private static void SetHoverActionsVisible(Panel? row, bool visible)
+    {
+        if (row is null)
+        {
+            return;
+        }
+
+        foreach (var child in row.Children)
+        {
+            if (child is Border { Tag: "HoverActions" } bar)
+            {
+                bar.Opacity = visible ? 1.0 : 0.0;
+                bar.IsHitTestVisible = visible;
+            }
+        }
+    }
+
+    private void CopyMessage_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: MessageItemViewModel item }
+            || string.IsNullOrWhiteSpace(item.Content))
+        {
+            return;
+        }
+
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(item.Content);
+            Clipboard.SetContent(package);
+            _toast.Success("已复制消息");
+        }
+        catch
+        {
+            _toast.Error("复制失败");
+        }
+    }
+
+    private void ScrollToBottom_OnClick(object sender, RoutedEventArgs e)
+    {
+        _followNewMessages = true;
+        ScrollToBottomButton.Visibility = Visibility.Collapsed;
+        OnScrollToBottomRequested(this, EventArgs.Empty);
     }
 
     private void BotCommand_OnItemClick(object sender, ItemClickEventArgs e)
@@ -707,6 +776,9 @@ public sealed partial class ChatDetailPage : Page
         var distanceFromBottom =
             _messageScrollViewer.ScrollableHeight - _messageScrollViewer.VerticalOffset;
         _followNewMessages = distanceFromBottom <= 72 && !ViewModel.HasDetachedNewer;
+        ScrollToBottomButton.Visibility = distanceFromBottom > 260 || ViewModel.HasDetachedNewer
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         if (distanceFromBottom <= 72 && ViewModel.HasDetachedNewer)
         {
             ViewModel.NotifyNearBottom();

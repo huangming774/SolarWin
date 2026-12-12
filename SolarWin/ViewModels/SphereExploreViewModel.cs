@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.UI.Xaml;
 using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
@@ -8,28 +9,23 @@ using SolarWin.Services;
 namespace SolarWin.ViewModels;
 
 /// <summary>
-/// Sphere explore hub: publishers, subscriptions, bookmarks, drafts/featured,
-/// tags/categories, stickers, awards/sponsor.
+/// Sphere explore hub: featured content, tags/categories, publishers/collections,
+/// stickers, bookmarks/drafts/subscriptions, and creator awards/sponsorship.
 /// </summary>
 public partial class SphereExploreViewModel : ObservableObject
 {
-    private const int MaxInfoMessageLength = 4096;
-
     private readonly ISolarApiClient _api;
     private readonly IToastService _toast;
     private readonly DysonFileImageLoader _imageLoader;
-    private readonly IAuthService _auth;
 
     public SphereExploreViewModel(
         ISolarApiClient api,
         IToastService toast,
-        DysonFileImageLoader imageLoader,
-        IAuthService auth)
+        DysonFileImageLoader imageLoader)
     {
         _api = api;
         _toast = toast;
         _imageLoader = imageLoader;
-        _auth = auth;
     }
 
     public ObservableCollection<SocialListItemViewModel> MyPublishers { get; } = [];
@@ -50,13 +46,41 @@ public partial class SphereExploreViewModel : ObservableObject
     public ObservableCollection<SocialListItemViewModel> Awards { get; } = [];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRefresh))]
     public partial bool IsBusy { get; set; }
 
-    [ObservableProperty]
-    public partial string? ErrorMessage { get; set; }
+    public bool CanRefresh => !IsBusy;
 
     [ObservableProperty]
-    public partial string? InfoMessage { get; set; }
+    public partial bool IsSearchingPublishers { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingCollections { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsSearchingStickers { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingPack { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingAwards { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    [NotifyPropertyChangedFor(nameof(ErrorVisibility))]
+    public partial string? ErrorMessage { get; set; }
+
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    public Visibility ErrorVisibility => HasError ? Visibility.Visible : Visibility.Collapsed;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusVisibility))]
+    public partial string StatusText { get; set; } = string.Empty;
+
+    public Visibility StatusVisibility =>
+        string.IsNullOrWhiteSpace(StatusText) ? Visibility.Collapsed : Visibility.Visible;
 
     [ObservableProperty]
     public partial string PublisherSearchQuery { get; set; } = string.Empty;
@@ -80,8 +104,8 @@ public partial class SphereExploreViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(OpenPackVisibility))]
     public partial bool HasOpenPack { get; set; }
 
-    public Microsoft.UI.Xaml.Visibility OpenPackVisibility =>
-        HasOpenPack ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    public Visibility OpenPackVisibility =>
+        HasOpenPack ? Visibility.Visible : Visibility.Collapsed;
 
     [ObservableProperty]
     public partial string AwardPostIdText { get; set; } = string.Empty;
@@ -96,13 +120,106 @@ public partial class SphereExploreViewModel : ObservableObject
     public partial string AwardMessage { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial string SponsorAmountText { get; set; } = "1";
+    public partial string SponsorAmountText { get; set; } = "5";
 
     [ObservableProperty]
-    public partial string MonetizeStatus { get; set; } = "选择一篇精选帖子，或粘贴帖子 ID";
+    public partial string MonetizeStatus { get; set; } = "从下方选择一篇精选帖子，或直接粘贴帖子 ID";
+
+    // Section state flags & derived visibilities (eliminates empty bordered boxes)
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SearchPublishersSectionVisibility))]
+    [NotifyPropertyChangedFor(nameof(SearchPublishersEmptyVisibility))]
+    public partial bool HasSearchedPublishers { get; set; }
 
     [ObservableProperty]
-    public partial string StatusText { get; set; } = string.Empty;
+    [NotifyPropertyChangedFor(nameof(CollectionsSectionVisibility))]
+    [NotifyPropertyChangedFor(nameof(CollectionsEmptyVisibility))]
+    public partial bool HasLoadedCollections { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StickerSearchResultsVisibility))]
+    [NotifyPropertyChangedFor(nameof(StickerSearchEmptyVisibility))]
+    public partial bool HasSearchedStickers { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AwardsEmptyVisibility))]
+    public partial bool HasLoadedAwards { get; set; }
+
+    public Visibility FeaturedVisibility => Featured.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FeaturedEmptyVisibility => Featured.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string FeaturedCountText => Featured.Count > 0 ? $"{Featured.Count} 篇" : string.Empty;
+
+    public Visibility TagsVisibility => Tags.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility TagsEmptyVisibility => Tags.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string TagsCountText => Tags.Count > 0 ? $"{Tags.Count}" : string.Empty;
+
+    public Visibility CategoriesVisibility => Categories.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CategoriesEmptyVisibility => Categories.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string CategoriesCountText => Categories.Count > 0 ? $"{Categories.Count}" : string.Empty;
+
+    public Visibility MyPublishersVisibility => MyPublishers.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility MyPublishersEmptyVisibility => MyPublishers.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string MyPublishersCountText => MyPublishers.Count > 0 ? $"{MyPublishers.Count}" : string.Empty;
+
+    public Visibility SearchPublishersSectionVisibility => HasSearchedPublishers ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SearchPublishersVisibility => SearchPublishers.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SearchPublishersEmptyVisibility =>
+        HasSearchedPublishers && SearchPublishers.Count == 0 && !IsSearchingPublishers
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public Visibility PublisherInvitesSectionVisibility =>
+        PublisherInvites.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility CollectionsSectionVisibility => HasLoadedCollections ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CollectionsVisibility => Collections.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CollectionsEmptyVisibility =>
+        HasLoadedCollections && Collections.Count == 0 && !IsLoadingCollections
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public Visibility PublisherSubscriptionsVisibility =>
+        PublisherSubscriptions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PublisherSubscriptionsEmptyVisibility =>
+        PublisherSubscriptions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility PostSubscriptionsVisibility =>
+        PostSubscriptions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PostSubscriptionsEmptyVisibility =>
+        PostSubscriptions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility BookmarksVisibility => Bookmarks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility BookmarksEmptyVisibility => Bookmarks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string BookmarksCountText => Bookmarks.Count > 0 ? $"{Bookmarks.Count}" : string.Empty;
+
+    public Visibility DraftsVisibility => Drafts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility DraftsEmptyVisibility => Drafts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string DraftsCountText => Drafts.Count > 0 ? $"{Drafts.Count}" : string.Empty;
+
+    public Visibility StickerPacksVisibility => StickerPacks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility StickerPacksEmptyVisibility => StickerPacks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string StickerPacksCountText => StickerPacks.Count > 0 ? $"{StickerPacks.Count} 套" : string.Empty;
+
+    public Visibility StickerSearchResultsVisibility => HasSearchedStickers ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility StickerSearchVisibility => StickerSearch.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility StickerSearchHitsVisibility => StickerSearchHits.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility StickerSearchEmptyVisibility =>
+        HasSearchedStickers && StickerSearch.Count == 0 && StickerSearchHits.Count == 0 && !IsSearchingStickers
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public Visibility OpenPackStickersVisibility => OpenPackStickers.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility OpenPackEmptyVisibility =>
+        HasOpenPack && OpenPackStickers.Count == 0 && !IsLoadingPack
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public Visibility AwardsVisibility => Awards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility AwardsEmptyVisibility =>
+        Awards.Count == 0 && !IsLoadingAwards ? Visibility.Visible : Visibility.Collapsed;
+
+    public string AwardsEmptyHint =>
+        HasLoadedAwards ? "该帖子暂时还没有打赏记录" : "选择帖子后点击“查询记录”即可查看近期打赏";
 
     public event EventHandler<PublisherNavArgs>? NavigateToPublisher;
     public event EventHandler<PostItemViewModel>? NavigateToPost;
@@ -116,242 +233,20 @@ public partial class SphereExploreViewModel : ObservableObject
         }
 
         AwardPostIdText = value.Id.ToString("D");
-        MonetizeStatus = $"已选择：{(string.IsNullOrWhiteSpace(value.Title) ? value.AuthorName : value.Title)}";
+        MonetizeStatus = $"已选择：{value.DisplayHeadline}";
+        _ = LoadAwardsAsync();
     }
+
+    partial void OnIsSearchingPublishersChanged(bool value) => OnPropertyChanged(nameof(SearchPublishersEmptyVisibility));
+    partial void OnIsLoadingCollectionsChanged(bool value) => OnPropertyChanged(nameof(CollectionsEmptyVisibility));
+    partial void OnIsSearchingStickersChanged(bool value) => OnPropertyChanged(nameof(StickerSearchEmptyVisibility));
+    partial void OnIsLoadingPackChanged(bool value) => OnPropertyChanged(nameof(OpenPackEmptyVisibility));
+    partial void OnIsLoadingAwardsChanged(bool value) => OnPropertyChanged(nameof(AwardsEmptyVisibility));
 
     [RelayCommand]
     private async Task LoadAsync()
     {
-        try
-        {
-            IsBusy = true;
-            ErrorMessage = null;
-            InfoMessage = null;
-            await AsyncConcurrencyHelper.RunAsync(
-                4,
-                () => Safe(LoadPublishersAsync),
-                () => Safe(LoadSubscriptionsAsync),
-                () => Safe(LoadBookmarksAsync),
-                () => Safe(LoadDraftsAndFeaturedAsync),
-                () => Safe(LoadTagsCategoriesAsync),
-                () => Safe(LoadStickersAsync)).ConfigureAwait(true);
-            StatusText = "已刷新";
-        }
-        catch (SolarApiException ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
-
-    private async Task LoadPublishersAsync()
-    {
-        MyPublishers.Clear();
-        PublisherInvites.Clear();
-
-        var mineTask = FetchSectionAsync(() => _api.GetMyPublishersAsync());
-        var invitesTask = FetchSectionAsync(() => _api.GetPublisherInvitesAsync());
-        await Task.WhenAll(mineTask, invitesTask).ConfigureAwait(true);
-        var (mine, mineError) = await mineTask.ConfigureAwait(true);
-        if (mineError is not null)
-        {
-            InfoMessage = Append(InfoMessage, "我的发布者: " + mineError.Message);
-        }
-        else if (mine is not null)
-        {
-            foreach (var p in mine)
-            {
-                MyPublishers.Add(ToPublisherItem(p));
-            }
-        }
-
-        var (invites, inviteError) = await invitesTask.ConfigureAwait(true);
-        if (inviteError is not null)
-        {
-            InfoMessage = Append(InfoMessage, "发布者邀请: " + inviteError.Message);
-        }
-        else if (invites is not null)
-        {
-            foreach (var m in invites)
-            {
-                var name = m.Publisher?.Name ?? m.PublisherId.ToString("D")[..8];
-                PublisherInvites.Add(new SocialListItemViewModel(
-                    name,
-                    m.Publisher?.Nick ?? name,
-                    $"角色 {m.Role}",
-                    "待处理邀请",
-                    m)
-                {
-                    Slug = m.Publisher?.Name,
-                });
-            }
-        }
-    }
-
-    private async Task LoadSubscriptionsAsync()
-    {
-        PublisherSubscriptions.Clear();
-        PostSubscriptions.Clear();
-
-        var pubsTask = FetchSectionAsync(() => _api.GetMyPublisherSubscriptionsAsync());
-        var postsTask = FetchSectionAsync(() => _api.GetMyPostSubscriptionsAsync());
-        await Task.WhenAll(pubsTask, postsTask).ConfigureAwait(true);
-
-        var (pubs, pubsError) = await pubsTask.ConfigureAwait(true);
-        if (pubsError is not null)
-        {
-            InfoMessage = Append(InfoMessage, "发布者订阅: " + pubsError.Message);
-        }
-        else if (pubs is not null)
-        {
-            foreach (var s in pubs)
-            {
-                var p = s.Publisher;
-                PublisherSubscriptions.Add(new SocialListItemViewModel(
-                    s.Id.ToString("D"),
-                    p?.Nick ?? p?.Name ?? s.PublisherId.ToString("D")[..8],
-                    p?.Name is { } n ? $"@{n}" : "",
-                    s.IsActive ? "订阅中" : "已结束",
-                    s)
-                {
-                    Slug = p?.Name,
-                });
-            }
-        }
-
-        var (posts, _) = await postsTask.ConfigureAwait(true);
-        if (posts is not null)
-        {
-            foreach (var s in posts)
-            {
-                PostSubscriptions.Add(new SocialListItemViewModel(
-                    s.PostId.ToString("D"),
-                    s.PostId.ToString("D")[..8] + "…",
-                    "帖子订阅",
-                    s.CreatedAt?.ToLocalTime().ToString("g") ?? "",
-                    s));
-            }
-        }
-    }
-
-    private async Task LoadBookmarksAsync()
-    {
-        Bookmarks.Clear();
-        var list = await _api.GetBookmarkedPostsAsync(take: 40).ConfigureAwait(true);
-        foreach (var post in list)
-        {
-            Bookmarks.Add(new PostItemViewModel(post, _imageLoader));
-        }
-    }
-
-    private async Task LoadDraftsAndFeaturedAsync()
-    {
-        Drafts.Clear();
-        Featured.Clear();
-
-        var draftsTask = FetchSectionAsync(() => _api.GetDraftPostsAsync(take: 30));
-        var featuredTask = FetchSectionAsync(() => _api.GetFeaturedPostsAsync());
-        await Task.WhenAll(draftsTask, featuredTask).ConfigureAwait(true);
-
-        var (drafts, draftsError) = await draftsTask.ConfigureAwait(true);
-        if (draftsError is not null)
-        {
-            InfoMessage = Append(InfoMessage, "草稿: " + draftsError.Message);
-        }
-        else if (drafts is not null)
-        {
-            foreach (var post in drafts)
-            {
-                Drafts.Add(new PostItemViewModel(post, _imageLoader));
-            }
-        }
-
-        var (featured, _) = await featuredTask.ConfigureAwait(true);
-        if (featured is not null)
-        {
-            foreach (var post in featured)
-            {
-                Featured.Add(new PostItemViewModel(post, _imageLoader));
-            }
-        }
-    }
-
-    private async Task LoadTagsCategoriesAsync()
-    {
-        Tags.Clear();
-        Categories.Clear();
-
-        var tagsTask = FetchSectionAsync(() => _api.GetPostTagsAsync());
-        var categoriesTask = FetchSectionAsync(() => _api.GetPostCategoriesAsync());
-        await Task.WhenAll(tagsTask, categoriesTask).ConfigureAwait(true);
-
-        var (tags, _) = await tagsTask.ConfigureAwait(true);
-        if (tags is not null)
-        {
-            foreach (var t in tags.Take(80))
-            {
-                Tags.Add(new SocialListItemViewModel(
-                    t.Slug ?? t.Id.ToString("D"),
-                    t.Name ?? t.Slug ?? "标签",
-                    t.Description ?? "",
-                    $"用法 {t.Usage}" + (t.IsProtected ? " · 保护" : ""),
-                    t)
-                {
-                    Slug = t.Slug,
-                });
-            }
-        }
-
-        var (cats, _) = await categoriesTask.ConfigureAwait(true);
-        if (cats is not null)
-        {
-            foreach (var c in cats.Take(80))
-            {
-                Categories.Add(new SocialListItemViewModel(
-                    c.Slug ?? c.Id.ToString("D"),
-                    c.Name ?? c.Slug ?? "分类",
-                    c.Slug ?? "",
-                    $"用法 {c.Usage}",
-                    c)
-                {
-                    Slug = c.Slug,
-                });
-            }
-        }
-    }
-
-    private async Task LoadStickersAsync()
-    {
-        StickerPacks.Clear();
-        try
-        {
-            var packs = await _api.GetMyStickerPacksAsync().ConfigureAwait(true);
-            foreach (var o in packs)
-            {
-                var item = new StickerPackItemViewModel(o, _imageLoader);
-                StickerPacks.Add(item);
-                // Icons: FastWin2DImage binds IconFileId (GPU).
-            }
-
-            if (packs.Count == 0)
-            {
-                InfoMessage = Append(InfoMessage, "贴纸: 暂无已拥有的贴纸包，可搜索后添加");
-            }
-        }
-        catch (SolarApiException ex)
-        {
-            InfoMessage = Append(InfoMessage, "贴纸: " + ex.Message);
-        }
-    }
-
-    [RelayCommand]
-    private async Task SearchPublishersAsync()
-    {
-        SearchPublishers.Clear();
-        if (string.IsNullOrWhiteSpace(PublisherSearchQuery))
+        if (IsBusy)
         {
             return;
         }
@@ -359,19 +254,249 @@ public partial class SphereExploreViewModel : ObservableObject
         try
         {
             IsBusy = true;
-            var list = await _api.SearchPublishersAsync(PublisherSearchQuery.Trim()).ConfigureAwait(true);
-            foreach (var p in list)
+            ErrorMessage = null;
+            var failures = new List<string>();
+
+            await AsyncConcurrencyHelper.RunAsync(
+                4,
+                () => SafeCollectAsync(LoadPublishersAsync, failures),
+                () => SafeCollectAsync(LoadSubscriptionsAsync, failures),
+                () => SafeCollectAsync(LoadBookmarksAsync, failures),
+                () => SafeCollectAsync(LoadDraftsAndFeaturedAsync, failures),
+                () => SafeCollectAsync(LoadTagsCategoriesAsync, failures),
+                () => SafeCollectAsync(LoadStickersAsync, failures)).ConfigureAwait(true);
+
+            if (failures.Count > 0)
             {
-                SearchPublishers.Add(ToPublisherItem(p));
+                ErrorMessage = $"部分内容加载失败（{failures.Count} 项）：{failures[0]}";
             }
+
+            StatusText = $"更新于 {DateTime.Now:HH:mm}";
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            ErrorMessage = ex.ApiMessage ?? ex.Message;
         }
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void DismissError()
+    {
+        ErrorMessage = null;
+    }
+
+    private async Task LoadPublishersAsync()
+    {
+        var mineTask = FetchSectionAsync(() => _api.GetMyPublishersAsync());
+        var invitesTask = FetchSectionAsync(() => _api.GetPublisherInvitesAsync());
+        await Task.WhenAll(mineTask, invitesTask).ConfigureAwait(true);
+
+        var (mine, mineError) = await mineTask.ConfigureAwait(true);
+        if (mine is not null)
+        {
+            ReplaceAll(MyPublishers, mine.Select(ToPublisherItem));
+            NotifyPublisherProperties();
+        }
+
+        var (invites, inviteError) = await invitesTask.ConfigureAwait(true);
+        if (invites is not null)
+        {
+            ReplaceAll(PublisherInvites, invites.Select(m =>
+            {
+                var name = m.Publisher?.Name ?? m.PublisherId.ToString("D")[..8];
+                return new SocialListItemViewModel(
+                    name,
+                    m.Publisher?.Nick ?? name,
+                    $"受邀角色：{m.Role}",
+                    "待处理邀请",
+                    m)
+                {
+                    Slug = m.Publisher?.Name,
+                };
+            }));
+            NotifyPublisherProperties();
+        }
+
+        var err = mineError ?? inviteError;
+        if (err is not null)
+        {
+            throw err;
+        }
+    }
+
+    private async Task LoadSubscriptionsAsync()
+    {
+        var pubsTask = FetchSectionAsync(() => _api.GetMyPublisherSubscriptionsAsync());
+        var postsTask = FetchSectionAsync(() => _api.GetMyPostSubscriptionsAsync());
+        await Task.WhenAll(pubsTask, postsTask).ConfigureAwait(true);
+
+        var (pubs, pubsError) = await pubsTask.ConfigureAwait(true);
+        if (pubs is not null)
+        {
+            ReplaceAll(PublisherSubscriptions, pubs.Select(s =>
+            {
+                var p = s.Publisher;
+                return new SocialListItemViewModel(
+                    s.Id.ToString("D"),
+                    p?.Nick ?? p?.Name ?? s.PublisherId.ToString("D")[..8],
+                    p?.Name is { } n ? $"@{n}" : string.Empty,
+                    s.IsActive ? "订阅中" : "已结束",
+                    s)
+                {
+                    Slug = p?.Name,
+                };
+            }));
+            NotifySubscriptionProperties();
+        }
+
+        var (posts, postsError) = await postsTask.ConfigureAwait(true);
+        if (posts is not null)
+        {
+            ReplaceAll(PostSubscriptions, posts.Select(s =>
+            {
+                var flags = new List<string>();
+                if (s.NotifyReactions) flags.Add("互动");
+                if (s.NotifyForwards) flags.Add("转发");
+                if (s.NotifyEdits) flags.Add("编辑");
+                var subtitle = flags.Count > 0 ? "提醒：" + string.Join(" · ", flags) : "已订阅更新";
+                return new SocialListItemViewModel(
+                    s.PostId.ToString("D"),
+                    $"帖子 #{s.PostId.ToString("D")[..8]}",
+                    subtitle,
+                    s.CreatedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? string.Empty,
+                    s);
+            }));
+            NotifySubscriptionProperties();
+        }
+
+        var effectivePostsError = postsError is { StatusCode: System.Net.HttpStatusCode.NotFound } ? null : postsError;
+        var err = pubsError ?? effectivePostsError;
+        if (err is not null)
+        {
+            throw err;
+        }
+    }
+
+    private async Task LoadBookmarksAsync()
+    {
+        var list = await _api.GetBookmarkedPostsAsync(take: 40).ConfigureAwait(true);
+        ReplaceAll(Bookmarks, list.Select(post => new PostItemViewModel(post, _imageLoader)));
+        NotifyBookmarkProperties();
+    }
+
+    private async Task LoadDraftsAndFeaturedAsync()
+    {
+        var draftsTask = FetchSectionAsync(() => _api.GetDraftPostsAsync(take: 30));
+        var featuredTask = FetchSectionAsync(() => _api.GetFeaturedPostsAsync());
+        await Task.WhenAll(draftsTask, featuredTask).ConfigureAwait(true);
+
+        var (drafts, draftsError) = await draftsTask.ConfigureAwait(true);
+        if (drafts is not null)
+        {
+            ReplaceAll(Drafts, drafts.Select(post => new PostItemViewModel(post, _imageLoader)));
+            NotifyDraftAndFeaturedProperties();
+        }
+
+        var (featured, featuredError) = await featuredTask.ConfigureAwait(true);
+        if (featured is not null)
+        {
+            var prevSelectedId = SelectedAwardPost?.Id;
+            ReplaceAll(Featured, featured.Select(post => new PostItemViewModel(post, _imageLoader)));
+            if (prevSelectedId is { } id && id != Guid.Empty)
+            {
+                SelectedAwardPost = Featured.FirstOrDefault(p => p.Id == id);
+            }
+            NotifyDraftAndFeaturedProperties();
+        }
+
+        var err = featuredError ?? draftsError;
+        if (err is not null)
+        {
+            throw err;
+        }
+    }
+
+    private async Task LoadTagsCategoriesAsync()
+    {
+        var tagsTask = FetchSectionAsync(() => _api.GetPostTagsAsync());
+        var categoriesTask = FetchSectionAsync(() => _api.GetPostCategoriesAsync());
+        await Task.WhenAll(tagsTask, categoriesTask).ConfigureAwait(true);
+
+        var (tags, tagsError) = await tagsTask.ConfigureAwait(true);
+        if (tags is not null)
+        {
+            ReplaceAll(Tags, tags.Take(80).Select(t => new SocialListItemViewModel(
+                t.Slug ?? t.Id.ToString("D"),
+                t.Name ?? t.Slug ?? "标签",
+                t.Description ?? string.Empty,
+                $"{t.Usage} 篇帖子" + (t.IsProtected ? " · 受保护" : string.Empty),
+                t)
+            {
+                Slug = t.Slug,
+            }));
+            NotifyTagCategoryProperties();
+        }
+
+        var (cats, catsError) = await categoriesTask.ConfigureAwait(true);
+        if (cats is not null)
+        {
+            ReplaceAll(Categories, cats.Take(80).Select(c => new SocialListItemViewModel(
+                c.Slug ?? c.Id.ToString("D"),
+                c.Name ?? c.Slug ?? "分类",
+                c.Slug is { } slug ? $"/{slug}" : string.Empty,
+                $"{c.Usage} 篇帖子",
+                c)
+            {
+                Slug = c.Slug,
+            }));
+            NotifyTagCategoryProperties();
+        }
+
+        var err = tagsError ?? catsError;
+        if (err is not null)
+        {
+            throw err;
+        }
+    }
+
+    private async Task LoadStickersAsync()
+    {
+        var packs = await _api.GetMyStickerPacksAsync().ConfigureAwait(true);
+        ReplaceAll(StickerPacks, packs.Select(o => new StickerPackItemViewModel(o, _imageLoader)));
+        NotifyStickerProperties();
+    }
+
+    [RelayCommand]
+    private async Task SearchPublishersAsync()
+    {
+        var query = PublisherSearchQuery.Trim();
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            SearchPublishers.Clear();
+            HasSearchedPublishers = false;
+            NotifySearchPublisherProperties();
+            return;
+        }
+
+        try
+        {
+            IsSearchingPublishers = true;
+            HasSearchedPublishers = true;
+            var list = await _api.SearchPublishersAsync(query).ConfigureAwait(true);
+            ReplaceAll(SearchPublishers, list.Select(ToPublisherItem));
+            NotifySearchPublisherProperties();
+        }
+        catch (SolarApiException ex)
+        {
+            _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        finally
+        {
+            IsSearchingPublishers = false;
         }
     }
 
@@ -381,7 +506,7 @@ public partial class SphereExploreViewModel : ObservableObject
         var name = item?.Slug ?? (item?.Payload as SnPublisher)?.Name;
         if (string.IsNullOrWhiteSpace(name))
         {
-            _toast.Warning("缺少发布者名称");
+            _toast.Warning("缺少发布者标识");
             return;
         }
 
@@ -391,9 +516,10 @@ public partial class SphereExploreViewModel : ObservableObject
     [RelayCommand]
     private async Task CreatePublisherAsync()
     {
-        if (string.IsNullOrWhiteSpace(NewPublisherName))
+        var handle = NewPublisherName.Trim();
+        if (string.IsNullOrWhiteSpace(handle))
         {
-            _toast.Warning("请填写发布者 name");
+            _toast.Warning("请填写发布者标识");
             return;
         }
 
@@ -401,17 +527,17 @@ public partial class SphereExploreViewModel : ObservableObject
         {
             await _api.CreateIndividualPublisherAsync(new PublisherRequest
             {
-                Name = NewPublisherName.Trim(),
-                Nick = string.IsNullOrWhiteSpace(NewPublisherNick) ? NewPublisherName.Trim() : NewPublisherNick.Trim(),
+                Name = handle,
+                Nick = string.IsNullOrWhiteSpace(NewPublisherNick) ? handle : NewPublisherNick.Trim(),
             }).ConfigureAwait(true);
             _toast.Success("已创建发布者");
             NewPublisherName = string.Empty;
             NewPublisherNick = string.Empty;
-            await LoadPublishersAsync().ConfigureAwait(true);
+            await SafeCollectAsync(LoadPublishersAsync, null).ConfigureAwait(true);
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
     }
 
@@ -428,11 +554,11 @@ public partial class SphereExploreViewModel : ObservableObject
         {
             await _api.AcceptPublisherInviteAsync(name).ConfigureAwait(true);
             _toast.Success("已接受邀请");
-            await LoadPublishersAsync().ConfigureAwait(true);
+            await SafeCollectAsync(LoadPublishersAsync, null).ConfigureAwait(true);
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
     }
 
@@ -449,11 +575,11 @@ public partial class SphereExploreViewModel : ObservableObject
         {
             await _api.DeclinePublisherInviteAsync(name).ConfigureAwait(true);
             _toast.Success("已拒绝邀请");
-            await LoadPublishersAsync().ConfigureAwait(true);
+            await SafeCollectAsync(LoadPublishersAsync, null).ConfigureAwait(true);
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
     }
 
@@ -470,11 +596,11 @@ public partial class SphereExploreViewModel : ObservableObject
         {
             await _api.UnsubscribePublisherAsync(name).ConfigureAwait(true);
             _toast.Success("已取消订阅");
-            await LoadSubscriptionsAsync().ConfigureAwait(true);
+            await SafeCollectAsync(LoadSubscriptionsAsync, null).ConfigureAwait(true);
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
     }
 
@@ -490,6 +616,25 @@ public partial class SphereExploreViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private async Task OpenSubscribedPostAsync(SocialListItemViewModel? item)
+    {
+        if (item?.Payload is not SnPostSubscription sub || sub.PostId == Guid.Empty)
+        {
+            return;
+        }
+
+        try
+        {
+            var post = await _api.GetPostAsync(sub.PostId).ConfigureAwait(true);
+            NavigateToPost?.Invoke(this, new PostItemViewModel(post, _imageLoader));
+        }
+        catch (SolarApiException ex)
+        {
+            _toast.Error("无法打开帖子：" + (ex.ApiMessage ?? ex.Message));
+        }
+    }
+
+    [RelayCommand]
     private async Task UnbookmarkPostAsync(PostItemViewModel? item)
     {
         if (item is null)
@@ -501,11 +646,12 @@ public partial class SphereExploreViewModel : ObservableObject
         {
             await _api.UnbookmarkPostAsync(item.Post.Id).ConfigureAwait(true);
             Bookmarks.Remove(item);
-            _toast.Success("已取消书签");
+            NotifyBookmarkProperties();
+            _toast.Success("已取消收藏");
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
     }
 
@@ -544,7 +690,7 @@ public partial class SphereExploreViewModel : ObservableObject
         var pub = CollectionPublisherName?.Trim();
         if (string.IsNullOrWhiteSpace(slug) || string.IsNullOrWhiteSpace(pub))
         {
-            _toast.Warning("需要发布者 name 与合集 slug");
+            _toast.Warning("请先指定发布者标识与合集");
             return;
         }
 
@@ -565,11 +711,11 @@ public partial class SphereExploreViewModel : ObservableObject
         try
         {
             await _api.SubscribeTagAsync(slug).ConfigureAwait(true);
-            _toast.Success($"已订阅标签 {slug}");
+            _toast.Success($"已订阅标签 #{item?.Title ?? slug}");
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
     }
 
@@ -585,11 +731,11 @@ public partial class SphereExploreViewModel : ObservableObject
         try
         {
             await _api.UnsubscribeTagAsync(slug).ConfigureAwait(true);
-            _toast.Success($"已取消标签订阅 {slug}");
+            _toast.Success($"已取消订阅标签 #{item?.Title ?? slug}");
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
     }
 
@@ -605,11 +751,11 @@ public partial class SphereExploreViewModel : ObservableObject
         try
         {
             await _api.SubscribeCategoryAsync(slug).ConfigureAwait(true);
-            _toast.Success($"已订阅分类 {slug}");
+            _toast.Success($"已订阅分类 {item?.Title ?? slug}");
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
     }
 
@@ -625,48 +771,50 @@ public partial class SphereExploreViewModel : ObservableObject
         try
         {
             await _api.UnsubscribeCategoryAsync(slug).ConfigureAwait(true);
-            _toast.Success($"已取消分类订阅 {slug}");
+            _toast.Success($"已取消订阅分类 {item?.Title ?? slug}");
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
     }
 
     [RelayCommand]
     private async Task LoadCollectionsAsync()
     {
-        Collections.Clear();
-        if (string.IsNullOrWhiteSpace(CollectionPublisherName))
+        var pub = CollectionPublisherName.Trim();
+        if (string.IsNullOrWhiteSpace(pub))
         {
-            _toast.Warning("请填写发布者 name");
+            Collections.Clear();
+            HasLoadedCollections = false;
+            NotifyCollectionProperties();
+            _toast.Warning("请先输入发布者标识");
             return;
         }
 
         try
         {
-            IsBusy = true;
-            var list = await _api.GetPublisherCollectionsAsync(CollectionPublisherName.Trim()).ConfigureAwait(true);
-            foreach (var c in list)
+            IsLoadingCollections = true;
+            HasLoadedCollections = true;
+            var list = await _api.GetPublisherCollectionsAsync(pub).ConfigureAwait(true);
+            ReplaceAll(Collections, list.Select(c => new SocialListItemViewModel(
+                c.Slug ?? c.Id.ToString("D"),
+                c.Name ?? c.Slug ?? "合集",
+                c.Description ?? string.Empty,
+                $"{c.ItemCount} 篇内容",
+                c)
             {
-                Collections.Add(new SocialListItemViewModel(
-                    c.Slug ?? c.Id.ToString("D"),
-                    c.Name ?? c.Slug ?? "合集",
-                    c.Description ?? "",
-                    $"条目 {c.ItemCount}",
-                    c)
-                {
-                    Slug = c.Slug,
-                });
-            }
+                Slug = c.Slug,
+            }));
+            NotifyCollectionProperties();
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
         finally
         {
-            IsBusy = false;
+            IsLoadingCollections = false;
         }
     }
 
@@ -687,19 +835,18 @@ public partial class SphereExploreViewModel : ObservableObject
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
     }
 
     [RelayCommand]
     private async Task SearchStickersAsync()
     {
-        StickerSearch.Clear();
-        StickerSearchHits.Clear();
+        var query = (StickerSearchQuery ?? string.Empty).Trim();
         try
         {
-            IsBusy = true;
-            var query = StickerSearchQuery ?? string.Empty;
+            IsSearchingStickers = true;
+            HasSearchedStickers = true;
 
             var packsTask = FetchSectionAsync(() => _api.SearchStickerPacksAsync(query));
             var stickersTask = FetchSectionAsync(() => _api.SearchStickersAsync(query));
@@ -707,41 +854,34 @@ public partial class SphereExploreViewModel : ObservableObject
 
             var (packs, packsError) = await packsTask.ConfigureAwait(true);
             var (stickers, stickersError) = await stickersTask.ConfigureAwait(true);
-            if (packs is not null)
-            {
-                foreach (var pack in packs)
-                {
-                    var item = new StickerPackItemViewModel(pack, _imageLoader);
-                    StickerSearch.Add(item);
-                }
-            }
 
-            if (stickers is not null)
-            {
-                foreach (var s in stickers.OrderBy(x => x.Order).ThenBy(x => x.Name))
-                {
-                    var vm = new StickerItemViewModel(s, _imageLoader);
-                    StickerSearchHits.Add(vm);
-                }
-            }
+            ReplaceAll(StickerSearch, packs is null
+                ? []
+                : packs.Select(pack => new StickerPackItemViewModel(pack, _imageLoader)));
+
+            ReplaceAll(StickerSearchHits, stickers is null
+                ? []
+                : stickers
+                    .OrderBy(x => x.Order)
+                    .ThenBy(x => x.Name)
+                    .Select(s => new StickerItemViewModel(s, _imageLoader)));
+
+            NotifyStickerSearchProperties();
 
             if (packsError is not null || stickersError is not null)
             {
-                var message = packsError?.Message ?? stickersError?.Message;
+                var message = packsError?.ApiMessage ?? packsError?.Message
+                    ?? stickersError?.ApiMessage ?? stickersError?.Message;
                 _toast.Error(message ?? "贴纸搜索有部分失败");
-            }
-            else if ((packs?.Count ?? 0) == 0 && (stickers?.Count ?? 0) == 0)
-            {
-                _toast.Show("没有找到贴纸包或贴纸");
             }
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
         finally
         {
-            IsBusy = false;
+            IsSearchingStickers = false;
         }
     }
 
@@ -775,22 +915,18 @@ public partial class SphereExploreViewModel : ObservableObject
 
         try
         {
-            IsBusy = true;
+            IsLoadingPack = true;
             OpenPackStickers.Clear();
-            OpenPackTitle = (string.IsNullOrWhiteSpace(title) ? "贴纸包" : title) + " · 贴纸内容";
+            OpenPackTitle = string.IsNullOrWhiteSpace(title) ? "贴纸包内容" : title;
             HasOpenPack = true;
-            var stickers = await _api.GetStickerPackContentAsync(packId).ConfigureAwait(true);
-            foreach (var s in stickers.OrderBy(x => x.Order).ThenBy(x => x.Name))
-            {
-                var vm = new StickerItemViewModel(s, _imageLoader);
-                OpenPackStickers.Add(vm);
-                // Images: FastWin2DImage binds ImageFileId (GPU).
-            }
+            NotifyOpenPackProperties();
 
-            if (stickers.Count == 0)
-            {
-                _toast.Show("该贴纸包没有内容或无权查看");
-            }
+            var stickers = await _api.GetStickerPackContentAsync(packId).ConfigureAwait(true);
+            ReplaceAll(
+                OpenPackStickers,
+                stickers.OrderBy(x => x.Order).ThenBy(x => x.Name)
+                    .Select(s => new StickerItemViewModel(s, _imageLoader)));
+            NotifyOpenPackProperties();
         }
         catch (SolarApiException ex)
         {
@@ -798,7 +934,7 @@ public partial class SphereExploreViewModel : ObservableObject
         }
         finally
         {
-            IsBusy = false;
+            IsLoadingPack = false;
         }
     }
 
@@ -808,6 +944,7 @@ public partial class SphereExploreViewModel : ObservableObject
         HasOpenPack = false;
         OpenPackStickers.Clear();
         OpenPackTitle = string.Empty;
+        NotifyOpenPackProperties();
     }
 
     [RelayCommand]
@@ -822,46 +959,47 @@ public partial class SphereExploreViewModel : ObservableObject
         try
         {
             await _api.OwnStickerPackAsync(packId).ConfigureAwait(true);
-            _toast.Success("已添加贴纸包");
-            await LoadStickersAsync().ConfigureAwait(true);
+            _toast.Success("已添加到我的贴纸包");
+            await SafeCollectAsync(LoadStickersAsync, null).ConfigureAwait(true);
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
     }
 
     [RelayCommand]
     private async Task LoadAwardsAsync()
     {
-        Awards.Clear();
         if (!Guid.TryParse(AwardPostIdText.Trim(), out var postId))
         {
-            _toast.Warning("请填写帖子 GUID");
+            Awards.Clear();
+            HasLoadedAwards = false;
+            NotifyAwardProperties();
+            _toast.Warning("请先选择一篇帖子，或输入有效的帖子 ID");
             return;
         }
 
         try
         {
-            IsBusy = true;
+            IsLoadingAwards = true;
             var list = await _api.GetPostAwardsAsync(postId).ConfigureAwait(true);
-            foreach (var a in list)
-            {
-                Awards.Add(new SocialListItemViewModel(
-                    a.Id.ToString("D"),
-                    $"金额 {a.Amount:0.##}",
-                    a.Message ?? "",
-                    a.CreatedAt?.ToLocalTime().ToString("g") ?? "",
-                    a));
-            }
+            ReplaceAll(Awards, list.Select(a => new SocialListItemViewModel(
+                a.Id.ToString("D"),
+                $"打赏 {a.Amount:0.##}",
+                string.IsNullOrWhiteSpace(a.Message) ? "无留言" : a.Message!,
+                a.CreatedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? string.Empty,
+                a)));
+            HasLoadedAwards = true;
+            NotifyAwardProperties();
         }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.Message);
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
         finally
         {
-            IsBusy = false;
+            IsLoadingAwards = false;
         }
     }
 
@@ -870,19 +1008,19 @@ public partial class SphereExploreViewModel : ObservableObject
     {
         if (!Guid.TryParse(AwardPostIdText.Trim(), out var postId))
         {
-            _toast.Warning("请填写帖子 GUID");
+            _toast.Warning("请先选择一篇帖子，或输入有效的帖子 ID");
             return;
         }
 
         if (!double.TryParse(AwardAmountText.Trim(), out var amount) || amount <= 0)
         {
-            _toast.Warning("请填写有效金额");
+            _toast.Warning("请填写有效的打赏金额");
             return;
         }
 
         try
         {
-            IsBusy = true;
+            IsLoadingAwards = true;
             var result = await _api.AwardPostAsync(postId, new PostAwardRequest
             {
                 Amount = amount,
@@ -891,19 +1029,19 @@ public partial class SphereExploreViewModel : ObservableObject
             }).ConfigureAwait(true);
             MonetizeStatus = result.OrderId == Guid.Empty
                 ? $"已打赏 {amount:0.##}"
-                : $"打赏订单 {result.OrderId:D}";
+                : $"打赏成功 · 订单号 {result.OrderId.ToString("D")[..8]}";
             _toast.Success("打赏成功");
             AwardMessage = string.Empty;
             await LoadAwardsAsync().ConfigureAwait(true);
         }
         catch (SolarApiException ex)
         {
-            MonetizeStatus = $"打赏失败：{ex.Message}";
-            _toast.Error(ex.Message);
+            MonetizeStatus = $"打赏失败：{ex.ApiMessage ?? ex.Message}";
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
         finally
         {
-            IsBusy = false;
+            IsLoadingAwards = false;
         }
     }
 
@@ -912,47 +1050,151 @@ public partial class SphereExploreViewModel : ObservableObject
     {
         if (!Guid.TryParse(AwardPostIdText.Trim(), out var postId))
         {
-            _toast.Warning("请填写帖子 GUID");
+            _toast.Warning("请先选择一篇帖子，或输入有效的帖子 ID");
             return;
         }
 
         if (!double.TryParse(SponsorAmountText.Trim(), out var amount) || amount <= 0)
         {
-            _toast.Warning("请填写有效赞助金额");
+            _toast.Warning("请填写有效的赞助金额");
             return;
         }
 
         try
         {
-            IsBusy = true;
+            IsLoadingAwards = true;
             var result = await _api.SponsorPostAsync(postId, new PostSponsorRequest { Amount = amount }).ConfigureAwait(true);
             var confirmedAmount = result.Amount > 0 ? result.Amount : amount;
             MonetizeStatus = result.OrderId == Guid.Empty
                 ? $"已赞助 {confirmedAmount:0.##}"
-                : $"赞助订单 {result.OrderId:D} · {confirmedAmount:0.##}";
+                : $"赞助成功 · {confirmedAmount:0.##} · 订单号 {result.OrderId.ToString("D")[..8]}";
             _toast.Success("赞助成功");
         }
         catch (SolarApiException ex)
         {
-            MonetizeStatus = $"赞助失败：{ex.Message}";
-            _toast.Error(ex.Message);
+            MonetizeStatus = $"赞助失败：{ex.ApiMessage ?? ex.Message}";
+            _toast.Error(ex.ApiMessage ?? ex.Message);
         }
         finally
         {
-            IsBusy = false;
+            IsLoadingAwards = false;
+        }
+    }
+
+    private void NotifyPublisherProperties()
+    {
+        OnPropertyChanged(nameof(MyPublishersVisibility));
+        OnPropertyChanged(nameof(MyPublishersEmptyVisibility));
+        OnPropertyChanged(nameof(MyPublishersCountText));
+        OnPropertyChanged(nameof(PublisherInvitesSectionVisibility));
+    }
+
+    private void NotifySearchPublisherProperties()
+    {
+        OnPropertyChanged(nameof(SearchPublishersSectionVisibility));
+        OnPropertyChanged(nameof(SearchPublishersVisibility));
+        OnPropertyChanged(nameof(SearchPublishersEmptyVisibility));
+    }
+
+    private void NotifyCollectionProperties()
+    {
+        OnPropertyChanged(nameof(CollectionsSectionVisibility));
+        OnPropertyChanged(nameof(CollectionsVisibility));
+        OnPropertyChanged(nameof(CollectionsEmptyVisibility));
+    }
+
+    private void NotifySubscriptionProperties()
+    {
+        OnPropertyChanged(nameof(PublisherSubscriptionsVisibility));
+        OnPropertyChanged(nameof(PublisherSubscriptionsEmptyVisibility));
+        OnPropertyChanged(nameof(PostSubscriptionsVisibility));
+        OnPropertyChanged(nameof(PostSubscriptionsEmptyVisibility));
+    }
+
+    private void NotifyBookmarkProperties()
+    {
+        OnPropertyChanged(nameof(BookmarksVisibility));
+        OnPropertyChanged(nameof(BookmarksEmptyVisibility));
+        OnPropertyChanged(nameof(BookmarksCountText));
+    }
+
+    private void NotifyDraftAndFeaturedProperties()
+    {
+        OnPropertyChanged(nameof(DraftsVisibility));
+        OnPropertyChanged(nameof(DraftsEmptyVisibility));
+        OnPropertyChanged(nameof(DraftsCountText));
+        OnPropertyChanged(nameof(FeaturedVisibility));
+        OnPropertyChanged(nameof(FeaturedEmptyVisibility));
+        OnPropertyChanged(nameof(FeaturedCountText));
+    }
+
+    private void NotifyTagCategoryProperties()
+    {
+        OnPropertyChanged(nameof(TagsVisibility));
+        OnPropertyChanged(nameof(TagsEmptyVisibility));
+        OnPropertyChanged(nameof(TagsCountText));
+        OnPropertyChanged(nameof(CategoriesVisibility));
+        OnPropertyChanged(nameof(CategoriesEmptyVisibility));
+        OnPropertyChanged(nameof(CategoriesCountText));
+    }
+
+    private void NotifyStickerProperties()
+    {
+        OnPropertyChanged(nameof(StickerPacksVisibility));
+        OnPropertyChanged(nameof(StickerPacksEmptyVisibility));
+        OnPropertyChanged(nameof(StickerPacksCountText));
+    }
+
+    private void NotifyStickerSearchProperties()
+    {
+        OnPropertyChanged(nameof(StickerSearchResultsVisibility));
+        OnPropertyChanged(nameof(StickerSearchVisibility));
+        OnPropertyChanged(nameof(StickerSearchHitsVisibility));
+        OnPropertyChanged(nameof(StickerSearchEmptyVisibility));
+    }
+
+    private void NotifyOpenPackProperties()
+    {
+        OnPropertyChanged(nameof(OpenPackStickersVisibility));
+        OnPropertyChanged(nameof(OpenPackEmptyVisibility));
+    }
+
+    private void NotifyAwardProperties()
+    {
+        OnPropertyChanged(nameof(AwardsVisibility));
+        OnPropertyChanged(nameof(AwardsEmptyVisibility));
+        OnPropertyChanged(nameof(AwardsEmptyHint));
+    }
+
+    private static void ReplaceAll<T>(ObservableCollection<T> target, IEnumerable<T> items)
+    {
+        target.Clear();
+        foreach (var item in items)
+        {
+            target.Add(item);
         }
     }
 
     private static SocialListItemViewModel ToPublisherItem(SnPublisher p)
-        => new(
+    {
+        var typeLabel = p.Type switch
+        {
+            PublisherType.Individual => "个人发布者",
+            PublisherType.Organization => "组织发布者",
+            _ => "发布者",
+        };
+
+        var meta = p.Rating > 0 ? $"{typeLabel} · 评分 {p.Rating:0.#}" : typeLabel;
+        return new SocialListItemViewModel(
             p.Id.ToString("D"),
             p.Nick ?? p.Name ?? "发布者",
-            p.Name is { } n ? $"@{n}" : "",
-            $"{p.Type} · 评分 {p.Rating:0.#}",
+            p.Name is { } n ? $"@{n}" : string.Empty,
+            meta,
             p)
         {
             Slug = p.Name,
         };
+    }
 
     private static async Task<(T? Value, SolarApiException? Error)> FetchSectionAsync<T>(Func<Task<T>> fetch)
         where T : class
@@ -967,25 +1209,18 @@ public partial class SphereExploreViewModel : ObservableObject
         }
     }
 
-    private static async Task Safe(Func<Task> action)
+    private static async Task SafeCollectAsync(Func<Task> action, List<string>? failures)
     {
         try
         {
             await action().ConfigureAwait(true);
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex)
         {
+            failures?.Add(ex.ApiMessage ?? ex.Message);
         }
         catch (Exception)
         {
         }
-    }
-
-    private static string Append(string? existing, string next)
-    {
-        var combined = string.IsNullOrWhiteSpace(existing) ? next : existing + "\n" + next;
-        return combined.Length <= MaxInfoMessageLength
-            ? combined
-            : combined[^MaxInfoMessageLength..].TrimStart();
     }
 }

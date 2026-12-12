@@ -26,27 +26,19 @@ internal static class NativeVideoThumbnailer
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var tempPath = outputPath + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
             var result = await Task.Run(
                 () => GenerateVideoThumbnail(
                     inputPath,
-                    tempPath,
+                    outputPath,
                     (uint)Math.Clamp(width, 1, 4096),
                     (uint)Math.Clamp(height, 1, 4096),
                     Math.Max(0, position.Ticks)),
                 cancellationToken).ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (result < 0 || !File.Exists(tempPath) || new FileInfo(tempPath).Length == 0)
-            {
-                return false;
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
-            File.Move(tempPath, outputPath, overwrite: true);
-            return true;
+            return result >= 0 && File.Exists(outputPath) && new FileInfo(outputPath).Length > 0;
         }
         catch (DllNotFoundException)
         {
@@ -55,17 +47,6 @@ internal static class NativeVideoThumbnailer
         catch (EntryPointNotFoundException)
         {
             return false;
-        }
-        finally
-        {
-            try
-            {
-                if (File.Exists(tempPath)) File.Delete(tempPath);
-            }
-            catch
-            {
-                // Best-effort temporary cleanup.
-            }
         }
     }
 }

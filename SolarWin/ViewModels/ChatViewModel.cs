@@ -18,6 +18,7 @@ public partial class ChatViewModel : ObservableObject
 {
     private readonly ISolarApiClient _api;
     private readonly IAuthService _authService;
+    private readonly AuthSessionGate _authSession;
     private readonly IToastService _toast;
     private readonly IChatWebSocketService _ws;
     private readonly IChatMessageNotifier _messageNotifier;
@@ -35,6 +36,7 @@ public partial class ChatViewModel : ObservableObject
     public ChatViewModel(
         ISolarApiClient api,
         IAuthService authService,
+        AuthSessionGate authSession,
         IToastService toast,
         IChatWebSocketService ws,
         IChatMessageNotifier messageNotifier,
@@ -44,6 +46,7 @@ public partial class ChatViewModel : ObservableObject
     {
         _api = api;
         _authService = authService;
+        _authSession = authSession;
         _toast = toast;
         _ws = ws;
         _messageNotifier = messageNotifier;
@@ -51,6 +54,8 @@ public partial class ChatViewModel : ObservableObject
         _roomStore = roomStore;
         _imageLoader = imageLoader;
         _authService.AuthenticationStateChanged += OnAuthStateChanged;
+        Rooms.CollectionChanged += (_, _) => NotifyRoomCollectionState();
+        Groups.CollectionChanged += (_, _) => OnPropertyChanged(nameof(GroupsEmptyVisibility));
         BindCacheToAccount();
     }
 
@@ -93,6 +98,11 @@ public partial class ChatViewModel : ObservableObject
     public ObservableCollection<UserSearchResultItem> UserSearchResults { get; } = [];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageLoading))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageError))]
+    [NotifyPropertyChangedFor(nameof(ShowInlineError))]
+    [NotifyPropertyChangedFor(nameof(ShowToolbarBusy))]
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
@@ -255,10 +265,42 @@ public partial class ChatViewModel : ObservableObject
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowToolbarBusy))]
     public partial bool IsRefreshing { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageError))]
+    [NotifyPropertyChangedFor(nameof(ShowInlineError))]
     public partial string? ErrorMessage { get; set; }
+
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    public bool ShowEmptyState => !IsBusy && !HasError && Rooms.Count == 0;
+
+    public bool ShowFullPageLoading => IsBusy && Rooms.Count == 0;
+
+    public bool ShowFullPageError => !IsBusy && HasError && Rooms.Count == 0;
+
+    public bool ShowInlineError => !IsBusy && HasError && Rooms.Count > 0;
+
+    public bool ShowToolbarBusy => (IsBusy || IsRefreshing) && Rooms.Count > 0;
+
+    public Visibility GroupsEmptyVisibility =>
+        Groups.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    [RelayCommand]
+    private void ClearSelectedGroup() => SelectedGroup = null;
+
+    private void NotifyRoomCollectionState()
+    {
+        OnPropertyChanged(nameof(ShowEmptyState));
+        OnPropertyChanged(nameof(ShowFullPageLoading));
+        OnPropertyChanged(nameof(ShowFullPageError));
+        OnPropertyChanged(nameof(ShowInlineError));
+        OnPropertyChanged(nameof(ShowToolbarBusy));
+    }
 
     [ObservableProperty]
     public partial string StatusText { get; set; } = string.Empty;
@@ -415,11 +457,13 @@ public partial class ChatViewModel : ObservableObject
     [RelayCommand]
     private async Task LoadAsync()
     {
+        var session = _authSession.Version;
         EnsureRealtimeStarted();
         BindCacheToAccount();
 
         // Project L1 / SQLite → UI before network (fully async; no sync-over-async).
         await ApplyRoomsFromCacheIfEmptyAsync().ConfigureAwait(true);
+        if (session != _authSession.Version || _authSession.IsTransitioning) return;
 
         // Soft entry: show cache immediately, refresh in background if stale.
         if (IsCacheFresh)
@@ -446,6 +490,11 @@ public partial class ChatViewModel : ObservableObject
             return;
         }
 
+        var session = _authSession.Version;
+        var meId = _authService.CurrentAccount?.Id;
+        bool OwnsCache() => session == _authSession.Version && !_authSession.IsTransitioning
+            && meId == _authService.CurrentAccount?.Id && meId == _cache.BoundAccountId;
+
         if (!_cache.TryGetRooms(out var rooms) || rooms.Count == 0)
         {
             if (!await _cache.HydrateRoomsFromDiskAsync().ConfigureAwait(false)
@@ -456,8 +505,8 @@ public partial class ChatViewModel : ObservableObject
             }
         }
 
+        if (!OwnsCache()) return;
         _cache.TryGetSummary(out var summary);
-        var meId = _authService.CurrentAccount?.Id;
         var dict = summary as Dictionary<string, ChatSummaryResponse>
                    ?? summary.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
         var items = BuildItems(rooms.ToList(), dict.Count > 0 ? dict : null, meId);
@@ -465,7 +514,7 @@ public partial class ChatViewModel : ObservableObject
         // MergeRooms / collection mutations must run on UI when we resumed off-UI after await.
         await RunOnUiAsync(() =>
         {
-            if (Rooms.Count > 0)
+            if (Rooms.Count > 0 || !OwnsCache())
             {
                 return;
             }
@@ -532,6 +581,11 @@ public partial class ChatViewModel : ObservableObject
     private async Task RefreshAsync(bool silent)
     {
         var gen = ++_loadGeneration;
+        var session = _authSession.Version;
+        var meId = _authService.CurrentAccount?.Id;
+        bool IsCurrent() => gen == _loadGeneration && session == _authSession.Version
+            && !_authSession.IsTransitioning && meId == _authService.CurrentAccount?.Id;
+
         try
         {
             if (silent)
@@ -544,8 +598,9 @@ public partial class ChatViewModel : ObservableObject
                 ErrorMessage = null;
             }
 
+            if (!IsCurrent()) return;
             BindCacheToAccount();
-            var meId = _authService.CurrentAccount?.Id;
+            var writer = _cache.CaptureWriter();
             var pendingRoomListRepair = _cache.FindPendingRepair(Guid.Empty);
             var roomsFromServer = false;
             var summaryTask = FetchChatSummaryAsync();
@@ -560,12 +615,14 @@ public partial class ChatViewModel : ObservableObject
             {
                 rooms = await _api.GetChatRoomsAsync().ConfigureAwait(true);
                 roomsFromServer = true;
-                if (gen != _loadGeneration) return;
+                if (!IsCurrent()) return;
                 // L1 only until summary arrives; then PersistRoomsFullAsync with remove-missing.
-                await _cache.SetRoomsAsync(rooms, persistSqlite: false);
+                if (writer is not null)
+                    await _cache.SetRoomsAsync(rooms, persistSqlite: false, expectedWriter: writer);
             }
-            catch (SolarApiException ex)
+            catch (Exception ex) when (ex is SolarApiException or System.Text.Json.JsonException)
             {
+                if (!IsCurrent()) return;
                 rooms = [];
                 if (_cache.TryGetRooms(out var mem) && mem.Count > 0)
                 {
@@ -576,6 +633,7 @@ public partial class ChatViewModel : ObservableObject
                     }
                 }
                 else if (await _cache.HydrateRoomsFromDiskAsync().ConfigureAwait(false)
+                         && IsCurrent()
                          && _cache.TryGetRooms(out var disk)
                          && disk.Count > 0)
                 {
@@ -587,11 +645,12 @@ public partial class ChatViewModel : ObservableObject
                 }
                 else if (!HasCache)
                 {
-                    ErrorMessage = $"会话列表：{ex.ApiMessage ?? ex.Message}";
+                    if (!IsCurrent()) return;
+                    ErrorMessage = $"会话列表：{(ex as SolarApiException)?.ApiMessage ?? ex.Message}";
                 }
             }
 
-            if (gen != _loadGeneration)
+            if (!IsCurrent())
             {
                 return;
             }
@@ -610,7 +669,7 @@ public partial class ChatViewModel : ObservableObject
 
             var (summaryResult, summaryOk) = await summaryTask.ConfigureAwait(true);
             Dictionary<string, ChatSummaryResponse>? summary = summaryResult;
-            if (gen != _loadGeneration)
+            if (!IsCurrent())
             {
                 return;
             }
@@ -620,7 +679,8 @@ public partial class ChatViewModel : ObservableObject
                 if (summary is not null)
                 {
                     KeepLocalReads(summary);
-                    _cache.SetSummary(summary);
+                    if (writer is not null)
+                        _cache.SetSummary(summary, expectedWriter: writer);
                     MergeRooms(BuildItems(rooms, summary, meId));
                 }
             }
@@ -629,7 +689,7 @@ public partial class ChatViewModel : ObservableObject
                 summary = cachedSummary;
             }
 
-            if (gen != _loadGeneration)
+            if (!IsCurrent())
             {
                 return;
             }
@@ -637,14 +697,14 @@ public partial class ChatViewModel : ObservableObject
             // Paint uses the rooms already in hand. SQLite waits until after that.
             // An account-wide repair covers summary rows, so a cached summary must not clear it,
             // and the marker is removed only after this batch commits.
-            if (rooms.Count > 0)
+            if (rooms.Count > 0 && writer is not null)
             {
                 var completedRepair = roomsFromServer && summaryOk && summary is not null
                     ? pendingRoomListRepair
                     : null;
                 var committed = await _cache.PersistRoomsFullAsync(
-                    rooms, summary, removeMissing: roomsFromServer, completedRepair: completedRepair);
-                if (gen != _loadGeneration)
+                    rooms, summary, removeMissing: roomsFromServer, completedRepair: completedRepair, expectedWriter: writer);
+                if (!IsCurrent())
                 {
                     return;
                 }
@@ -656,8 +716,11 @@ public partial class ChatViewModel : ObservableObject
             }
 
             await RefreshUnreadAndInvitesAsync(gen, unreadTask, invitesTask, unreadRevision).ConfigureAwait(true);
+            if (!IsCurrent()) return;
             await RefreshGroupsAsync(gen, groupsTask).ConfigureAwait(true);
+            if (!IsCurrent()) return;
             await ApplyRoomsSyncAsync(gen, syncTask, unreadRevision).ConfigureAwait(true);
+            if (!IsCurrent()) return;
 
             RefreshStatusText();
             if (Rooms.Count > 0
@@ -679,7 +742,7 @@ public partial class ChatViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            if (gen != _loadGeneration) return;
+            if (!IsCurrent()) return;
             if (!HasCache)
             {
                 ErrorMessage = ex.Message;
@@ -700,8 +763,9 @@ public partial class ChatViewModel : ObservableObject
     public async Task MarkRoomReadAsync(Guid roomId)
     {
         var accountId = _authService.CurrentAccount?.Id;
+        var writer = _cache.CaptureWriter();
         var readVersion = await MarkRoomReadLocalAsync(roomId);
-        if (accountId is null || _authService.CurrentAccount?.Id != accountId)
+        if (accountId is null || _authService.CurrentAccount?.Id != accountId || !ReferenceEquals(_cache.CaptureWriter(), writer))
         {
             return;
         }
@@ -709,6 +773,7 @@ public partial class ChatViewModel : ObservableObject
         try
         {
             await _api.MarkChatRoomReadAsync(roomId.ToString()).ConfigureAwait(true);
+            if (_authService.CurrentAccount?.Id != accountId || !ReferenceEquals(_cache.CaptureWriter(), writer)) return;
             Rooms.FirstOrDefault(room => room.RoomId == roomId)?.ClearReadMark(readVersion);
             NoteLocalUnreadChange();
         }
@@ -756,23 +821,51 @@ public partial class ChatViewModel : ObservableObject
     [RelayCommand]
     private async Task MarkAllReadAsync()
     {
+        var writer = _cache.CaptureWriter();
+        if (writer is null)
+        {
+            _toast.Error("本地数据库未绑定，未能保存已读状态。");
+            return;
+        }
+
+        var requestedAt = DateTimeOffset.UtcNow;
+        var reads = Rooms.ToDictionary(room => room.RoomId, room =>
+            (Sequence: LocalReadSequence(room), Version: room.ReadMarkVersion));
         try
         {
+            var storedRooms = await _roomStore.GetRoomsOrderedAsync().ConfigureAwait(true);
+            if (!ReferenceEquals(_cache.CaptureWriter(), writer)) return;
+            var boundaries = reads.ToDictionary(pair => pair.Key, pair => pair.Value.Sequence);
+            foreach (var room in storedRooms)
+            {
+                if ((room.LastMessageAt ?? room.LastActivity) <= requestedAt)
+                {
+                    boundaries.TryAdd(room.RoomId, room.LastMessageSequence ?? 0);
+                }
+            }
+
+            var operation = new MarkRoomsReadOp(boundaries.Select(pair => (pair.Key, pair.Value)).ToArray(), requestedAt);
             await _api.MarkAllChatRoomsReadAsync().ConfigureAwait(true);
-            var reads = Rooms
-                .Select(room => (room.RoomId, LastReadSequence: LocalReadSequence(room)))
-                .ToArray();
-            await _cache.MarkRoomsReadPersistedAsync(reads).ConfigureAwait(true);
+            if (!ReferenceEquals(_cache.CaptureWriter(), writer)) return;
+            await _cache.MarkRoomsReadPersistedAsync(operation, writer).ConfigureAwait(true);
+            if (!ReferenceEquals(_cache.CaptureWriter(), writer)) return;
             NoteLocalUnreadChange();
             foreach (var room in Rooms)
             {
-                var version = room.MarkReadLocal();
-                room.ClearReadMark(version);
+                if (reads.TryGetValue(room.RoomId, out var read))
+                {
+                    room.ApplyConfirmedRead(read.Sequence, read.Version, requestedAt);
+                }
             }
 
-            TotalUnreadCount = 0;
+            TotalUnreadCount = Rooms.Sum(room => room.UnreadCount);
+            _cache.TotalUnread = TotalUnreadCount;
             RefreshStatusText();
             _toast.Success("已全部标为已读");
+        }
+        catch (OperationCanceledException)
+        {
+            // Account changed before the operation was acknowledged.
         }
         catch (Exception ex) when (ex is SolarApiException or IOException or InvalidOperationException)
         {

@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using SolarWin.Data;
+using SolarWin.Data.Migrations;
 using SolarWin.Repositories;
 using SolarWin.Models;
 using SolarWin.Services;
@@ -15,8 +17,7 @@ namespace SolarWin.Tests;
 /// the FTS wiring silently return zero results. GUIDs are written in UPPER-case "D" format
 /// because that is what EF Core persists, and the columns carry no <c>COLLATE NOCASE</c>.
 ///
-/// Everything here exercises the shipping DDL via <see cref="ChatMessagesFtsDdl.UpStatements"/>,
-/// so a regression in the migration fails these tests instead of leaking into a release.
+/// The scratch database runs the shipping FTS and maintenance DDL.
 /// </summary>
 public class ChatSearchRepositoryTests
 {
@@ -265,6 +266,55 @@ public class ChatSearchRepositoryTests
     // ----- Trigger synchronisation -----
 
     [Fact]
+    public async Task UpgradingFtsTriggerSkipsUnchangedTextAndKeepsExistingIndex()
+    {
+        await using var db = await TempChatDatabase.CreateAsync(applyFts: false);
+        await db.ApplyFtsMigrationAsync(includeMaintenance: false);
+        var messageId = Guid.NewGuid();
+        await db.AddMessageAsync("明天去露营吧", messageId: messageId);
+        var repo = db.CreateRepository();
+        const string original = "\"去露营\"";
+        Assert.Single(await repo.SearchByFtsAsync(original, null, 50, 0, default));
+
+        await db.ApplyMaintenanceMigrationAsync();
+        Assert.Single(await repo.SearchByFtsAsync(original, null, 50, 0, default));
+
+        // The base-table write counts once. The unchanged body should cause zero FTS writes.
+        Assert.Equal(1L, await db.CountChangesAsync("""
+            UPDATE chat_messages SET Content = Content, DeletedAt = '2026-12-07T00:00:00Z';
+            """));
+        Assert.Empty(await repo.SearchByFtsAsync(original, null, 50, 0, default));
+        await db.ExecuteAsync("UPDATE chat_messages SET DeletedAt = NULL;");
+        Assert.Single(await repo.SearchByFtsAsync(original, null, 50, 0, default));
+
+        await db.UpdateContentAsync(messageId, "今天去爬山吧");
+        Assert.Empty(await repo.SearchByFtsAsync(original, null, 50, 0, default));
+        Assert.Single(await repo.SearchByFtsAsync("\"去爬山\"", null, 50, 0, default));
+    }
+
+    [Fact]
+    public async Task MaintenanceMigrationUsesAndRemovesGlobalEvictionIndex()
+    {
+        await using var db = await TempChatDatabase.CreateAsync();
+        await db.AddMessageAsync("明天去露营吧");
+        const string selection = """
+            SELECT RowId FROM chat_messages
+            WHERE julianday(COALESCE(CreatedAt, SyncedAt)) < julianday(@cutoff)
+            ORDER BY RoomSequence
+            LIMIT 128;
+            """;
+        const string index = "IX_messages_global_age";
+        var cutoff = ("@cutoff", (object?)"2026-12-07T00:00:00Z");
+        var plan = await db.ExplainPlanAsync(selection, cutoff);
+        Assert.Contains(plan, detail => detail.Contains(index, StringComparison.Ordinal));
+
+        await db.ApplyMaintenanceMigrationAsync(reverse: true);
+        plan = await db.ExplainPlanAsync(selection, cutoff);
+        Assert.DoesNotContain(plan, detail => detail.Contains(index, StringComparison.Ordinal));
+        Assert.True(await db.CountChangesAsync("UPDATE chat_messages SET DeletedAt = NULL;") > 1);
+    }
+
+    [Fact]
     public async Task DecryptRecovery_LeavesNoStaleTokensBehind()
     {
         // The hazard the mirror-style triggers exist to prevent: a message lands as an
@@ -492,11 +542,26 @@ public class ChatSearchRepositoryTests
             return connection;
         }
 
-        public async Task ApplyFtsMigrationAsync()
+        public async Task ApplyFtsMigrationAsync(bool includeMaintenance = true)
         {
             foreach (var statement in ChatMessagesFtsDdl.UpStatements)
             {
                 await ExecuteAsync(statement);
+            }
+
+            if (includeMaintenance)
+            {
+                await ApplyMaintenanceMigrationAsync();
+            }
+        }
+
+        public async Task ApplyMaintenanceMigrationAsync(bool reverse = false)
+        {
+            var migration = new OptimizeChatMessageMaintenance();
+            var operations = reverse ? migration.DownOperations : migration.UpOperations;
+            foreach (var operation in operations.Cast<SqlOperation>())
+            {
+                await ExecuteAsync(operation.Sql);
             }
         }
 
@@ -507,6 +572,20 @@ public class ChatSearchRepositoryTests
             await using var command = connection.CreateCommand();
             command.CommandText = sql;
             await command.ExecuteNonQueryAsync();
+        }
+
+        public async Task<long> CountChangesAsync(string sql)
+        {
+            await using var connection = new SqliteConnection($"Data Source={_path}");
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            const string count = "SELECT total_changes();";
+            command.CommandText = count;
+            var before = Convert.ToInt64(await command.ExecuteScalarAsync());
+            command.CommandText = sql;
+            await command.ExecuteNonQueryAsync();
+            command.CommandText = count;
+            return Convert.ToInt64(await command.ExecuteScalarAsync()) - before;
         }
 
         public async Task AddRoomAsync(Guid roomId, string? name = null, string? payloadJson = null)

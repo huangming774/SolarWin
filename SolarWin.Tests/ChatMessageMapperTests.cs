@@ -7,6 +7,38 @@ namespace SolarWin.Tests;
 
 public class ChatMessageMapperTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CiphertextOnlyMessageKeepsLocalBody(bool optimistic)
+    {
+        var id = Guid.NewGuid();
+        var time = DateTimeOffset.UtcNow;
+        var local = new SnChatMessage
+        {
+            Id = optimistic ? Guid.Empty : id,
+            ClientMessageId = "local-client-id",
+            Content = "decrypted body",
+            IsEncrypted = true,
+            CreatedAt = optimistic ? time.AddSeconds(10) : time,
+        };
+        var received = new SnChatMessage
+        {
+            Id = id,
+            ClientMessageId = local.ClientMessageId,
+            IsEncrypted = true,
+            Ciphertext = [1, 2, 3],
+            CreatedAt = time,
+            RoomSequence = 9,
+        };
+
+        var merged = ChatMessageMapper.MergeExistingMessage(local, received, ChatMessageSource.Api);
+        Assert.Equal(id, merged.Id);
+        Assert.Equal(9, merged.RoomSequence);
+        Assert.Equal(local.Content, merged.Content);
+        Assert.Equal(received.Ciphertext, merged.Ciphertext);
+    }
+
     [Fact]
     public void RoundTrip_Preserves_ByteArrays_And_Meta()
     {

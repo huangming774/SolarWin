@@ -17,9 +17,11 @@ public sealed class RoomLocalStore : IRoomLocalStore
     }
 
     public async Task<IReadOnlyList<ChatRoomEntity>> GetRoomsOrderedAsync(
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? expectedAccountId = null)
     {
-        if (_dbFactory.CaptureBinding() is not { } binding)
+        if (_dbFactory.CaptureBinding() is not { } binding
+            || expectedAccountId.HasValue && binding.AccountId != expectedAccountId.Value)
         {
             return Array.Empty<ChatRoomEntity>();
         }

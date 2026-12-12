@@ -5,33 +5,41 @@ internal static class DatabaseFileCleanup
 {
     public static bool TryDeleteAll(params string[] paths)
     {
-        foreach (var path in paths)
-        {
-            if (!TryDelete(path))
-            {
-                return false;
-            }
-        }
-
-        return paths.All(path => !File.Exists(path));
-    }
-
-    private static bool TryDelete(string path)
-    {
-        if (!File.Exists(path))
-        {
-            return true;
-        }
-
+        var handles = new List<FileStream>();
+        var existing = new List<string>();
         try
         {
-            File.Delete(path);
+            foreach (var path in paths)
+            {
+                try
+                {
+                    // Deny data access while checking all sidecars. Existing readers/writers
+                    // and read-only files fail here before any member of the set is deleted.
+                    handles.Add(new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete));
+                    existing.Add(path);
+                }
+                catch (FileNotFoundException)
+                {
+                }
+                catch (DirectoryNotFoundException)
+                {
+                }
+            }
+
+            foreach (var path in existing)
+            {
+                File.Delete(path);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return false;
         }
+        finally
+        {
+            foreach (var handle in handles) handle.Dispose();
+        }
 
-        return !File.Exists(path);
+        return paths.All(path => !File.Exists(path));
     }
 }

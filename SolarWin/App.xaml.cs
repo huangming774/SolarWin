@@ -12,6 +12,7 @@ namespace SolarWin;
 /// </summary>
 public partial class App : Application
 {
+    private readonly bool _packageSmokeRequested = Environment.GetCommandLineArgs() is [_, "--package-smoke"];
     private readonly IServiceProvider _services;
     private string? _pendingDeepLink;
 
@@ -27,7 +28,10 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
-        AppPaths.EnsureDirectories();
+        if (!_packageSmokeRequested)
+        {
+            AppPaths.EnsureDirectories();
+        }
         _services = ConfigureServices();
         Services = _services;
         UnhandledException += (_, e) =>
@@ -97,6 +101,12 @@ public partial class App : Application
 
     protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
+        if (_packageSmokeRequested)
+        {
+            Environment.Exit(await RunPackageSmokeAsync());
+            return;
+        }
+
         // Capture activation URI: CLI (unpackaged) or AppLifecycle (packaged).
         try
         {

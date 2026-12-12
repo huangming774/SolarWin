@@ -83,12 +83,16 @@ public partial class ChatRoomListItem : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasUnread))]
     [NotifyPropertyChangedFor(nameof(UnreadOpacity))]
+    [NotifyPropertyChangedFor(nameof(UnreadVisibility))]
     [NotifyPropertyChangedFor(nameof(UnreadBadge))]
     public partial int UnreadCount { get; set; }
 
     public bool HasUnread => UnreadCount > 0;
 
     public double UnreadOpacity => HasUnread ? 1.0 : 0.0;
+
+    public Microsoft.UI.Xaml.Visibility UnreadVisibility =>
+        HasUnread ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     public string UnreadBadge => UnreadCount > 99 ? "99+" : (UnreadCount > 0 ? UnreadCount.ToString() : string.Empty);
 
@@ -124,9 +128,18 @@ public partial class ChatRoomListItem : ObservableObject
         ReadMarkedAt = null;
     }
 
-    /// <summary>
-    /// Keep the newer preview and do not let an older snapshot reopen a local read.
-    /// </summary>
+    internal void ApplyConfirmedRead(long sequence, int version, DateTimeOffset requestedAt)
+    {
+        ReadThroughSequence = Math.Max(ReadThroughSequence, sequence);
+        if (ReadMarkVersion != version) return;
+        ClearReadMark(version);
+        if (PreviewSequence <= sequence && (PreviewAt is not { } at || at <= requestedAt))
+        {
+            ApplyUnread(0);
+        }
+    }
+
+    /// <summary>Keep the newer preview and do not reopen a local read with an older snapshot.</summary>
     internal void MergeSnapshotFrom(ChatRoomListItem incoming)
     {
         var incomingAt = incoming.PreviewAt;

@@ -26,6 +26,9 @@ public sealed class AuthService : IAuthService
     private readonly IAccountDbContextFactory _accountDb;
     private readonly IChatWritePump _writePump;
     private readonly IMlsClientService _mls;
+    private readonly object _mlsInitializationLock = new();
+    private CancellationTokenSource? _mlsInitialization;
+    private long? _mlsInitializationVersion;
     private readonly IHttpClientFactory _httpClientFactory;
     private DateTimeOffset? _accessExpiresAt;
     private readonly AuthSessionGate _session;
@@ -81,7 +84,6 @@ public sealed class AuthService : IAuthService
             }
 
             BindLocalDatabaseIfPossible();
-            await InitializeMlsBestEffortAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
@@ -119,6 +121,7 @@ public sealed class AuthService : IAuthService
 
         _session.ThrowIfChanged(version);
         await RaiseAuthChangedAsync().ConfigureAwait(false);
+        ScheduleMlsInitialization(version);
     }
 
     public async Task<TokenExchangeResponse> LoginAsync(
@@ -416,9 +419,12 @@ public sealed class AuthService : IAuthService
         ArgumentNullException.ThrowIfNull(request);
         var tokens = await _api.RecoverAccountAsync(request, cancellationToken).ConfigureAwait(false);
         await PersistTokensAsync(tokens, cancellationToken).ConfigureAwait(false);
+        var version = _session.Version;
         await LoadCurrentAccountBestEffortAsync(cancellationToken).ConfigureAwait(false);
+        _session.ThrowIfChanged(version);
         IsAuthenticated = true;
         await RaiseAuthChangedAsync().ConfigureAwait(false);
+        ScheduleMlsInitialization(version);
         return tokens;
     }
 
@@ -431,6 +437,7 @@ public sealed class AuthService : IAuthService
 
     public async Task LogoutAsync(CancellationToken cancellationToken = default)
     {
+        CancelMlsInitialization();
         try
         {
             await _api.PostAsync("/stargate/auth/logout", cancellationToken).ConfigureAwait(false);
@@ -440,19 +447,20 @@ public sealed class AuthService : IAuthService
             // Best-effort server logout.
         }
 
-        try
-        {
-            await _mls.ResetAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is MlsClientException or MlsNativeException)
-        {
-            System.Diagnostics.Debug.WriteLine($"[MLS] reset on logout failed: {ex.GetType().Name}");
-        }
-
         await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            CancelMlsInitialization();
             _session.BeginTransition();
+            try
+            {
+                await _mls.ResetAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is MlsClientException or MlsNativeException)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MLS] reset on logout failed: {ex.GetType().Name}");
+            }
+
             await _ws.DisconnectAsync().ConfigureAwait(false);
             await _sessions.OnLoggedOutAsync(removeProfile: false, cancellationToken).ConfigureAwait(false);
             await _api.SetBearerTokenAsync(null, cancellationToken).ConfigureAwait(false);
@@ -469,6 +477,7 @@ public sealed class AuthService : IAuthService
         await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            CancelMlsInitialization();
             _session.BeginTransition();
             CurrentAccount = null;
             IsAuthenticated = false;
@@ -545,11 +554,13 @@ public sealed class AuthService : IAuthService
     private async Task<TokenExchangeResponse> FinishLoginAsync(Guid challengeId, CancellationToken cancellationToken)
     {
         var tokens = await ExchangeTokenAsync(challengeId, cancellationToken).ConfigureAwait(false);
+        var version = _session.Version;
         await LoadCurrentAccountBestEffortAsync(cancellationToken).ConfigureAwait(false);
-        await InitializeMlsBestEffortAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
+        _session.ThrowIfChanged(version);
         IsAuthenticated = true;
         await RaiseAuthChangedAsync().ConfigureAwait(false);
+        ScheduleMlsInitialization(version);
         return tokens;
     }
 
@@ -609,23 +620,52 @@ public sealed class AuthService : IAuthService
         }
     }
 
-    private async Task InitializeMlsBestEffortAsync(CancellationToken cancellationToken)
+    private void ScheduleMlsInitialization(long version)
     {
-        if (_sessions.ActiveAccountId is null) return;
-        try
+        lock (_mlsInitializationLock)
         {
-            await _mls.InitializeAsync(cancellationToken).ConfigureAwait(false);
+            if (!IsAuthenticated || CurrentAccount is not { } account || account.Id != _sessions.ActiveAccountId
+                || version != _session.Version || _session.IsTransitioning || _mlsInitializationVersion == version)
+            {
+                return;
+            }
+
+            _mlsInitialization?.Cancel();
+            var lifetime = new CancellationTokenSource();
+            _mlsInitialization = lifetime;
+            _mlsInitializationVersion = version;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    _session.ThrowIfChanged(version);
+                    await _mls.InitializeAsync(lifetime.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is SolarApiException or MlsClientException or MlsNativeException
+                    or DllNotFoundException or BadImageFormatException or System.Security.Cryptography.CryptographicException
+                    or IOException or JsonException or System.Net.Http.HttpRequestException or OperationCanceledException or ObjectDisposedException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[MLS] background initialization unavailable: {ex.GetType().Name}");
+                }
+                finally
+                {
+                    lock (_mlsInitializationLock)
+                    {
+                        if (ReferenceEquals(_mlsInitialization, lifetime)) _mlsInitialization = null;
+                        lifetime.Dispose();
+                    }
+                }
+            });
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+    }
+
+    private void CancelMlsInitialization()
+    {
+        lock (_mlsInitializationLock)
         {
-            throw;
-        }
-        catch (Exception ex) when (ex is SolarApiException or MlsClientException or MlsNativeException
-            or DllNotFoundException or BadImageFormatException or System.Security.Cryptography.CryptographicException
-            or IOException or JsonException or System.Net.Http.HttpRequestException or OperationCanceledException)
-        {
-            // Authentication remains valid; MLS rooms themselves stay fail-closed and surface the error.
-            System.Diagnostics.Debug.WriteLine($"[MLS] initialization unavailable: {ex.GetType().Name}");
+            _mlsInitialization?.Cancel();
+            _mlsInitialization = null;
+            _mlsInitializationVersion = null;
         }
     }
 
@@ -806,6 +846,7 @@ public sealed class AuthService : IAuthService
         await _session.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            CancelMlsInitialization();
             _session.BeginTransition();
             CurrentAccount = null;
             IsAuthenticated = false;

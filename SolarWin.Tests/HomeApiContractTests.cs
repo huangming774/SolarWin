@@ -40,6 +40,8 @@ public sealed class HomeApiContractTests
 
         await client.GetFriendsOverviewAsync(includeOffline: true);
         await client.GetFriendsOverviewAsync();
+        await client.GetMyBoardAsync();
+        await client.GetAccountBoardAsync("alice");
         await client.GetPublicRealmsAsync(offset: 20, take: 20);
         await client.GetMyTicketsAsync(offset: 40, take: 20);
         await client.GetNearbyPinsAsync(locationWkt: "POINT(10 20)");
@@ -48,8 +50,10 @@ public sealed class HomeApiContractTests
 
         Assert.Equal(new[]
         {
-            "/passport/friends/overview?includeOffline=true",
-            "/passport/friends/overview",
+            "/stargate/friends/overview?includeOffline=true",
+            "/stargate/friends/overview",
+            "/stargate/accounts/me/board",
+            "/stargate/accounts/alice/board",
             "/passport/realms/public?offset=20&take=20",
             "/passport/tickets/me?offset=40&take=20",
             "/passport/pins/nearby?locationWkt=POINT(10 20)",

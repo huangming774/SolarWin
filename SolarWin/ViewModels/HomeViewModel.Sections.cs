@@ -3,7 +3,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SolarWin.Models;
 using SolarWin.Services;
-using Windows.Devices.Geolocation;
 
 namespace SolarWin.ViewModels;
 
@@ -13,31 +12,32 @@ public partial class HomeViewModel
     private int _publicRealmOffset;
     private int _ticketOffset;
     private Guid? _openedTicketId;
-    private string? _nearbyLocationWkt;
 
     [ObservableProperty] public partial bool HasMorePublicRealms { get; set; }
     [ObservableProperty] public partial bool HasMoreTickets { get; set; }
     [ObservableProperty] public partial string TicketDetailTitle { get; set; } = string.Empty;
     [ObservableProperty] public partial string TicketReplyText { get; set; } = string.Empty;
     [ObservableProperty] public partial bool CanReplyToTicket { get; set; }
-    [ObservableProperty] public partial string NearbyStatus { get; set; } = "使用当前位置后显示附近地点和聚会。";
     public ObservableCollection<SocialListItemViewModel> TicketMessages { get; } = [];
 
-    private async Task AppendPublicRealmsAsync()
+    private async Task AppendPublicRealmsAsync(bool replace = false)
     {
-        var page = await _api.GetPublicRealmsAsync(offset: _publicRealmOffset, take: HomePageSize);
-        var countBefore = PublicRealms.Count;
-        var existing = PublicRealms.Select(item => item.Id).ToHashSet();
-        foreach (var realm in page.Where(realm => existing.Add(realm.Id.ToString("D"))))
-        {
-            PublicRealms.Add(new SocialListItemViewModel(realm.Id.ToString("D"), realm.Name ?? realm.Slug ?? "领域",
-                realm.Description ?? realm.Slug ?? string.Empty, $"Boost Lv{realm.BoostLevel}", realm)
-            {
-                Slug = realm.Slug,
-            });
-        }
-        _publicRealmOffset += page.Count;
-        HasMorePublicRealms = page.Count == HomePageSize && PublicRealms.Count > countBefore;
+        var session = _authSession.Version;
+        var offset = replace ? 0 : _publicRealmOffset;
+        var page = await _api.GetPublicRealmsAsync(offset: offset, take: HomePageSize);
+        _authSession.ThrowIfChanged(session);
+
+        var existing = replace ? new HashSet<string>() : PublicRealms.Select(item => item.Id).ToHashSet();
+        var items = page.Where(realm => existing.Add(realm.Id.ToString("D")))
+            .Select(realm => new SocialListItemViewModel(realm.Id.ToString("D"), realm.Name ?? realm.Slug ?? "领域",
+                realm.Description ?? realm.Slug ?? string.Empty, $"Boost Lv{realm.BoostLevel}", realm) { Slug = realm.Slug })
+            .ToArray();
+        if (replace)
+            PublicRealms.ReplaceAll(items);
+        else
+            PublicRealms.AddRange(items);
+        _publicRealmOffset = offset + page.Count;
+        HasMorePublicRealms = page.Count == HomePageSize && items.Length > 0;
     }
 
     [RelayCommand]
@@ -96,17 +96,22 @@ public partial class HomeViewModel
 
     private async Task AppendTicketsAsync(bool replace = false)
     {
-        var page = await _api.GetMyTicketsAsync(offset: _ticketOffset, take: HomePageSize);
-        if (replace) Tickets.Clear();
-        var countBefore = Tickets.Count;
-        var existing = Tickets.Select(item => item.Id).ToHashSet();
-        foreach (var ticket in page.Where(ticket => existing.Add(ticket.Id.ToString("D"))))
-        {
-            Tickets.Add(new SocialListItemViewModel(ticket.Id.ToString("D"), ticket.Title ?? "工单",
-                $"{ticket.Type} · {ticket.Priority}", ticket.Status.ToString(), ticket));
-        }
-        _ticketOffset += page.Count;
-        HasMoreTickets = page.Count == HomePageSize && Tickets.Count > countBefore;
+        var session = _authSession.Version;
+        var offset = replace ? 0 : _ticketOffset;
+        var page = await _api.GetMyTicketsAsync(offset: offset, take: HomePageSize);
+        _authSession.ThrowIfChanged(session);
+
+        var existing = replace ? new HashSet<string>() : Tickets.Select(item => item.Id).ToHashSet();
+        var items = page.Where(ticket => existing.Add(ticket.Id.ToString("D")))
+            .Select(ticket => new SocialListItemViewModel(ticket.Id.ToString("D"), ticket.Title ?? "工单",
+                $"{ticket.Type} · {ticket.Priority}", ticket.Status.ToString(), ticket))
+            .ToArray();
+        if (replace)
+            Tickets.ReplaceAll(items);
+        else
+            Tickets.AddRange(items);
+        _ticketOffset = offset + page.Count;
+        HasMoreTickets = page.Count == HomePageSize && items.Length > 0;
     }
 
     [RelayCommand]
@@ -155,51 +160,6 @@ public partial class HomeViewModel
         TicketMessages.Add(new SocialListItemViewModel(message.Id.ToString("D"),
             message.Sender?.Nick ?? message.Sender?.Name ?? "回复", message.Content ?? string.Empty,
             message.CreatedAt?.ToLocalTime().ToString("g") ?? string.Empty, message));
-
-    [RelayCommand]
-    private Task LocateNearbyAsync() => RunHomeActionAsync(async () =>
-    {
-        var accountId = _authService.CurrentAccount?.Id;
-        _nearbyLocationWkt = null;
-        NearbyPins.Clear();
-        NearbyMeets.Clear();
-        NearbyStatus = "正在获取当前位置…";
-        try
-        {
-            if (await Geolocator.RequestAccessAsync() != GeolocationAccessStatus.Allowed)
-            {
-                NearbyStatus = "未获得位置权限。请在 Windows 位置隐私设置中允许定位。";
-                return;
-            }
-
-            var position = await new Geolocator()
-                .GetGeopositionAsync(TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(12));
-            if (accountId != _authService.CurrentAccount?.Id) return;
-            var point = position.Coordinate.Point.Position;
-            var location = FormattableString.Invariant($"POINT({point.Longitude} {point.Latitude})");
-            _nearbyLocationWkt = location;
-            await LoadNearbyResultsAsync(location);
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine(ex);
-            NearbyStatus = "暂时无法获取当前位置，请检查 Windows 定位设置后重试。";
-        }
-    });
-
-    private async Task LoadNearbyResultsAsync(string location)
-    {
-        NearbyPins.Clear();
-        NearbyMeets.Clear();
-        await Task.WhenAll(
-            FillListAsync(7, () => _api.GetNearbyPinsAsync(locationWkt: location), NearbyPins,
-                pin => new SocialListItemViewModel(pin.Id.ToString("D"), pin.LocationName ?? pin.Account?.Nick ?? "附近地点",
-                    pin.LocationAddress ?? string.Empty, pin.Visibility.ToString(), pin)),
-            FillListAsync(7, () => _api.GetNearbyMeetsAsync(locationWkt: location), NearbyMeets,
-                meet => new SocialListItemViewModel(meet.Id.ToString("D"), meet.LocationName ?? meet.Notes ?? "附近聚会",
-                    meet.LocationAddress ?? string.Empty, meet.Status.ToString(), meet))).ConfigureAwait(true);
-        NearbyStatus = _failedSections.Contains(7) ? "部分位置数据暂不可用" : "已按当前位置查询";
-    }
 
     private Task ReloadSectionAfterActionAsync(int sectionIndex) =>
         RunHomeActionAsync(() => LoadSectionCoreAsync(sectionIndex));

@@ -47,6 +47,22 @@ public static class ServiceCollectionExtensions
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "SolarWin/1.1");
         });
 
+        // Dedicated image client: fast connect/response timeout so a stalled CDN or proxy
+        // never holds DysonFileImageLoader concurrency slots for 10 minutes.
+        services.AddHttpClient(DysonFileImageLoader.ImageHttpClientName, client =>
+        {
+            client.BaseAddress = new Uri(SolarApiClient.BaseUrl.TrimEnd('/') + "/");
+            client.Timeout = TimeSpan.FromSeconds(20);
+            client.DefaultRequestHeaders.Accept.ParseAdd("image/*");
+            client.DefaultRequestHeaders.Accept.ParseAdd("*/*;q=0.8");
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "SolarWin/1.1");
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            ConnectTimeout = TimeSpan.FromSeconds(8),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+        });
+
         services.AddHttpClient(AuthService.AnonymousHttpClientName, client =>
         {
             client.BaseAddress = new Uri(SolarApiClient.BaseUrl.TrimEnd('/') + "/");
@@ -81,6 +97,21 @@ public static class ServiceCollectionExtensions
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
         });
 
+        // GitHub Releases update check (anonymous public API, short timeout)
+        services.AddHttpClient(GitHubUpdateService.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"SolarWin/{AppVersionHelper.ResolveCurrentVersion()}");
+            client.DefaultRequestHeaders.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            ConnectTimeout = TimeSpan.FromSeconds(8),
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+        });
+
+        services.AddSingleton<IGitHubUpdateService, GitHubUpdateService>();
+
         services.AddSingleton<IAiChatService, AiChatService>();
         services.AddSingleton<ISolarApiClient, SolarApiClient>();
         services.AddSingleton<IAuthService, AuthService>();
@@ -109,6 +140,11 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IChatMessageNotifier, ChatMessageNotifier>();
         // Messager API response cache (rooms / messages / members) — process-wide
         services.AddSingleton<IChatDataCache, ChatDataCache>();
+        services.AddSingleton(provider => new MediaSession(
+            provider.GetRequiredService<AuthSessionGate>(),
+            provider.GetRequiredService<ITokenStorage>(),
+            () => provider.GetRequiredService<IAuthService>().CurrentAccount?.Id,
+            () => provider.GetRequiredService<IAccountSessionService>().ActiveAccountId));
         services.AddSingleton<DysonFileImageLoader>();
         services.AddSingleton<VideoMediaCache>();
         services.AddSingleton<LinkPreviewService>();
@@ -131,7 +167,14 @@ public static class ServiceCollectionExtensions
         // Posts feed keeps in-memory cache across navigations (detail page returns must not reload)
         services.AddSingleton<PostsViewModel>();
         services.AddTransient<PostDetailViewModel>();
-        services.AddSingleton<WeatherViewModel>();
+        services.AddSingleton(sp =>
+        {
+            var auth = sp.GetRequiredService<IAuthService>();
+            var weather = new WeatherViewModel(sp.GetRequiredService<IWeatherService>());
+            weather.BindAccount(auth.CurrentAccount?.Id);
+            auth.AuthenticationStateChanged += (_, _) => weather.BindAccount(auth.CurrentAccount?.Id);
+            return weather;
+        });
         // AI chat keeps history across navigations
         services.AddSingleton<AiViewModel>();
         services.AddTransient<ProfileViewModel>();

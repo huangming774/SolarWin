@@ -14,6 +14,7 @@ public sealed class WeatherService : IWeatherService
 
     private static readonly GeoResult ShanghaiFallback = new()
     {
+        IsFallbackLocation = true,
         Name = "上海",
         Latitude = 31.2304,
         Longitude = 121.4737,

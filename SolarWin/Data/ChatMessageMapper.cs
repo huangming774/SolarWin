@@ -126,12 +126,8 @@ public static class ChatMessageMapper
                 : existing;
         }
 
-        // A server acknowledgement must be able to adopt the optimistic row.
-        if (existing.Id == Guid.Empty && incoming.Id != Guid.Empty)
-        {
-            return incoming;
-        }
-
+        // Adopt the server identity even if the client clock put its optimistic row later.
+        var adoptingOptimistic = existing.Id == Guid.Empty && incoming.Id != Guid.Empty;
         if (existing.Id != Guid.Empty && incoming.Id == Guid.Empty)
         {
             return existing;
@@ -139,7 +135,7 @@ public static class ChatMessageMapper
 
         var existingRevision = MessageRevision(existing);
         var incomingRevision = MessageRevision(incoming);
-        if (incomingRevision < existingRevision)
+        if (!adoptingOptimistic && incomingRevision < existingRevision)
         {
             return existing;
         }

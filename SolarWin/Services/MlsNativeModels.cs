@@ -11,6 +11,14 @@ public sealed record MlsNativeAddMembersResult(
     [property: JsonPropertyName("welcome")] byte[] Welcome,
     [property: JsonPropertyName("group_info")] byte[]? GroupInfo);
 
+public sealed record MlsNativePendingMemberAdd(
+    string GroupId,
+    string OperationId,
+    long Epoch,
+    byte[] Commit,
+    byte[] Welcome,
+    Dictionary<string, List<string>> Targets);
+
 public sealed record MlsNativeCommitResult(
     [property: JsonPropertyName("commit")] byte[] Commit,
     [property: JsonPropertyName("welcome")] byte[]? Welcome,

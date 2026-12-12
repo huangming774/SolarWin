@@ -10,23 +10,33 @@
     mc:Ignorable="d">
 
     <Page.Resources>
-        <Style x:Key="ChatCardStyle" TargetType="Border">
-            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="14" />
-        </Style>
-        <Style x:Key="HeaderIconButtonStyle" TargetType="Button">
-            <Setter Property="Width" Value="40" />
-            <Setter Property="Height" Value="40" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="CornerRadius" Value="10" />
-        </Style>
+        <ResourceDictionary>
+            <Style x:Key="ChatCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="12" />
+            </Style>
+            <Style x:Key="HeaderIconButtonStyle" TargetType="Button">
+                <Setter Property="Width" Value="36" />
+                <Setter Property="Height" Value="36" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+            <Style x:Key="ChatMetadataStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            </Style>
+        </ResourceDictionary>
     </Page.Resources>
 
-    <Grid Padding="20,16,20,14" ColumnSpacing="16" RowSpacing="14">
+    <Grid
+        x:Name="LayoutRoot"
+        Padding="20,16,20,14"
+        ColumnSpacing="14"
+        RowSpacing="12">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="280" />
+            <ColumnDefinition x:Name="GroupRailColumn" Width="248" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
@@ -42,35 +52,53 @@
             </Grid.ColumnDefinitions>
             <StackPanel Spacing="3">
                 <StackPanel Orientation="Horizontal" Spacing="10">
-                    <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="聊天" />
+                    <TextBlock
+                        AutomationProperties.HeadingLevel="Level1"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        Text="聊天" />
                     <Border
-                        Padding="9,3"
+                        Padding="8,3"
                         VerticalAlignment="Center"
-                        Background="{ThemeResource AccentFillColorSecondaryBrush}"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
                         CornerRadius="10">
                         <TextBlock
-                            FontSize="12"
+                            Style="{StaticResource ChatMetadataStyle}"
                             Text="{x:Bind ViewModel.WsStatusText, Mode=OneWay}" />
                     </Border>
+                    <ProgressRing
+                        Width="16"
+                        Height="16"
+                        VerticalAlignment="Center"
+                        IsActive="{x:Bind ViewModel.ShowToolbarBusy, Mode=OneWay}" />
                 </StackPanel>
                 <TextBlock
-                    Opacity="0.65"
-                    Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
-                    TextTrimming="CharacterEllipsis" />
+                    Style="{StaticResource ChatMetadataStyle}"
+                    Text="{x:Bind ViewModel.StatusText, Mode=OneWay}" />
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                <ProgressRing
-                    Width="22"
-                    Height="22"
-                    IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
+
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6">
                 <Button
+                    x:Name="ToggleGroupsButton"
+                    AutomationProperties.Name="切换分组侧边栏"
+                    Click="ToggleGroups_OnClick"
+                    Style="{StaticResource HeaderIconButtonStyle}"
+                    ToolTipService.ToolTip="显示/隐藏房间分组">
+                    <FontIcon FontSize="15" Glyph="&#xE8B7;" />
+                </Button>
+                <Button
+                    AutomationProperties.Name="刷新会话"
                     Command="{x:Bind ViewModel.ForceRefreshCommand}"
                     Style="{StaticResource HeaderIconButtonStyle}"
                     ToolTipService.ToolTip="刷新会话">
-                    <FontIcon Glyph="&#xE72C;" />
+                    <FontIcon FontSize="15" Glyph="&#xE72C;" />
                 </Button>
-                <Button Style="{StaticResource HeaderIconButtonStyle}" ToolTipService.ToolTip="更多同步操作">
-                    <FontIcon Glyph="&#xE712;" />
+                <Button
+                    AutomationProperties.Name="更多同步操作"
+                    Style="{StaticResource HeaderIconButtonStyle}"
+                    ToolTipService.ToolTip="更多同步操作">
+                    <FontIcon FontSize="15" Glyph="&#xE712;" />
                     <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
                             <MenuFlyoutItem Command="{x:Bind ViewModel.MarkAllReadCommand}" Text="全部标为已读" />
@@ -79,47 +107,60 @@
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>
-                <Button Content="新建会话" Style="{StaticResource AccentButtonStyle}">
+                <Button
+                    MinHeight="36"
+                    Padding="14,7"
+                    CornerRadius="8"
+                    Style="{StaticResource AccentButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon FontSize="14" Glyph="&#xE710;" />
+                        <TextBlock Text="新建会话" />
+                    </StackPanel>
                     <Button.Flyout>
                         <Flyout Placement="BottomEdgeAlignedRight">
-                            <StackPanel Width="360" Spacing="12">
-                                <TextBlock FontSize="18" FontWeight="SemiBold" Text="新建会话" />
-                                <TextBlock Opacity="0.65" Text="创建群聊" />
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox
-                                        PlaceholderText="群聊名称"
-                                        Text="{x:Bind ViewModel.NewGroupName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                    <Button
-                                        Grid.Column="1"
-                                        Command="{x:Bind ViewModel.CreateGroupRoomCommand}"
-                                        Content="创建" />
-                                </Grid>
+                            <StackPanel Width="340" Spacing="12">
+                                <TextBlock FontSize="17" FontWeight="SemiBold" Text="新建会话" />
+                                <StackPanel Spacing="6">
+                                    <TextBlock Style="{StaticResource ChatMetadataStyle}" Text="创建群聊" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox
+                                            PlaceholderText="群聊名称"
+                                            Text="{x:Bind ViewModel.NewGroupName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        <Button
+                                            Grid.Column="1"
+                                            Command="{x:Bind ViewModel.CreateGroupRoomCommand}"
+                                            Content="创建"
+                                            Style="{StaticResource AccentButtonStyle}" />
+                                    </Grid>
+                                </StackPanel>
                                 <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                                <TextBlock Opacity="0.65" Text="高级入口" />
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox
-                                        PlaceholderText="Realm slug"
-                                        Text="{x:Bind ViewModel.RealmSlugText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                    <Button Grid.Column="1" Command="{x:Bind ViewModel.LoadRealmChatsCommand}" Content="加载" />
-                                </Grid>
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox
-                                        PlaceholderText="对方账户 UUID"
-                                        Text="{x:Bind ViewModel.DirectUserIdText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                    <Button Grid.Column="1" Command="{x:Bind ViewModel.StartDirectChatCommand}" Content="私聊" />
-                                </Grid>
+                                <StackPanel Spacing="8">
+                                    <TextBlock Style="{StaticResource ChatMetadataStyle}" Text="高级入口" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox
+                                            PlaceholderText="Realm slug"
+                                            Text="{x:Bind ViewModel.RealmSlugText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        <Button Grid.Column="1" Command="{x:Bind ViewModel.LoadRealmChatsCommand}" Content="加载" />
+                                    </Grid>
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox
+                                            PlaceholderText="对方账户 UUID"
+                                            Text="{x:Bind ViewModel.DirectUserIdText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        <Button Grid.Column="1" Command="{x:Bind ViewModel.StartDirectChatCommand}" Content="私聊" />
+                                    </Grid>
+                                </StackPanel>
                             </StackPanel>
                         </Flyout>
                     </Button.Flyout>
@@ -128,8 +169,12 @@
         </Grid>
 
         <!-- Group rail -->
-        <Border Grid.Row="1" Padding="14" Style="{StaticResource ChatCardStyle}">
-            <Grid RowSpacing="12">
+        <Border
+            x:Name="GroupRailBorder"
+            Grid.Row="1"
+            Padding="12"
+            Style="{StaticResource ChatCardStyle}">
+            <Grid RowSpacing="10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -141,61 +186,75 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="2">
-                        <TextBlock FontSize="17" FontWeight="SemiBold" Text="房间分组" />
+                        <TextBlock FontSize="15" FontWeight="SemiBold" Text="房间分组" />
                         <TextBlock
-                            Opacity="0.58"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Text="选择分组后可管理房间" />
+                            Style="{StaticResource ChatMetadataStyle}"
+                            Text="右键会话可移入所选分组" />
                     </StackPanel>
-                    <FontIcon Grid.Column="1" Opacity="0.55" Glyph="&#xE8B7;" />
+                    <FontIcon
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        FontSize="15"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Glyph="&#xE8B7;" />
                 </Grid>
 
-                <ListView
-                    Grid.Row="1"
-                    IsItemClickEnabled="True"
-                    ItemClick="GroupList_OnItemClick"
-                    ItemsSource="{x:Bind ViewModel.Groups, Mode=OneWay}"
-                    SelectionMode="Single">
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem">
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                            <Setter Property="Padding" Value="0" />
-                            <Setter Property="Margin" Value="0,2" />
-                            <Setter Property="CornerRadius" Value="10" />
-                        </Style>
-                    </ListView.ItemContainerStyle>
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="vm:ChatGroupItemViewModel">
-                            <Grid Padding="10,9" ColumnSpacing="10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Border
-                                    Width="34"
-                                    Height="34"
-                                    Background="{ThemeResource AccentFillColorSecondaryBrush}"
-                                    CornerRadius="10">
+                <Grid Grid.Row="1">
+                    <ListView
+                        IsItemClickEnabled="True"
+                        ItemClick="GroupList_OnItemClick"
+                        ItemsSource="{x:Bind ViewModel.Groups, Mode=OneWay}"
+                        SelectionMode="Single">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0,2" />
+                                <Setter Property="CornerRadius" Value="8" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ChatGroupItemViewModel">
+                                <Grid Padding="8,8" ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border
+                                        Width="32"
+                                        Height="32"
+                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        CornerRadius="8">
+                                        <FontIcon
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            FontSize="14"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            Glyph="&#xE8B7;" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            Style="{StaticResource ChatMetadataStyle}"
+                                            Text="{x:Bind Subtitle}" />
+                                    </StackPanel>
                                     <FontIcon
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        FontSize="15"
-                                        Glyph="&#xE8B7;" />
-                                </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock
-                                        Opacity="0.58"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Text="{x:Bind Subtitle}"
-                                        TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                                <FontIcon Grid.Column="2" FontSize="12" Opacity="0.45" Glyph="&#xE76C;" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
+                                        Grid.Column="2"
+                                        FontSize="11"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Glyph="&#xE76C;" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <TextBlock
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Style="{StaticResource ChatMetadataStyle}"
+                        Text="暂无房间分组"
+                        Visibility="{x:Bind ViewModel.GroupsEmptyVisibility, Mode=OneWay}" />
+                </Grid>
 
                 <Border
                     Grid.Row="2"
@@ -204,9 +263,21 @@
                     CornerRadius="10"
                     Visibility="{x:Bind ViewModel.SelectedGroupPanelVisibility, Mode=OneWay}">
                     <StackPanel Spacing="8">
-                        <TextBlock FontWeight="SemiBold" Text="编辑所选分组" />
+                        <Grid>
+                            <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="编辑所选分组" />
+                            <Button
+                                HorizontalAlignment="Right"
+                                MinHeight="24"
+                                Padding="6,2"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Command="{x:Bind ViewModel.ClearSelectedGroupCommand}"
+                                ToolTipService.ToolTip="取消选择">
+                                <FontIcon FontSize="11" Glyph="&#xE711;" />
+                            </Button>
+                        </Grid>
                         <TextBox
-                            Header="分组名称"
+                            PlaceholderText="分组名称"
                             Text="{x:Bind ViewModel.GroupEditName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                         <Grid ColumnSpacing="6">
                             <Grid.ColumnDefinitions>
@@ -227,192 +298,214 @@
             </Grid>
         </Border>
 
-        <!-- Conversation list -->
+        <!-- Conversation column -->
         <Grid Grid.Row="1" Grid.Column="1" RowSpacing="10">
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <Border Padding="10" Style="{StaticResource ChatCardStyle}">
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBox
-                        x:Name="UserSearchBox"
-                        KeyDown="UserSearchBox_OnKeyDown"
-                        PlaceholderText="搜索用户名或昵称，快速开始私聊"
-                        Text="{x:Bind ViewModel.UserSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                    <ProgressRing
-                        Grid.Column="1"
-                        Width="22"
-                        Height="22"
-                        IsActive="{x:Bind ViewModel.IsSearchingUsers, Mode=OneWay}" />
-                </Grid>
-            </Border>
+            <!-- Unified search bar -->
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <AutoSuggestBox
+                    x:Name="UserSearchBox"
+                    AutomationProperties.Name="搜索用户或本地聊天记录"
+                    PlaceholderText="搜索用户名、昵称或本地聊天记录…"
+                    QueryIcon="Find"
+                    QuerySubmitted="UserSearchBox_OnQuerySubmitted"
+                    Text="{x:Bind ViewModel.UserSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <ProgressRing
+                    Grid.Column="1"
+                    Width="18"
+                    Height="18"
+                    VerticalAlignment="Center"
+                    IsActive="{x:Bind ViewModel.IsSearchingUsers, Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.IsSearchingUsers, Mode=OneWay}" />
+            </Grid>
 
-            <Border
-                Grid.Row="1"
-                MaxHeight="220"
-                Padding="8"
-                Style="{StaticResource ChatCardStyle}"
-                Visibility="{x:Bind ViewModel.UserSearchPanelVisibility, Mode=OneWay}">
-                <ListView
-                    IsItemClickEnabled="True"
-                    ItemClick="UserSearch_OnItemClick"
-                    ItemsSource="{x:Bind ViewModel.UserSearchResults, Mode=OneWay}"
-                    SelectionMode="None">
-                    <ListView.Header>
-                        <TextBlock
-                            Margin="6,2,6,6"
-                            Opacity="0.65"
-                            Text="{x:Bind ViewModel.UserSearchHintText, Mode=OneWay}" />
-                    </ListView.Header>
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="vm:UserSearchResultItem">
-                            <Grid Padding="6" ColumnSpacing="10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Grid Width="38" Height="38">
-                                    <Border Background="{ThemeResource AccentFillColorSecondaryBrush}" CornerRadius="19">
-                                        <TextBlock
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            FontWeight="SemiBold"
-                                            Text="{x:Bind Initials}" />
-                                    </Border>
-                                    <controls:FastWin2DImage
-                                        Width="38"
-                                        Height="38"
-                                        CornerRadius="19"
-                                        DecodeWidth="96"
-                                        ShowPlaceholder="False"
-                                        Source="{x:Bind AvatarUrl}"
-                                        Stretch="UniformToFill" />
-                                </Grid>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Nick}" />
-                                    <TextBlock Opacity="0.6" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Subtitle}" />
-                                </StackPanel>
-                                <Button Grid.Column="2" Click="StartDm_OnClick" Content="私聊" Tag="{x:Bind}" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-            </Border>
+            <!-- Auxiliary panels (search results, invites, inline errors) stacked cleanly with zero row collision -->
+            <StackPanel Grid.Row="1" Spacing="8">
+                <InfoBar
+                    IsClosable="False"
+                    IsOpen="{x:Bind ViewModel.ShowInlineError, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                    Severity="Warning"
+                    Title="会话同步提示">
+                    <InfoBar.ActionButton>
+                        <Button Command="{x:Bind ViewModel.ForceRefreshCommand}" Content="重试" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
 
-            <Border
-                Grid.Row="2"
-                MaxHeight="320"
-                Margin="0,8,0,0"
-                Padding="8"
-                Style="{StaticResource ChatCardStyle}"
-                Visibility="{x:Bind ViewModel.MessageSearchPanelVisibility, Mode=OneWay}">
-                <Grid RowSpacing="6">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <TextBlock
-                        Margin="6,2,6,0"
-                        Opacity="0.65"
-                        Text="{x:Bind ViewModel.MessageSearchHintText, Mode=OneWay}" />
-                    <ProgressRing
-                        Grid.Row="1"
-                        Width="16"
-                        Height="16"
-                        Margin="0,0,0,4"
-                        HorizontalAlignment="Left"
-                        IsActive="{x:Bind ViewModel.IsSearchingMessages, Mode=OneWay}" />
+                <Border
+                    MaxHeight="210"
+                    Padding="8"
+                    Style="{StaticResource ChatCardStyle}"
+                    Visibility="{x:Bind ViewModel.UserSearchPanelVisibility, Mode=OneWay}">
                     <ListView
-                        Grid.Row="2"
                         IsItemClickEnabled="True"
-                        ItemClick="MessageSearchResults_OnItemClick"
-                        ItemsSource="{x:Bind ViewModel.MessageSearchResults, Mode=OneWay}"
+                        ItemClick="UserSearch_OnItemClick"
+                        ItemsSource="{x:Bind ViewModel.UserSearchResults, Mode=OneWay}"
                         SelectionMode="None">
+                        <ListView.Header>
+                            <TextBlock
+                                Margin="6,2,6,6"
+                                Style="{StaticResource ChatMetadataStyle}"
+                                Text="{x:Bind ViewModel.UserSearchHintText, Mode=OneWay}" />
+                        </ListView.Header>
                         <ListView.ItemTemplate>
-                            <DataTemplate x:DataType="vm:ChatSearchResultItem">
-                                <Grid Padding="6" RowSpacing="3">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind RoomName}" />
-                                        <TextBlock Opacity="0.6" Text="{x:Bind SenderName}" />
-                                        <TextBlock
-                                            Opacity="0.45"
-                                            HorizontalAlignment="Right"
-                                            Text="{x:Bind TimeText}" />
+                            <DataTemplate x:DataType="vm:UserSearchResultItem">
+                                <Grid Padding="6" ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Width="36" Height="36">
+                                        <Border Background="{ThemeResource AccentFillColorSecondaryBrush}" CornerRadius="18">
+                                            <TextBlock
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontWeight="SemiBold"
+                                                Text="{x:Bind Initials}" />
+                                        </Border>
+                                        <controls:FastWin2DImage
+                                            Width="36"
+                                            Height="36"
+                                            CornerRadius="18"
+                                            DecodeWidth="96"
+                                            ShowPlaceholder="False"
+                                            Source="{x:Bind AvatarUrl}"
+                                            Stretch="UniformToFill" />
+                                    </Grid>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Nick}" />
+                                        <TextBlock Style="{StaticResource ChatMetadataStyle}" Text="{x:Bind Subtitle}" />
                                     </StackPanel>
-                                    <TextBlock
-                                        Grid.Row="1"
-                                        IsTextSelectionEnabled="True"
-                                        MaxLines="3"
-                                        Opacity="0.85"
-                                        Text="{x:Bind SnippetText}"
-                                        TextWrapping="Wrap" />
+                                    <Button Grid.Column="2" Click="StartDm_OnClick" Content="私聊" CornerRadius="8" Tag="{x:Bind}" />
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
-                </Grid>
-            </Border>
+                </Border>
 
-            <Expander
-                Grid.Row="2"
-                Header="待处理邀请"
-                Visibility="{x:Bind ViewModel.PendingInvitesVisibility, Mode=OneWay}">
-                <ListView
-                    MaxHeight="150"
-                    ItemsSource="{x:Bind ViewModel.PendingInvites, Mode=OneWay}"
-                    SelectionMode="None">
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="vm:ChatRoomListItem">
-                            <Grid Padding="8" ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="{x:Bind Name}" />
-                                <Button Grid.Column="1" Click="AcceptInvite_OnClick" Content="接受" Tag="{x:Bind}" />
-                                <Button Grid.Column="2" Click="DeclineInvite_OnClick" Content="拒绝" Tag="{x:Bind}" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-            </Expander>
+                <Border
+                    MaxHeight="280"
+                    Padding="8"
+                    Style="{StaticResource ChatCardStyle}"
+                    Visibility="{x:Bind ViewModel.MessageSearchPanelVisibility, Mode=OneWay}">
+                    <Grid RowSpacing="6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Margin="6,2,6,0" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                VerticalAlignment="Center"
+                                Style="{StaticResource ChatMetadataStyle}"
+                                Text="{x:Bind ViewModel.MessageSearchHintText, Mode=OneWay}" />
+                            <ProgressRing
+                                Grid.Column="1"
+                                Width="14"
+                                Height="14"
+                                IsActive="{x:Bind ViewModel.IsSearchingMessages, Mode=OneWay}" />
+                        </Grid>
+                        <ListView
+                            Grid.Row="1"
+                            IsItemClickEnabled="True"
+                            ItemClick="MessageSearchResults_OnItemClick"
+                            ItemsSource="{x:Bind ViewModel.MessageSearchResults, Mode=OneWay}"
+                            SelectionMode="None">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ChatSearchResultItem">
+                                    <Grid Padding="6,6" RowSpacing="3">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <TextBlock FontWeight="SemiBold" Text="{x:Bind RoomName}" />
+                                                <TextBlock Style="{StaticResource ChatMetadataStyle}" Text="{x:Bind SenderName}" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="1" Style="{StaticResource ChatMetadataStyle}" Text="{x:Bind TimeText}" />
+                                        </Grid>
+                                        <TextBlock
+                                            Grid.Row="1"
+                                            IsTextSelectionEnabled="True"
+                                            MaxLines="2"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="{x:Bind SnippetText}"
+                                            TextTrimming="CharacterEllipsis"
+                                            TextWrapping="Wrap" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Grid>
+                </Border>
 
-            <Border Grid.Row="3" Style="{StaticResource ChatCardStyle}">
+                <Expander
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    CornerRadius="12"
+                    Header="待处理邀请"
+                    Visibility="{x:Bind ViewModel.PendingInvitesVisibility, Mode=OneWay}">
+                    <ListView
+                        MaxHeight="150"
+                        ItemsSource="{x:Bind ViewModel.PendingInvites, Mode=OneWay}"
+                        SelectionMode="None">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ChatRoomListItem">
+                                <Grid Padding="8" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="{x:Bind Name}" />
+                                    <Button Grid.Column="1" Click="AcceptInvite_OnClick" Content="接受" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" />
+                                    <Button Grid.Column="2" Click="DeclineInvite_OnClick" Content="拒绝" Tag="{x:Bind}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Expander>
+            </StackPanel>
+
+            <!-- Recent conversations -->
+            <Border Grid.Row="2" Style="{StaticResource ChatCardStyle}">
                 <Grid>
                     <ListView
                         x:Name="RoomList"
-                        Padding="8"
+                        Padding="6"
                         IsItemClickEnabled="True"
                         ItemClick="RoomList_OnItemClick"
                         ItemsSource="{x:Bind ViewModel.Rooms, Mode=OneWay}"
                         SelectionMode="None">
                         <ListView.Header>
-                            <Grid Margin="8,4,8,8" ColumnSpacing="8">
+                            <Grid Margin="10,6,10,8" ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock FontSize="17" FontWeight="SemiBold" Text="最近会话" />
+                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="最近会话" />
                                 <TextBlock
                                     Grid.Column="1"
-                                    Opacity="0.55"
-                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource ChatMetadataStyle}"
                                     Text="{x:Bind ViewModel.SyncStatusText, Mode=OneWay}" />
                             </Grid>
                         </ListView.Header>
@@ -420,8 +513,8 @@
                             <Style TargetType="ListViewItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                 <Setter Property="Padding" Value="0" />
-                                <Setter Property="Margin" Value="0,2" />
-                                <Setter Property="CornerRadius" Value="12" />
+                                <Setter Property="Margin" Value="0,1" />
+                                <Setter Property="CornerRadius" Value="10" />
                             </Style>
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
@@ -434,12 +527,12 @@
                                         </MenuFlyout>
                                     </Grid.ContextFlyout>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="50" />
+                                        <ColumnDefinition Width="46" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Grid Width="50" Height="50">
-                                        <Border Background="{ThemeResource AccentFillColorSecondaryBrush}" CornerRadius="16">
+                                    <Grid Width="46" Height="46">
+                                        <Border Background="{ThemeResource AccentFillColorSecondaryBrush}" CornerRadius="23">
                                             <TextBlock
                                                 HorizontalAlignment="Center"
                                                 VerticalAlignment="Center"
@@ -447,9 +540,9 @@
                                                 Text="{x:Bind Initials}" />
                                         </Border>
                                         <controls:FastWin2DImage
-                                            Width="50"
-                                            Height="50"
-                                            CornerRadius="16"
+                                            Width="46"
+                                            Height="46"
+                                            CornerRadius="23"
                                             DecodeWidth="96"
                                             EnableFadeIn="True"
                                             ShowPlaceholder="False"
@@ -458,46 +551,53 @@
                                     </Grid>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
                                         <TextBlock
-                                            FontSize="15"
+                                            FontSize="14.5"
                                             FontWeight="SemiBold"
                                             Text="{x:Bind Name}"
                                             TextTrimming="CharacterEllipsis" />
                                         <TextBlock
                                             MaxLines="1"
-                                            Opacity="0.62"
-                                            Text="{x:Bind LastMessagePreview}"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource BodyTextBlockStyle}"
+                                            FontSize="13"
+                                            Text="{x:Bind LastMessagePreview, Mode=OneWay}"
                                             TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="6">
                                         <TextBlock
-                                            Opacity="0.52"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind LastMessageTime}" />
+                                            HorizontalAlignment="Right"
+                                            Style="{StaticResource ChatMetadataStyle}"
+                                            Text="{x:Bind LastMessageTime, Mode=OneWay}" />
                                         <Border
-                                            MinWidth="22"
-                                            Padding="7,2"
+                                            MinWidth="20"
+                                            Height="20"
+                                            Padding="6,0"
                                             HorizontalAlignment="Right"
                                             Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                            CornerRadius="11"
-                                            Opacity="{x:Bind UnreadOpacity}">
+                                            CornerRadius="10"
+                                            Visibility="{x:Bind UnreadVisibility, Mode=OneWay}">
                                             <TextBlock
                                                 HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
                                                 FontSize="11"
+                                                FontWeight="SemiBold"
                                                 Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                                Text="{x:Bind UnreadBadge}" />
+                                                Text="{x:Bind UnreadBadge, Mode=OneWay}" />
                                         </Border>
                                     </StackPanel>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
-                    <TextBlock
-                        Margin="16"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Bottom"
-                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                        Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
-                        TextWrapping="Wrap" />
+
+                    <controls:PageStateOverlay
+                        EmptyMessage="暂无会话，点击右上角「新建会话」或搜索用户开始聊天"
+                        ErrorMessage="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                        HasError="{x:Bind ViewModel.ShowFullPageError, Mode=OneWay}"
+                        IsEmpty="{x:Bind ViewModel.ShowEmptyState, Mode=OneWay}"
+                        IsLoading="{x:Bind ViewModel.ShowFullPageLoading, Mode=OneWay}"
+                        LoadingMessage="正在加载会话…"
+                        RetryCommand="{x:Bind ViewModel.ForceRefreshCommand}" />
                 </Grid>
             </Border>
         </Grid>

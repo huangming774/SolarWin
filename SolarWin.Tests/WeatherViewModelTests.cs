@@ -79,6 +79,42 @@ public sealed class WeatherViewModelTests : IDisposable
         Assert.True(vm.HasData);
     }
 
+    [Fact]
+    public async Task WeeklyForecastAndSunnyIllustrationFollowCurrentCity()
+    {
+        var service = new DelayedWeather();
+        var vm = new WeatherViewModel(service, _cacheKey);
+        var sunny = Forecast(24);
+        sunny.Current!.WeatherCode = 0;
+        sunny.Daily = new DailyWeatherBlock
+        {
+            Time = Enumerable.Range(1, 11).Select(day => $"2026-05-{day:00}").ToList(),
+            WeatherCode = Enumerable.Repeat(0, 11).ToList(),
+            Temperature2mMax = Enumerable.Repeat(27d, 11).ToList(),
+            Temperature2mMin = Enumerable.Repeat(17d, 11).ToList(),
+        };
+
+        var first = vm.SelectCityCommand.ExecuteAsync(City("A", 1));
+        service.Forecasts[1].SetResult(sunny);
+        service.Air[1].SetResult(null);
+        await first;
+
+        Assert.True(vm.IsSunny);
+        Assert.Equal(10, vm.DailyForecast.Count);
+        Assert.Equal(vm.DailyForecast.Take(7), vm.WeeklyForecast);
+
+        var rainy = Forecast(19);
+        rainy.Current!.WeatherCode = 61;
+        var second = vm.SelectCityCommand.ExecuteAsync(City("B", 2));
+        service.Forecasts[2].SetResult(rainy);
+        service.Air[2].SetResult(null);
+        await second;
+
+        Assert.False(vm.IsSunny);
+        Assert.Empty(vm.WeeklyForecast);
+        Assert.Empty(vm.DailyForecast);
+    }
+
     private static GeoResult City(string name, int latitude) => new() { Name = name, Latitude = latitude };
     private static ForecastResponse Forecast(double temperature) => new()
     {

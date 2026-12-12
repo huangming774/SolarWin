@@ -11,6 +11,10 @@ namespace SolarWin.Helpers;
 /// </summary>
 public static class OfflineCache
 {
+    private static readonly object PublicationLock = new();
+    private static long _generation;
+    internal static long Generation => Interlocked.Read(ref _generation);
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -20,6 +24,9 @@ public static class OfflineCache
     };
 
     public static void SetJson<T>(string key, T value, TimeSpan? ttl = null)
+        => SetJson(key, value, ttl, Generation);
+
+    internal static void SetJson<T>(string key, T value, TimeSpan? ttl, long generation)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         AppPaths.EnsureDirectories();
@@ -34,7 +41,10 @@ public static class OfflineCache
         try
         {
             File.WriteAllText(temporary, JsonSerializer.Serialize(envelope, JsonOptions));
-            File.Move(temporary, path, overwrite: true);
+            lock (PublicationLock)
+            {
+                if (generation == _generation) File.Move(temporary, path, overwrite: true);
+            }
         }
         finally
         {
@@ -91,41 +101,50 @@ public static class OfflineCache
         }
     }
 
-    public static void ClearAll()
+    public static int ClearAll()
     {
-        try
+        lock (PublicationLock)
         {
-            if (Directory.Exists(AppPaths.CacheDirectory))
-            {
-                foreach (var f in Directory.EnumerateFiles(AppPaths.CacheDirectory))
-                {
-                    try { File.Delete(f); } catch { /* ignore */ }
-                }
-            }
-        }
-        catch
-        {
-            // ignore
+            Interlocked.Increment(ref _generation);
+            return ClearJsonFiles(AppPaths.CacheDirectory);
         }
     }
 
-    public static long EstimateSizeBytes()
+    internal static int ClearJsonFiles(string directory)
+    {
+        var failed = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, "*.json"))
+            {
+                try { File.Delete(file); }
+                catch (IOException) { failed++; }
+                catch (UnauthorizedAccessException) { failed++; }
+            }
+        }
+        catch (DirectoryNotFoundException) { }
+        return failed;
+    }
+
+    internal static long DirectorySize(string directory, string pattern, bool recursive = false)
     {
         try
         {
-            if (!Directory.Exists(AppPaths.CacheDirectory))
+            var options = new EnumerationOptions
             {
-                return 0;
+                RecurseSubdirectories = recursive,
+                IgnoreInaccessible = false,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+            };
+            long bytes = 0;
+            foreach (var file in new DirectoryInfo(directory).EnumerateFiles(pattern, options))
+            {
+                try { bytes += file.Length; }
+                catch (FileNotFoundException) { }
             }
-
-            return Directory.EnumerateFiles(AppPaths.CacheDirectory)
-                .Select(f => new FileInfo(f).Length)
-                .Sum();
+            return bytes;
         }
-        catch
-        {
-            return 0;
-        }
+        catch (DirectoryNotFoundException) when (!Directory.Exists(directory)) { return 0; }
     }
 
     private static string PathFor(string key)

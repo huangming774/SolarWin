@@ -123,6 +123,76 @@ public sealed class AuthRefreshRegressionTests
         Assert.Equal(1, sends);
     }
 
+    [Fact]
+    public async Task ChatSummarySharesAnInFlightFetchAndKeepsResultsIndependent()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        using var handler = new Handler(async _ =>
+        {
+            Interlocked.Increment(ref calls);
+            entered.TrySetResult();
+            await release.Task;
+            return new(HttpStatusCode.OK) { Content = new StringContent("{\"room\":{\"unread_count\":7}}") };
+        });
+        var api = new SolarApiClient(new Factory(handler), new Tokens(), new Device(), new AuthSessionGate());
+        using var cancellation = new CancellationTokenSource();
+        var canceledCaller = api.GetChatSummaryAsync(cancellation.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var first = api.GetChatSummaryAsync();
+        var second = api.GetChatSummaryAsync();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceledCaller);
+        release.TrySetResult();
+
+        (await first)["room"].UnreadCount = 0;
+        Assert.Equal(7, (await second)["room"].UnreadCount);
+        Assert.Equal(1, calls);
+        await api.GetChatSummaryAsync();
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task ChatRoomsDoesNotJoinARequestFromAnEarlierSession()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sends = 0;
+        using var handler = new Handler(async (request, cancellationToken) =>
+        {
+            Interlocked.Increment(ref sends);
+            var old = request.Headers.Authorization?.Parameter == "old";
+            if (old)
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(cancellationToken);
+            }
+            return new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(old ? "[{\"name\":\"old room\"}]" : "[{\"name\":\"new room\"}]"),
+            };
+        });
+        var session = new AuthSessionGate();
+        var api = new SolarApiClient(new Factory(handler), new Tokens(), new Device(), session);
+        var first = api.GetChatRoomsAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        session.BeginTransition();
+        await api.SetBearerTokenAsync("new");
+        session.EndTransition();
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(5)));
+            var current = await api.GetChatRoomsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("new room", Assert.Single(current).Name);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        Assert.Equal(2, sends);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
@@ -137,9 +207,10 @@ public sealed class AuthRefreshRegressionTests
         Assert.Equal(0, storage.Clears);
     }
 
-    private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => send(request);
+        public Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : this((request, _) => send(request)) { }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => send(request, cancellationToken);
     }
     private sealed class Factory(HttpMessageHandler handler) : IHttpClientFactory
     {

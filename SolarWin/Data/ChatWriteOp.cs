@@ -70,6 +70,11 @@ public sealed record UpdateRoomReadOp(
     public bool UnreadCountIsAbsolute { get; init; } = true;
 }
 
+/// <summary>The rooms and message boundaries captured before a mark-all-read request.</summary>
+public sealed record MarkRoomsReadOp(
+    IReadOnlyList<(Guid RoomId, long Sequence)> Rooms,
+    DateTimeOffset RequestedAt) : ChatWriteOp;
+
 /// <summary>Socket / message-driven preview + unread update.</summary>
 public sealed record UpdateRoomPreviewOp(
     Guid RoomId,

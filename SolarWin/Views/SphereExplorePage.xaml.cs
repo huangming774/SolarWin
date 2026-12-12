@@ -15,37 +15,266 @@ public sealed partial class SphereExplorePage : Page
     {
         ViewModel = App.Services.GetRequiredService<SphereExploreViewModel>();
         InitializeComponent();
+        ExploreSelectorBar.SelectedItem = DiscoverTab;
         ViewModel.NavigateToPublisher += OnNavigateToPublisher;
         ViewModel.NavigateToPost += OnNavigateToPost;
         ViewModel.NavigateToFeed += OnNavigateToFeed;
+        SizeChanged += OnPageSizeChanged;
         Unloaded += OnUnloaded;
     }
 
-    private void MyStickerPack_OnItemClick(object sender, ItemClickEventArgs e)
+    protected override void OnNavigatedTo(NavigationEventArgs e)
     {
-        if (e.ClickedItem is StickerPackItemViewModel item)
+        base.OnNavigatedTo(e);
+        UpdateResponsiveLayout(ActualWidth);
+        if (ViewModel.LoadCommand.CanExecute(null))
+        {
+            ViewModel.LoadCommand.Execute(null);
+        }
+    }
+
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs e)
+        => UpdateResponsiveLayout(e.NewSize.Width);
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        if (width <= 0)
+        {
+            return;
+        }
+
+        var compact = width < 640;
+        var horizontal = compact ? 14 : 24;
+        HeaderContainer.Padding = new Thickness(horizontal, compact ? 12 : 16, horizontal, 10);
+        var panelPadding = new Thickness(horizontal, 4, horizontal, 32);
+        DiscoverContent.Padding = panelPadding;
+        PublishersContent.Padding = panelPadding;
+        StickersContent.Padding = panelPadding;
+        LibraryContent.Padding = panelPadding;
+        SupportContent.Padding = panelPadding;
+
+        SetTwoColumnGrid(TagsCategoriesGrid, TagsCol, CategoriesCol, CategoriesCard, stack: width < 780);
+        SetTwoColumnGrid(MonetizeGrid, AwardCol, SponsorCol, SponsorCard, stack: width < 720);
+
+        if (width < 660)
+        {
+            CreatePublisherGrid.ColumnSpacing = 0;
+            CreatePubCol1.Width = new GridLength(0);
+            CreatePubCol2.Width = new GridLength(0);
+            Grid.SetColumn(NewPublisherNickBox, 0);
+            Grid.SetRow(NewPublisherNickBox, 1);
+            Grid.SetColumn(CreatePublisherBtn, 0);
+            Grid.SetRow(CreatePublisherBtn, 2);
+            CreatePublisherBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+        else
+        {
+            CreatePublisherGrid.ColumnSpacing = 10;
+            CreatePubCol1.Width = new GridLength(1, GridUnitType.Star);
+            CreatePubCol2.Width = GridLength.Auto;
+            Grid.SetColumn(NewPublisherNickBox, 1);
+            Grid.SetRow(NewPublisherNickBox, 0);
+            Grid.SetColumn(CreatePublisherBtn, 2);
+            Grid.SetRow(CreatePublisherBtn, 0);
+            CreatePublisherBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        }
+    }
+
+    private static void SetTwoColumnGrid(
+        Grid grid,
+        ColumnDefinition firstCol,
+        ColumnDefinition secondCol,
+        FrameworkElement secondItem,
+        bool stack)
+    {
+        if (stack)
+        {
+            grid.ColumnSpacing = 0;
+            firstCol.Width = new GridLength(1, GridUnitType.Star);
+            secondCol.Width = new GridLength(0);
+            Grid.SetColumn(secondItem, 0);
+            Grid.SetRow(secondItem, 1);
+        }
+        else
+        {
+            grid.ColumnSpacing = 16;
+            firstCol.Width = new GridLength(1, GridUnitType.Star);
+            secondCol.Width = new GridLength(1, GridUnitType.Star);
+            Grid.SetColumn(secondItem, 1);
+            Grid.SetRow(secondItem, 0);
+        }
+    }
+
+    private void ExploreSelectorBar_OnSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        var tag = sender.SelectedItem?.Tag as string ?? "0";
+        DiscoverPanel.Visibility = tag == "0" ? Visibility.Visible : Visibility.Collapsed;
+        PublishersPanel.Visibility = tag == "1" ? Visibility.Visible : Visibility.Collapsed;
+        StickersPanel.Visibility = tag == "2" ? Visibility.Visible : Visibility.Collapsed;
+        LibraryPanel.Visibility = tag == "3" ? Visibility.Visible : Visibility.Collapsed;
+        SupportPanel.Visibility = tag == "4" ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ErrorInfoBar_OnCloseButtonClick(InfoBar sender, object args)
+    {
+        ViewModel.DismissErrorCommand.Execute(null);
+    }
+
+    private void PublisherSearchBox_OnQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        ViewModel.PublisherSearchQuery = args.QueryText ?? string.Empty;
+        ViewModel.SearchPublishersCommand.Execute(null);
+    }
+
+    private void PublisherSearchBox_OnTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput && string.IsNullOrWhiteSpace(sender.Text))
+        {
+            ViewModel.SearchPublishersCommand.Execute(null);
+        }
+    }
+
+    private void CollectionPublisherBox_OnQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        ViewModel.CollectionPublisherName = args.QueryText ?? string.Empty;
+        ViewModel.LoadCollectionsCommand.Execute(null);
+    }
+
+    private void StickerSearchBox_OnQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        ViewModel.StickerSearchQuery = args.QueryText ?? string.Empty;
+        ViewModel.SearchStickersCommand.Execute(null);
+    }
+
+    private void PostCard_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            ViewModel.OpenPostCommand.Execute(item);
+        }
+    }
+
+    private void Unbookmark_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            ViewModel.UnbookmarkPostCommand.Execute(item);
+        }
+    }
+
+    private void OpenTagFeed_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.OpenTagFeedCommand.Execute(item);
+        }
+    }
+
+    private void SubscribeTag_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.SubscribeTagCommand.Execute(item);
+        }
+    }
+
+    private void UnsubscribeTag_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.UnsubscribeTagCommand.Execute(item);
+        }
+    }
+
+    private void OpenCategoryFeed_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.OpenCategoryFeedCommand.Execute(item);
+        }
+    }
+
+    private void SubscribeCategory_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.SubscribeCategoryCommand.Execute(item);
+        }
+    }
+
+    private void UnsubscribeCategory_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.UnsubscribeCategoryCommand.Execute(item);
+        }
+    }
+
+    private void OpenPublisher_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.OpenPublisherCommand.Execute(item);
+        }
+    }
+
+    private void AcceptInvite_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.AcceptPublisherInviteCommand.Execute(item);
+        }
+    }
+
+    private void DeclineInvite_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.DeclinePublisherInviteCommand.Execute(item);
+        }
+    }
+
+    private void UnsubscribePublisher_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.UnsubscribePublisherCommand.Execute(item);
+        }
+    }
+
+    private void OpenCollectionFeed_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.OpenCollectionFeedCommand.Execute(item);
+        }
+    }
+
+    private void SubscribeCollection_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.SubscribeCollectionCommand.Execute(item);
+        }
+    }
+
+    private void OpenSubscribedPost_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel item })
+        {
+            ViewModel.OpenSubscribedPostCommand.Execute(item);
+        }
+    }
+
+    private void OpenStickerPack_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: StickerPackItemViewModel item })
         {
             ViewModel.OpenStickerPackCommand.Execute(item);
         }
     }
 
-    private void SearchStickerPack_OnItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is StickerPackItemViewModel item)
-        {
-            ViewModel.OpenStickerPackCommand.Execute(item);
-        }
-    }
-
-    private void SearchStickerHit_OnItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is StickerItemViewModel item)
-        {
-            ViewModel.OpenPackFromStickerHit(item);
-        }
-    }
-
-    private void OwnSticker_OnClick(object sender, RoutedEventArgs e)
+    private void OwnStickerPack_OnClick(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: StickerPackItemViewModel item })
         {
@@ -53,36 +282,11 @@ public sealed partial class SphereExplorePage : Page
         }
     }
 
-    protected override void OnNavigatedTo(NavigationEventArgs e)
+    private void OpenStickerHit_OnClick(object sender, RoutedEventArgs e)
     {
-        base.OnNavigatedTo(e);
-        if (ViewModel.LoadCommand.CanExecute(null))
+        if (sender is FrameworkElement { Tag: StickerItemViewModel item })
         {
-            ViewModel.LoadCommand.Execute(null);
-        }
-    }
-
-    private void Bookmark_OnItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is PostItemViewModel item)
-        {
-            ViewModel.OpenPostCommand.Execute(item);
-        }
-    }
-
-    private void Draft_OnItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is PostItemViewModel item)
-        {
-            ViewModel.OpenPostCommand.Execute(item);
-        }
-    }
-
-    private void Featured_OnItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is PostItemViewModel item)
-        {
-            ViewModel.OpenPostCommand.Execute(item);
+            ViewModel.OpenPackFromStickerHit(item);
         }
     }
 
@@ -101,11 +305,12 @@ public sealed partial class SphereExplorePage : Page
         Frame?.Navigate(typeof(PostFeedPage), args);
     }
 
-    private void OnUnloaded(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         ViewModel.NavigateToPublisher -= OnNavigateToPublisher;
         ViewModel.NavigateToPost -= OnNavigateToPost;
         ViewModel.NavigateToFeed -= OnNavigateToFeed;
+        SizeChanged -= OnPageSizeChanged;
         Unloaded -= OnUnloaded;
     }
 }

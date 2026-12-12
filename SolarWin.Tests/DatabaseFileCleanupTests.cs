@@ -21,4 +21,32 @@ public sealed class DatabaseFileCleanupTests
         Assert.False(File.Exists(database));
         Directory.Delete(directory, recursive: true);
     }
+
+    [Theory]
+    [InlineData("-wal")]
+    [InlineData("-shm")]
+    public void LockedSidecarPreservesTheEntireDatabase(string lockedSuffix)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "solarwin-db-cleanup-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var database = Path.Combine(directory, "account.db");
+        string[] paths = [database, database + "-wal", database + "-shm"];
+        try
+        {
+            foreach (var path in paths) File.WriteAllText(path, Path.GetFileName(path));
+            using (new FileStream(database + lockedSuffix, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.False(DatabaseFileCleanup.TryDeleteAll(paths));
+                Assert.All(paths, path => Assert.True(File.Exists(path)));
+            }
+            foreach (var path in paths) Assert.Equal(Path.GetFileName(path), File.ReadAllText(path));
+
+            Assert.True(DatabaseFileCleanup.TryDeleteAll(paths));
+            Assert.All(paths, path => Assert.False(File.Exists(path)));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

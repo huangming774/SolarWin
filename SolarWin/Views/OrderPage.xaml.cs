@@ -1,24 +1,169 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+﻿using System.ComponentModel;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Navigation;
 using SolarWin.ViewModels;
+using Windows.System;
 
 namespace SolarWin.Views;
 
 public sealed partial class OrderPage : Page
 {
+    private const double WideLayoutThreshold = 900;
+    private readonly PropertyChangedEventHandler _vmPropertyChangedHandler;
+    private bool _syncingTokenBox;
+    private bool _isActive;
+
     public OrderViewModel ViewModel { get; }
 
     public OrderPage()
     {
         ViewModel = App.Services.GetRequiredService<OrderViewModel>();
         InitializeComponent();
+        _vmPropertyChangedHandler = OnViewModelPropertyChanged;
+        Loaded += OnLoaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        SyncTokenBox();
+        ApplyResponsiveLayout(LayoutRoot.ActualWidth);
+    }
+
+    protected override async void OnNavigatedTo(NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+        _isActive = true;
+        ViewModel.PropertyChanged -= _vmPropertyChangedHandler;
+        ViewModel.PropertyChanged += _vmPropertyChangedHandler;
+
+        try
+        {
+            await ViewModel.InitializeAsync();
+            if (!_isActive) return;
+            SyncTokenBox();
+            Bindings.Update();
+            ApplyResponsiveLayout(LayoutRoot.ActualWidth);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusText = $"初始化点餐页面失败：{ex.Message}";
+        }
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        _isActive = false;
+        ViewModel.PropertyChanged -= _vmPropertyChangedHandler;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(OrderViewModel.Token) or "")
+        {
+            if (DispatcherQueue is { } dq && !dq.HasThreadAccess)
+            {
+                dq.TryEnqueue(SyncTokenBox);
+            }
+            else
+            {
+                SyncTokenBox();
+            }
+        }
+    }
+
+    private void LayoutRoot_OnSizeChanged(object sender, SizeChangedEventArgs e)
+        => ApplyResponsiveLayout(e.NewSize.Width);
+
+    private void ApplyResponsiveLayout(double width)
+    {
+        if (width <= 0) return;
+        var isWide = width >= WideLayoutThreshold;
+        CartColumn.Width = isWide ? new GridLength(360) : new GridLength(0);
+        WorkspaceGrid.ColumnSpacing = isWide ? 16 : 0;
+        VisualStateManager.GoToState(this, isWide ? "Wide" : "Narrow", false);
+    }
+
+    private void SyncTokenBox()
+    {
+        try
+        {
+            if (TokenBox is null) return;
+            var expected = ViewModel.Token ?? string.Empty;
+            if (TokenBox.Password == expected) return;
+            _syncingTokenBox = true;
+            try
+            {
+                TokenBox.Password = expected;
+            }
+            finally
+            {
+                _syncingTokenBox = false;
+            }
+        }
+        catch
+        {
+            // PasswordBox may not be loaded yet.
+        }
     }
 
     private void TokenBox_OnPasswordChanged(object sender, RoutedEventArgs e)
-        => ViewModel.Token = ((PasswordBox)sender).Password;
+    {
+        if (_syncingTokenBox) return;
+        if (sender is PasswordBox box)
+        {
+            ViewModel.Token = box.Password ?? string.Empty;
+        }
+    }
+
+    private void TokenBox_OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter && ViewModel.SaveTokenCommand.CanExecute(null))
+        {
+            ViewModel.SaveTokenCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void ShopSearch_OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter && ViewModel.SearchShopsCommand.CanExecute(null))
+        {
+            ViewModel.SearchShopsCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void ProductSearch_OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter && ViewModel.SearchProductsCommand.CanExecute(null))
+        {
+            ViewModel.SearchProductsCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private async void ClearToken_OnClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "清除已保存的瑞幸 MCP 密钥？",
+            Content = "清除后本机不再保留密钥，下次点餐需要重新填写。",
+            PrimaryButtonText = "清除密钥",
+            CloseButtonText = "保留",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary && ViewModel.ClearTokenCommand.CanExecute(null))
+        {
+            await ViewModel.ClearTokenCommand.ExecuteAsync(null);
+        }
+    }
 
     private async void ProductImage_OnClick(object sender, RoutedEventArgs e)
     {

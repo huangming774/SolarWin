@@ -4,10 +4,7 @@ namespace SolarWin.Data;
 /// Raw DDL for the chat search feature: the <c>chat_messages_fts</c> FTS5 virtual table, its
 /// three sync triggers, and the partial expression index that keeps the retraction probe cheap.
 ///
-/// This is the single source of truth: the EF migration
-/// <c>20260913140000_AddChatMessagesFts</c> feeds these exact strings to
-/// <c>MigrationBuilder.Sql</c>, and the repository-layer tests replay them onto a scratch
-/// database. One copy means the tests cannot silently drift from what ships.
+/// The EF migrations and repository tests share these statements.
 ///
 /// <para>
 /// <b>Everything keys on <c>_rowid_</c>, never on <c>rowid</c>.</b> The chat message entity has
@@ -25,15 +22,9 @@ namespace SolarWin.Data;
 ///
 /// <para>
 /// <b>The index is a faithful mirror of <c>chat_messages.Content</c>; searchability is decided
-/// only at query time.</b> The triggers carry no <c>WHEN</c> clause on purpose. FTS5's
-/// <c>'rebuild'</c> re-reads the content table directly and never fires triggers, so any
-/// condition applied to the incremental paths would make the index disagree with itself
-/// depending on whether a row predates the migration — rows would be silently unsearchable, and
-/// the UPDATE path would emit <c>'delete'</c> for text that was never indexed. Mirroring
-/// unconditionally removes that whole class of bug; the cost is negligible because the excluded
-/// rows (non-text messages, 🔒 placeholders, blanks) are a tiny fraction of the corpus and the
-/// query-time predicate in <c>ChatSearchRepository</c> filters them out anyway — along with
-/// retracted messages, which no trigger condition could express.
+/// only at query time.</b> INSERT and DELETE mirror every row, including rows the repository
+/// filters from results. UPDATE skips unchanged text, so metadata updates preserve the same
+/// index that FTS5's <c>'rebuild'</c> would produce from the content table.
 /// </para>
 ///
 /// <para>
@@ -88,15 +79,7 @@ public static class ChatMessagesFtsDdl
         END;
     ";
 
-    /// <summary>
-    /// AFTER UPDATE OF Content, Type, DeletedAt — every column whose change could imply a
-    /// different mirror state. EF Core only emits SET clauses for properties that actually
-    /// changed, so the OF-list is a reliable narrowing. Old and new are both mirrored so the net
-    /// index state always tracks the current row.
-    /// </summary>
-    public const string CreateUpdateTrigger = @"
-        CREATE TRIGGER IF NOT EXISTS chat_messages_au
-            AFTER UPDATE OF Content, Type, DeletedAt ON chat_messages
+    private const string UpdateTriggerBody = @"
         BEGIN
             INSERT INTO chat_messages_fts(chat_messages_fts, rowid, Content)
             VALUES('delete', old._rowid_, old.Content);
@@ -105,6 +88,20 @@ public static class ChatMessagesFtsDdl
             VALUES (new._rowid_, new.Content);
         END;
     ";
+
+    internal const string LegacyCreateUpdateTrigger = @"
+        CREATE TRIGGER IF NOT EXISTS chat_messages_au
+            AFTER UPDATE OF Content, Type, DeletedAt ON chat_messages
+    " + UpdateTriggerBody;
+
+    /// <summary>After an actual content change, replace the old indexed text.</summary>
+    public const string CreateUpdateTrigger = @"
+        CREATE TRIGGER IF NOT EXISTS chat_messages_au
+            AFTER UPDATE OF Content ON chat_messages
+            WHEN old.Content IS NOT new.Content COLLATE BINARY
+    " + UpdateTriggerBody;
+
+    internal const string DropUpdateTrigger = "DROP TRIGGER IF EXISTS chat_messages_au;";
 
     /// <summary>
     /// Backfill / re-index. 'rebuild' walks the content table and re-tokenizes every row; it is
@@ -154,14 +151,14 @@ public static class ChatMessagesFtsDdl
     /// </summary>
     public static readonly string[] UpStatements =
     [
-        "DROP TRIGGER IF EXISTS chat_messages_au;",
+        DropUpdateTrigger,
         "DROP TRIGGER IF EXISTS chat_messages_ad;",
         "DROP TRIGGER IF EXISTS chat_messages_ai;",
         "DROP TABLE IF EXISTS chat_messages_fts;",
         CreateTable,
         CreateInsertTrigger,
         CreateDeleteTrigger,
-        CreateUpdateTrigger,
+        LegacyCreateUpdateTrigger,
         CreateRetractionIndex,
         Rebuild,
     ];
@@ -171,7 +168,7 @@ public static class ChatMessagesFtsDdl
     /// </summary>
     public static readonly string[] DownStatements =
     [
-        "DROP TRIGGER IF EXISTS chat_messages_au;",
+        DropUpdateTrigger,
         "DROP TRIGGER IF EXISTS chat_messages_ad;",
         "DROP TRIGGER IF EXISTS chat_messages_ai;",
         "DROP TABLE IF EXISTS chat_messages_fts;",

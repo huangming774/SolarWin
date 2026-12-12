@@ -29,7 +29,8 @@ public interface IChatDataCache
     ValueTask SetRoomsAsync(
         IReadOnlyList<SnChatRoom> rooms,
         bool persistSqlite = true,
-        bool removeMissing = false);
+        bool removeMissing = false,
+        IChatAccountWriter? expectedWriter = null);
 
     /// <summary>
     /// Persist rooms + summary rows to SQLite via write pump (full pull merge).
@@ -40,13 +41,14 @@ public interface IChatDataCache
         IReadOnlyList<SnChatRoom> rooms,
         IReadOnlyDictionary<string, ChatSummaryResponse>? summary,
         bool removeMissing,
-        ChatSyncRepairTarget? completedRepair = null);
+        ChatSyncRepairTarget? completedRepair = null,
+        IChatAccountWriter? expectedWriter = null);
 
     /// <summary>Local read mark → single-row SQLite UPDATE.</summary>
     ValueTask MarkRoomReadPersistedAsync(Guid roomId, long lastReadSequence = 0);
 
     /// <summary>Persist read cursors for many rooms and wait until that batch commits.</summary>
-    ValueTask MarkRoomsReadPersistedAsync(IReadOnlyList<(Guid RoomId, long LastReadSequence)> rooms);
+    ValueTask MarkRoomsReadPersistedAsync(MarkRoomsReadOp operation, IChatAccountWriter expectedWriter);
 
     /// <summary>Preview / unread point update (socket or outbound message).</summary>
     ValueTask UpdateRoomPreviewPersistedAsync(
@@ -63,7 +65,7 @@ public interface IChatDataCache
     // —— Summary / unread ——
     bool TryGetSummary(out IReadOnlyDictionary<string, ChatSummaryResponse> summary);
 
-    void SetSummary(IReadOnlyDictionary<string, ChatSummaryResponse> summary);
+    void SetSummary(IReadOnlyDictionary<string, ChatSummaryResponse> summary, IChatAccountWriter? expectedWriter = null);
 
     int? TotalUnread { get; set; }
 
@@ -93,7 +95,10 @@ public interface IChatDataCache
         int offset);
 
     /// <summary>Upsert a single message (WS / send / API). Dual-writes to SQLite. Returns true if newly added.</summary>
-    ValueTask<bool> UpsertRoomMessageAsync(Guid roomId, SnChatMessage message, ChatMessageSource source = ChatMessageSource.Ws);
+    IChatAccountWriter? CaptureWriter();
+
+    ValueTask<bool> UpsertRoomMessageAsync(Guid roomId, SnChatMessage message,
+        ChatMessageSource source = ChatMessageSource.Ws, IChatAccountWriter? expectedWriter = null);
 
     ChatSyncRepairTarget? FindPendingRepair(Guid roomId);
 

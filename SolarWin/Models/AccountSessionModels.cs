@@ -30,4 +30,20 @@ public sealed class SavedAccountProfile
             return Nick ?? Name ?? AccountId.ToString("D")[..8];
         }
     }
+
+    [JsonIgnore]
+    public string Initials
+    {
+        get
+        {
+            var src = !string.IsNullOrWhiteSpace(Nick) ? Nick : Name;
+            return string.IsNullOrWhiteSpace(src) ? "?" : src.Trim()[..1].ToUpperInvariant();
+        }
+    }
+
+    [JsonIgnore]
+    public string LastUsedText =>
+        LastUsedAt == default
+            ? string.Empty
+            : $"上次使用：{LastUsedAt.ToLocalTime():yyyy-MM-dd HH:mm}";
 }

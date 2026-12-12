@@ -81,6 +81,24 @@ public sealed class MlsNativeEngine : IMlsNativeEngine
     public Task<MlsNativeAddMembersResult> AddMembersAsync(byte[] groupId, byte[] signer, IReadOnlyList<byte[]> keyPackages, CancellationToken cancellationToken = default)
         => CallAsync<object, MlsNativeAddMembersResult>("add_members", new { group_id = groupId, signer, key_packages = keyPackages }, cancellationToken);
 
+    public Task AddMembersWithOutboxAsync(
+        byte[] groupId, byte[] signer, IReadOnlyList<byte[]> keyPackages, string operationId,
+        IReadOnlyDictionary<string, List<string>> targets, CancellationToken cancellationToken = default)
+        => CallNoResultAsync("add_members_with_outbox", new
+        {
+            group_id = groupId,
+            signer,
+            key_packages = keyPackages,
+            operation_id = operationId,
+            targets,
+        }, cancellationToken);
+
+    public Task<MlsNativePendingMemberAdd[]> GetMemberAddOutboxAsync(byte[]? groupId, CancellationToken cancellationToken = default)
+        => CallAsync<object, MlsNativePendingMemberAdd[]>("member_add_outbox", new { group_id = groupId }, cancellationToken);
+
+    public Task ClearMemberAddOutboxAsync(byte[] groupId, string operationId, CancellationToken cancellationToken = default)
+        => CallNoResultAsync("clear_member_add_outbox", new { group_id = groupId, operation_id = operationId }, cancellationToken);
+
     public Task<MlsNativeCommitResult> RemoveMembersAsync(byte[] groupId, byte[] signer, IReadOnlyList<uint> memberIndices, CancellationToken cancellationToken = default)
         => CallAsync<object, MlsNativeCommitResult>("remove_members", new { group_id = groupId, signer, member_indices = memberIndices }, cancellationToken);
 

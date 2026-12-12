@@ -10,12 +10,18 @@ namespace SolarWin.ViewModels;
 
 public partial class WeatherViewModel : ObservableObject
 {
-    private const string DashboardCacheKey = "weather_dashboard_v1";
+    private const string DashboardCacheKey = "weather_dashboard_v2";
+    internal const int WeeklyForecastDays = 7;
+    private const int MaxDailyForecastDays = 10;
     private static readonly TimeSpan FreshDuration = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan CacheDuration = TimeSpan.FromDays(1);
 
     private readonly IWeatherService _weather;
-    private readonly string _dashboardCacheKey;
+    private string _dashboardCacheKey;
+    private Task<CachedWeatherDashboard?>? _cacheRead;
+    private GeoResult? _retryCity;
+    private bool _retryResolve;
+    private string? _retrySearch;
 
     private double _latitude = 31.2304;
     private double _longitude = 121.4737;
@@ -23,21 +29,13 @@ public partial class WeatherViewModel : ObservableObject
     private CancellationTokenSource? _loadCts;
     private int _loadVersion;
     private bool _cacheRestored;
-    private string? _suggestedQuery;
     private readonly SemaphoreSlim _cacheWriteGate = new(1, 1);
     private DateTime _forecastNow;
     private DateTimeOffset? _lastUpdatedUtc;
-    private GeoResult _currentLocation = new()
-    {
-        Name = "上海",
-        Latitude = 31.2304,
-        Longitude = 121.4737,
-        Country = "中国",
-        Admin1 = "上海市",
-    };
+    private GeoResult? _currentLocation;
 
     public WeatherViewModel(IWeatherService weather)
-        : this(weather, DashboardCacheKey)
+        : this(weather, DashboardCacheKey + "_anonymous")
     {
     }
 
@@ -47,9 +45,40 @@ public partial class WeatherViewModel : ObservableObject
         _dashboardCacheKey = cacheKey;
     }
 
+    internal void BindAccount(Guid? account)
+    {
+        var key = DashboardCacheKey + "_" + (account?.ToString("N") ?? "anonymous");
+        if (key == _dashboardCacheKey) return;
+        CancelPendingRequests();
+        _dashboardCacheKey = key;
+        _cacheRead = null;
+        _cacheRestored = false;
+        _currentLocation = _retryCity = null;
+        _lastUpdatedUtc = null;
+        _retryResolve = false;
+        _retrySearch = null;
+        CitySuggestions.Clear();
+        SearchText = string.Empty;
+        LocationTitle = "天气";
+        LocationSubtitle = string.Empty;
+        ErrorMessage = null;
+        UpdateText = "正在准备天气";
+        TemperatureText = "--°";
+        WeatherEmoji = "🌡️";
+        WeatherDescription = "—";
+        FeelsLikeText = "体感 —";
+        HumidityText = "湿度 —";
+        WindText = "风速 —";
+        ApplyForecast(new ForecastResponse());
+        ResetAirQuality();
+        HasData = false;
+    }
+
     public ObservableRangeCollection<GeoResult> CitySuggestions { get; } = [];
 
     public ObservableRangeCollection<HourlyForecastItem> HourlyForecast { get; } = [];
+
+    public ObservableRangeCollection<DailyForecastItem> WeeklyForecast { get; } = [];
 
     public ObservableRangeCollection<DailyForecastItem> DailyForecast { get; } = [];
 
@@ -70,6 +99,11 @@ public partial class WeatherViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string WeatherEmoji { get; set; } = "🌡️";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SunnyIllustrationVisibility))]
+    [NotifyPropertyChangedFor(nameof(WeatherEmojiVisibility))]
+    public partial bool IsSunny { get; set; }
 
     [ObservableProperty]
     public partial string WeatherDescription { get; set; } = "—";
@@ -147,6 +181,10 @@ public partial class WeatherViewModel : ObservableObject
 
     public Visibility ContentVisibility => HasData ? Visibility.Visible : Visibility.Collapsed;
 
+    public Visibility SunnyIllustrationVisibility => IsSunny ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility WeatherEmojiVisibility => IsSunny ? Visibility.Collapsed : Visibility.Visible;
+
     public Visibility EmptyVisibility => !HasData && !IsLoading && !HasError ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>Load by public IP (fallback Shanghai) then forecast.</summary>
@@ -155,19 +193,26 @@ public partial class WeatherViewModel : ObservableObject
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task RefreshAsync()
-        => LoadDashboardAsync(resolveLocation: false);
+        => LoadDashboardAsync(resolveLocation: _currentLocation is null);
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task RetryAsync() => _retrySearch is { } query
+        ? SearchAndSelectAsync(query)
+        : LoadDashboardAsync(_retryResolve || (_retryCity is null && _currentLocation is null), _retryCity);
 
     public async Task RefreshIfStaleAsync()
     {
         if (IsLoading) return;
         if (!_cacheRestored)
         {
-            _cacheRestored = true;
             var version = _loadVersion;
-            var cached = await Task.Run(() =>
-                OfflineCache.TryGetJson<CachedWeatherDashboard>(_dashboardCacheKey, out var value) ? value : null);
+            var key = _dashboardCacheKey;
+            var cached = await (_cacheRead ??= Task.Run(() =>
+                OfflineCache.TryGetJson<CachedWeatherDashboard>(key, out var value) ? value : null));
             if (version != _loadVersion) return;
-            RestoreCachedDashboard(cached);
+            if (!_cacheRestored && !HasData) RestoreCachedDashboard(cached);
+            _cacheRestored = true;
+            _cacheRead = null;
         }
 
         if (IsLoading
@@ -183,16 +228,20 @@ public partial class WeatherViewModel : ObservableObject
     private async Task LoadDashboardAsync(bool resolveLocation, GeoResult? selected = null)
     {
         var version = ++_loadVersion;
+        var cacheGeneration = OfflineCache.Generation;
         _loadCts?.Cancel();
         using var cts = new CancellationTokenSource();
         _loadCts = cts;
         var token = cts.Token;
         try
         {
+            _retryCity = selected;
+            _retryResolve = resolveLocation;
+            _retrySearch = null;
             IsLoading = true;
             ErrorMessage = null;
             UpdateText = HasData ? "正在更新" : "正在获取天气";
-            var location = selected ?? (resolveLocation
+            var location = selected ?? (resolveLocation || _currentLocation is null
                 ? await _weather.ResolveLocationFromIpAsync(token)
                 : _currentLocation);
             if (version != _loadVersion || token.IsCancellationRequested) return;
@@ -201,7 +250,7 @@ public partial class WeatherViewModel : ObservableObject
             var airTask = LoadAirQualitySafelyAsync(location, token);
             var forecast = await _weather.GetForecastAsync(location.Latitude, location.Longitude, token);
             if (version != _loadVersion || token.IsCancellationRequested) return;
-            if (forecast.Current is null) throw new WeatherServiceException("暂时没有实时天气数据。");
+            if (forecast.Current?.Temperature2m is null) throw new WeatherServiceException("暂时没有实时气温数据。");
 
             ApplyLocation(location);
             ApplyForecast(forecast);
@@ -211,12 +260,12 @@ public partial class WeatherViewModel : ObservableObject
             IsLoading = false;
             _lastUpdatedUtc = DateTimeOffset.UtcNow;
             UpdateText = $"更新于 {DateTime.Now:HH:mm}";
-            await SaveCachedDashboardAsync(location, forecast, null, version);
+            await SaveCachedDashboardAsync(location, forecast, null, version, cacheGeneration);
 
             var air = await airTask;
             if (version != _loadVersion || token.IsCancellationRequested) return;
             ApplyAirQuality(air);
-            await SaveCachedDashboardAsync(location, forecast, air, version);
+            if (air is not null) await SaveCachedDashboardAsync(location, forecast, air, version, cacheGeneration);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -225,7 +274,7 @@ public partial class WeatherViewModel : ObservableObject
         {
             if (version == _loadVersion)
             {
-                ErrorMessage = ex.Message;
+                ErrorMessage = selected is null ? ex.Message : $"{selected.DisplayName}：{ex.Message}";
                 UpdateText = HasData ? "更新失败，保留上次天气" : "暂时无法获取天气";
             }
         }
@@ -248,11 +297,14 @@ public partial class WeatherViewModel : ObservableObject
     }
 
     [RelayCommand(AllowConcurrentExecutions = true)]
-    private async Task SuggestCitiesAsync(string? query)
+    private Task SuggestCitiesAsync(string? query) => FindCitiesAsync(query ?? SearchText, submit: false);
+
+    public Task SearchAndSelectAsync(string query) => FindCitiesAsync(query, submit: true);
+
+    private async Task FindCitiesAsync(string query, bool submit)
     {
         _suggestCts?.Cancel();
-        _suggestedQuery = null;
-        var q = (query ?? SearchText)?.Trim() ?? string.Empty;
+        var q = query.Trim();
         if (q.Length < 1)
         {
             CitySuggestions.Clear();
@@ -265,7 +317,7 @@ public partial class WeatherViewModel : ObservableObject
 
         try
         {
-            await Task.Delay(280, token).ConfigureAwait(true);
+            if (!submit) await Task.Delay(280, token);
             var results = await _weather.SearchCitiesAsync(q, token).ConfigureAwait(true);
             if (token.IsCancellationRequested)
             {
@@ -273,19 +325,31 @@ public partial class WeatherViewModel : ObservableObject
             }
 
             CitySuggestions.ReplaceWith(results);
-            _suggestedQuery = q;
+            if (submit)
+            {
+                if (results.FirstOrDefault() is { } city) await SelectCityAsync(city);
+                else
+                {
+                    _retrySearch = q;
+                    ErrorMessage = "没有找到匹配的城市，请尝试完整城市名称。";
+                }
+            }
         }
         catch (OperationCanceledException)
         {
             // debounce / superseded
         }
-        catch (WeatherServiceException)
+        catch (Exception ex)
         {
-            if (!token.IsCancellationRequested) CitySuggestions.Clear();
-        }
-        catch (Exception)
-        {
-            if (!token.IsCancellationRequested) CitySuggestions.Clear();
+            if (!token.IsCancellationRequested)
+            {
+                CitySuggestions.Clear();
+                if (submit)
+                {
+                    _retrySearch = q;
+                    ErrorMessage = ex.Message;
+                }
+            }
         }
         finally
         {
@@ -303,28 +367,12 @@ public partial class WeatherViewModel : ObservableObject
         return LoadDashboardAsync(resolveLocation: false, selected: city);
     }
 
-    public async Task SearchAndSelectAsync(string query)
-    {
-        await SuggestCitiesAsync(query);
-        if (!string.Equals(query.Trim(), SearchText.Trim(), StringComparison.Ordinal)
-            || !string.Equals(query.Trim(), _suggestedQuery, StringComparison.Ordinal)) return;
-        if (CitySuggestions.FirstOrDefault() is { } city)
-        {
-            await SelectCityAsync(city);
-        }
-        else if (!string.IsNullOrWhiteSpace(query))
-        {
-            ErrorMessage = "没有找到匹配的城市，请尝试完整城市名称。";
-        }
-    }
-
     public void CancelPendingRequests()
     {
         _loadVersion++;
         _loadCts?.Cancel();
         _loadCts = null;
         _suggestCts?.Cancel();
-        _suggestedQuery = null;
         if (AirQualityDetail == "正在更新空气质量") ResetAirQuality();
         IsLoading = false;
     }
@@ -344,6 +392,7 @@ public partial class WeatherViewModel : ObservableObject
         _longitude = location.Longitude;
         LocationTitle = location.Name ?? "未知";
         var sub = new List<string>();
+        if (location.IsFallbackLocation) sub.Add("IP 定位失败，显示默认城市");
         if (!string.IsNullOrWhiteSpace(location.Admin1))
         {
             sub.Add(location.Admin1!);
@@ -360,7 +409,7 @@ public partial class WeatherViewModel : ObservableObject
     private void RestoreCachedDashboard(CachedWeatherDashboard? cached)
     {
         if (cached?.Location is null
-            || cached.Forecast?.Current is null)
+            || cached.Forecast?.Current?.Temperature2m is null)
         {
             return;
         }
@@ -388,8 +437,9 @@ public partial class WeatherViewModel : ObservableObject
         }
     }
 
-    private async Task SaveCachedDashboardAsync(GeoResult location, ForecastResponse forecast, AirQualityResponse? airQuality, int version)
+    private async Task SaveCachedDashboardAsync(GeoResult location, ForecastResponse forecast, AirQualityResponse? airQuality, int version, long cacheGeneration)
     {
+        var key = _dashboardCacheKey;
         var snapshot = new CachedWeatherDashboard
         {
             SavedAtUtc = _lastUpdatedUtc ?? DateTimeOffset.UtcNow,
@@ -405,7 +455,7 @@ public partial class WeatherViewModel : ObservableObject
                 try
                 {
                     if (version == Volatile.Read(ref _loadVersion))
-                        OfflineCache.SetJson(_dashboardCacheKey, snapshot, CacheDuration);
+                        OfflineCache.SetJson(key, snapshot, CacheDuration, cacheGeneration);
                 }
                 finally { _cacheWriteGate.Release(); }
             });
@@ -420,15 +470,16 @@ public partial class WeatherViewModel : ObservableObject
     {
         _forecastNow = WeatherTime.LocalNow(forecast, DateTimeOffset.UtcNow);
         var current = forecast.Current;
+        IsSunny = current?.WeatherCode is int currentCode && WeatherCodeMapper.Mood(currentCode) == WeatherMood.Clear;
         if (current is not null)
         {
             var code = current.WeatherCode;
-            TemperatureText = $"{current.Temperature2m:0.#}°";
-            WeatherEmoji = WeatherCodeMapper.Emoji(code);
-            WeatherDescription = WeatherCodeMapper.Describe(code);
-            FeelsLikeText = $"体感 {current.ApparentTemperature:0.#}°";
-            HumidityText = $"湿度 {current.RelativeHumidity2m}%";
-            WindText = $"风速 {current.WindSpeed10m:0.#} km/h";
+            TemperatureText = current.Temperature2m is { } temp ? $"{temp:0.#}°" : "--°";
+            WeatherEmoji = code.HasValue ? WeatherCodeMapper.Emoji(code.Value) : "🌡️";
+            WeatherDescription = code.HasValue ? WeatherCodeMapper.Describe(code.Value) : "—";
+            FeelsLikeText = current.ApparentTemperature is { } feels ? $"体感 {feels:0.#}°" : "体感 —";
+            HumidityText = current.RelativeHumidity2m is { } humidity ? $"湿度 {humidity}%" : "湿度 —";
+            WindText = current.WindSpeed10m is { } wind ? $"风速 {wind:0.#} km/h" : "风速 —";
         }
 
         // Daily first day → high/low, sun, precip, UV
@@ -458,7 +509,7 @@ public partial class WeatherViewModel : ObservableObject
             UvIndexValue = "—";
             UvIndexLevel = "—";
             UvIndexDetail = "暂无紫外线数据";
-            DailyForecast.Clear();
+            ReplaceDailyForecast([]);
         }
 
         ApplyHourly(forecast);
@@ -507,17 +558,27 @@ public partial class WeatherViewModel : ObservableObject
 
     private void ApplyDailyList(DailyWeatherBlock daily)
     {
-        var items = new List<DailyForecastItem>(10);
         if (daily.Time is not { Count: > 0 } days ||
             daily.WeatherCode is not { } dCodes ||
             daily.Temperature2mMax is not { } maxs ||
             daily.Temperature2mMin is not { } mins)
         {
-            DailyForecast.Clear();
+            ReplaceDailyForecast([]);
             return;
         }
 
-        var n = Math.Min(10, Math.Min(days.Count, Math.Min(dCodes.Count, Math.Min(maxs.Count, mins.Count))));
+        var n = Math.Min(MaxDailyForecastDays, Math.Min(days.Count, Math.Min(dCodes.Count, Math.Min(maxs.Count, mins.Count))));
+        var items = new List<DailyForecastItem>(n);
+        var forecastLow = double.PositiveInfinity;
+        var forecastHigh = double.NegativeInfinity;
+        for (var i = 0; i < n; i++)
+        {
+            if (!double.IsFinite(mins[i]) || !double.IsFinite(maxs[i])) continue;
+
+            forecastLow = Math.Min(forecastLow, Math.Min(mins[i], maxs[i]));
+            forecastHigh = Math.Max(forecastHigh, Math.Max(mins[i], maxs[i]));
+        }
+
         var pops = daily.PrecipitationProbabilityMax;
         for (var i = 0; i < n; i++)
         {
@@ -532,6 +593,7 @@ public partial class WeatherViewModel : ObservableObject
             var popText = pops is not null && i < pops.Count && pops[i] > 0
                 ? $"{pops[i]}%"
                 : string.Empty;
+            var (rangeStart, rangeLength, rangeEnd) = GetTemperatureRange(mins[i], maxs[i], forecastLow, forecastHigh);
 
             items.Add(new DailyForecastItem
             {
@@ -542,9 +604,34 @@ public partial class WeatherViewModel : ObservableObject
                 LowText = $"{mins[i]:0}°",
                 HighLowText = $"{maxs[i]:0}° / {mins[i]:0}°",
                 PrecipitationChanceText = popText,
+                RangeStart = rangeStart,
+                RangeLength = rangeLength,
+                RangeEnd = rangeEnd,
             });
         }
+        ReplaceDailyForecast(items);
+    }
+
+    private void ReplaceDailyForecast(IReadOnlyList<DailyForecastItem> items)
+    {
+        WeeklyForecast.ReplaceWith(items.Take(WeeklyForecastDays));
         DailyForecast.ReplaceWith(items);
+    }
+
+    private static (double Start, double Span, double End) GetTemperatureRange(
+        double low, double high, double forecastLow, double forecastHigh)
+    {
+        if (!double.IsFinite(low) || !double.IsFinite(high)) return (1, 0, 0);
+
+        var forecastSpan = forecastHigh - forecastLow;
+        var hasScale = double.IsFinite(forecastSpan) && forecastSpan > 0;
+        var start = hasScale ? (Math.Min(low, high) - forecastLow) / forecastSpan : 0.5;
+        var end = hasScale ? (Math.Max(low, high) - forecastLow) / forecastSpan : 0.5;
+
+        const double minMarkerSpan = 0.06;
+        var span = Math.Max(minMarkerSpan, end - start);
+        start = Math.Clamp((start + end - span) / 2, 0, 1 - span);
+        return (start, span, Math.Max(0, 1 - start - span));
     }
 
     private void ApplySun(DailyWeatherBlock daily)
@@ -595,7 +682,7 @@ public partial class WeatherViewModel : ObservableObject
     private void ApplyPrecipitation(ForecastResponse forecast)
     {
         var daily = forecast.Daily;
-        double sum = 0;
+        double? sum = null;
         int? popMax = null;
         if (daily?.PrecipitationSum is { Count: > 0 })
         {
@@ -624,9 +711,10 @@ public partial class WeatherViewModel : ObservableObject
         }
 
         var chance = nextPop ?? popMax;
-        PrecipitationValue = chance is null ? $"{sum:0.#} mm" : $"{chance}%";
+        PrecipitationValue = chance.HasValue ? $"{chance}%" : sum.HasValue ? $"{sum:0.#} mm" : "—";
         PrecipitationLevel = chance switch
         {
+            null when sum is null => "—",
             null when sum <= 0 => "干燥",
             null => "有降水",
             <= 20 => "可能性低",
@@ -641,13 +729,13 @@ public partial class WeatherViewModel : ObservableObject
             parts.Add($"降水概率 {chance}%");
         }
 
-        parts.Add($"今日累计 {sum:0.#} mm");
+        if (sum.HasValue) parts.Add($"今日累计 {sum:0.#} mm");
         if (forecast.Current is not null && forecast.Current.Precipitation > 0)
         {
             parts.Add($"当前 {forecast.Current.Precipitation:0.#} mm");
         }
 
-        PrecipitationDetail = string.Join(" · ", parts);
+        PrecipitationDetail = parts.Count > 0 ? string.Join(" · ", parts) : "暂无降水数据";
     }
 
     private void ApplyUv(ForecastResponse forecast)
@@ -767,4 +855,10 @@ public sealed class DailyForecastItem
     public string LowText { get; init; } = "--°";
 
     public string PrecipitationChanceText { get; init; } = string.Empty;
+
+    public double RangeStart { get; init; } = 1;
+
+    public double RangeLength { get; init; }
+
+    public double RangeEnd { get; init; }
 }

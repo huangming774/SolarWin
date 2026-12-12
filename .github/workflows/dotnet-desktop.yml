@@ -25,9 +25,37 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - run: dotnet test SolarWin.Tests/SolarWin.Tests.csproj -c Release --nologo
+      - name: Install native build tools
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.89.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { throw 'Rust installation failed.' }
+          if (!(Get-Command perl -ErrorAction SilentlyContinue)) {
+            choco install strawberryperl --yes --no-progress
+            if ($LASTEXITCODE) { throw 'Perl installation failed.' }
+            "C:/Strawberry/perl/bin" >> $env:GITHUB_PATH
+          }
+          if (!(Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE) { throw 'NASM installation failed.' }
+            if (Test-Path 'C:/Program Files/NASM') {
+              'C:/Program Files/NASM' >> $env:GITHUB_PATH
+            }
+          }
+      - name: Build the x64 MLS engine from source
+        run: ./SolarWin.Mls.Native/build-native.ps1
+      - name: Test x64 with the newly built MLS engine
+        env:
+          SOLARWIN_REQUIRE_NATIVE_MLS_TESTS: '1'
+        run: dotnet test SolarWin.Tests/SolarWin.Tests.csproj -c Release --arch x64 --nologo
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mls-native-x64
+          path: SolarWin.Mls.Native/target/win-x64/SolarWin.Mls.Native.dll
+          if-no-files-found: error
 
   package:
+    needs: test
     runs-on: windows-2025-vs2026
     strategy:
       fail-fast: false
@@ -41,6 +69,11 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - uses: microsoft/setup-msbuild@v3
+      - uses: actions/download-artifact@v7
+        if: matrix.platform == 'x64'
+        with:
+          name: mls-native-x64
+          path: SolarWin.Mls.Native/target/win-x64
       - name: Build portable ZIP and MSIX
         run: ./.github/scripts/package-windows.ps1 -Platform ${{ matrix.platform }} -OutputDirectory "$env:RUNNER_TEMP/dist"
       - name: Sign release MSIX
@@ -50,19 +83,71 @@ jobs:
           MSIX_PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
           MSIX_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
         run: |
-          if (!$env:MSIX_PFX_BASE64) { throw 'Release signing requires MSIX_PFX_BASE64.' }
+          $ErrorActionPreference = 'Stop'
           $pfx = Join-Path $env:RUNNER_TEMP 'release.pfx'
+          $password = $env:MSIX_PFX_PASSWORD
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $sign = Get-ChildItem "$sdk/10.*/x64/signtool.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if (!$sign) { throw "signtool.exe not found under $sdk." }
+          $package = Get-Item "$env:RUNNER_TEMP/dist/*-unsigned.msix"
+          [xml]$manifest = Get-Content -LiteralPath 'SolarWin/Package.appxmanifest' -Raw
+          $publisher = $manifest.Package.Identity.Publisher
+
           try {
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_PFX_BASE64))
-            $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
-            $sign = Get-ChildItem "$sdk/10.*/x64/signtool.exe" |
-              Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
-            $package = Get-Item "$env:RUNNER_TEMP/dist/*-unsigned.msix"
-            & $sign.FullName sign /fd SHA256 /f $pfx /p $env:MSIX_PFX_PASSWORD $package.FullName
-            if ($LASTEXITCODE) { throw 'MSIX signing failed. Check certificate password and manifest publisher.' }
-            $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, $env:MSIX_PFX_PASSWORD, 'EphemeralKeySet')
-            [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/dist/$($package.BaseName.Replace('-unsigned','')).cer", $cert.Export('Cert'))
-            Rename-Item $package.FullName ($package.Name.Replace('-unsigned.msix', '.msix'))
+            if (![string]::IsNullOrWhiteSpace($env:MSIX_PFX_BASE64)) {
+              [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_PFX_BASE64))
+              $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
+                $pfx,
+                $password,
+                [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+            } else {
+              Write-Host "::notice::MSIX_PFX_BASE64 secret is not configured; generating a temporary self-signed sideload certificate for $publisher."
+              $rsa = [Security.Cryptography.RSA]::Create(2048)
+              try {
+                $req = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
+                  $publisher,
+                  $rsa,
+                  [Security.Cryptography.HashAlgorithmName]::SHA256,
+                  [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+                $req.CertificateExtensions.Add(
+                  [Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($false, $false, 0, $true))
+                $req.CertificateExtensions.Add(
+                  [Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new(
+                    [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature, $true))
+                $eku = [Security.Cryptography.OidCollection]::new()
+                $null = $eku.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))
+                $req.CertificateExtensions.Add(
+                  [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($eku, $true))
+                $now = [DateTimeOffset]::UtcNow
+                $cert = $req.CreateSelfSigned($now.AddMinutes(-5), $now.AddYears(2))
+                $password = [guid]::NewGuid().ToString('N')
+                [IO.File]::WriteAllBytes(
+                  $pfx,
+                  $cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $password))
+              } finally {
+                $rsa.Dispose()
+              }
+            }
+
+            try {
+              if ($cert.Subject -ne $publisher) {
+                throw "Certificate subject '$($cert.Subject)' does not match Package.appxmanifest publisher '$publisher'."
+              }
+              $signArgs = @('sign', '/fd', 'SHA256', '/f', $pfx)
+              if (![string]::IsNullOrEmpty($password)) {
+                $signArgs += @('/p', $password)
+              }
+              $signArgs += $package.FullName
+              & $sign.FullName @signArgs
+              if ($LASTEXITCODE) { throw 'MSIX signing failed. Check certificate password and manifest publisher.' }
+              [IO.File]::WriteAllBytes(
+                "$env:RUNNER_TEMP/dist/$($package.BaseName.Replace('-unsigned','')).cer",
+                $cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+              Rename-Item $package.FullName ($package.Name.Replace('-unsigned.msix', '.msix'))
+            } finally {
+              $cert.Dispose()
+            }
           } finally {
             Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
           }
@@ -80,9 +165,33 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  smoke:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x86
+            runner: windows-2025-vs2026
+          - platform: x64
+            runner: windows-2025-vs2026
+          - platform: ARM64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: SolarWin-${{ matrix.platform }}
+          path: ${{ runner.temp }}/package-smoke-artifacts
+      - name: Launch the portable package and check SQLite
+        run: ./.github/scripts/smoke-windows-package.ps1 -Platform ${{ matrix.platform }} -ArtifactDirectory "$env:RUNNER_TEMP/package-smoke-artifacts"
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, package]
+    needs: [test, package, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -97,7 +206,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum *.zip *.msix *.cer > SHA256SUMS.txt
+          shopt -s nullglob
+          assets=(*.zip *.msix *.cer)
+          if (( ${#assets[@]} == 0 )); then
+            echo "No release assets found." >&2
+            exit 1
+          fi
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --clobber
           else

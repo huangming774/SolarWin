@@ -311,8 +311,8 @@ public partial class MessageItemViewModel : ObservableObject
     public Visibility SentVisibility => IsMine && !IsPending ? Visibility.Visible : Visibility.Collapsed;
 
     public CornerRadius BubbleCornerRadius => IsMine
-        ? new CornerRadius(18, 18, 5, 18)
-        : new CornerRadius(18, 18, 18, 5);
+        ? new CornerRadius(16, 16, 4, 16)
+        : new CornerRadius(16, 16, 16, 4);
 
     public double EntranceOffset => IsMine ? 34 : -22;
 
@@ -332,6 +332,9 @@ public partial class MessageItemViewModel : ObservableObject
 
     public double ReplyPreviewOpacity { get; }
 
+    public Visibility ReplyPreviewVisibility =>
+        HasReplyPreview ? Visibility.Visible : Visibility.Collapsed;
+
     public string ReplyPreviewText { get; }
 
     /// <summary>True when this bubble forwards another chat message.</summary>
@@ -342,6 +345,11 @@ public partial class MessageItemViewModel : ObservableObject
 
     public Visibility ThreadButtonVisibility =>
         Message.Id == Guid.Empty ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility ThreadCountBadgeVisibility =>
+        Message.Id != Guid.Empty && Message.ThreadRepliesCount > 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
     public string ThreadRepliesText =>
         Message.ThreadRepliesCount > 0 ? $"线程 {Message.ThreadRepliesCount}" : "线程";
@@ -400,6 +408,14 @@ public partial class MessageItemViewModel : ObservableObject
 
     public double TextOpacity { get; set; }
 
+    public Visibility ContentBlocksVisibility =>
+        HasText ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool HasCopyableText => !string.IsNullOrWhiteSpace(Content);
+
+    public Visibility CopyActionVisibility =>
+        HasCopyableText ? Visibility.Visible : Visibility.Collapsed;
+
     /// <summary>Full placeholders like <c>:prefix+slug:</c> still needing image resolve.</summary>
     public IReadOnlyList<string> StickerPlaceholders { get; }
 
@@ -411,6 +427,12 @@ public partial class MessageItemViewModel : ObservableObject
     public bool HasStickers { get; private set; }
 
     public double StickersOpacity { get; private set; }
+
+    public Visibility StickersVisibility =>
+        HasStickers ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility AttachmentsVisibility =>
+        HasAttachments ? Visibility.Visible : Visibility.Collapsed;
 
     public bool NeedsStickerLookup =>
         StickerPlaceholders.Count > 0
@@ -459,6 +481,9 @@ public partial class MessageItemViewModel : ObservableObject
         OnPropertyChanged(nameof(Content));
         OnPropertyChanged(nameof(HasText));
         OnPropertyChanged(nameof(TextOpacity));
+        OnPropertyChanged(nameof(ContentBlocksVisibility));
+        OnPropertyChanged(nameof(HasCopyableText));
+        OnPropertyChanged(nameof(CopyActionVisibility));
     }
 
     private void RefreshContentBlocks()
@@ -593,6 +618,7 @@ public partial class MessageItemViewModel : ObservableObject
         StickersOpacity = HasStickers ? 1.0 : 0.0;
         OnPropertyChanged(nameof(HasStickers));
         OnPropertyChanged(nameof(StickersOpacity));
+        OnPropertyChanged(nameof(StickersVisibility));
         OnPropertyChanged(nameof(NeedsStickerLookup));
     }
 

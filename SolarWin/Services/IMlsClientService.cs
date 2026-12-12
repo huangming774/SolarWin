@@ -15,8 +15,9 @@ public interface IMlsClientService
         IReadOnlyList<string> attachmentIds,
         Guid? repliedMessageId,
         Guid? forwardedMessageId = null,
-        CancellationToken cancellationToken = default);
-    Task<bool> TryDecryptMessageAsync(SnChatRoom room, SnChatMessage message, CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? clientMessageId = null);
+    Task<bool> TryDecryptMessageAsync(SnChatRoom room, SnChatMessage message, CancellationToken cancellationToken = default, Guid? expectedAccountId = null);
     Task<int> ProcessPendingEnvelopesAsync(CancellationToken cancellationToken = default);
     Task ResetAndRebootstrapAsync(SnChatRoom room, CancellationToken cancellationToken = default);
     Task ResetAsync(CancellationToken cancellationToken = default);

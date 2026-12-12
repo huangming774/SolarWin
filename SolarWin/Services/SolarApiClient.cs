@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -23,6 +24,7 @@ public sealed class SolarApiClient : ISolarApiClient
     private readonly IMlsDeviceIdProvider _mlsDeviceIdProvider;
     private readonly AuthSessionGate _session;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly ConcurrentDictionary<(string Path, long Session), Lazy<Task<string>>> _chatOverviewRequests = new();
     private string? _overrideBearer;
 
 
@@ -230,7 +232,7 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<List<SnChatRoom>> GetChatRoomsAsync(CancellationToken cancellationToken = default)
     {
         // Official Solian web accepts array OR { data|items|rooms: [] }.
-        var json = await GetStringAsync("/messager/chat", cancellationToken).ConfigureAwait(false);
+        var json = await GetChatOverviewJsonAsync("/messager/chat", cancellationToken).ConfigureAwait(false);
         return JsonListParser.ParseList<SnChatRoom>(json);
     }
 
@@ -291,7 +293,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<Dictionary<string, ChatSummaryResponse>> GetChatSummaryAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/messager/chat/summary", cancellationToken).ConfigureAwait(false);
+        var json = await GetChatOverviewJsonAsync("/messager/chat/summary", cancellationToken).ConfigureAwait(false);
         try
         {
             return JsonListParser.ParseStringKeyDictionary<ChatSummaryResponse>(json);
@@ -299,6 +301,34 @@ public sealed class SolarApiClient : ISolarApiClient
         catch (JsonException ex)
         {
             throw new SolarApiException("Failed to deserialize chat summary.", HttpStatusCode.OK, null, ex);
+        }
+    }
+
+    private async Task<string> GetChatOverviewJsonAsync(string path, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var session = _session.Version;
+        _session.ThrowIfChanged(session);
+
+        // Share the response body while in flight. Each caller parses its own DTOs and can stop waiting independently.
+        var request = _chatOverviewRequests.GetOrAdd((path, session), key =>
+            new Lazy<Task<string>>(() => LoadChatOverviewJsonAsync(key)));
+        var result = await request.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+        _session.ThrowIfChanged(session);
+        return result;
+    }
+
+    private async Task<string> LoadChatOverviewJsonAsync((string Path, long Session) key)
+    {
+        try
+        {
+            _session.ThrowIfChanged(key.Session);
+            using var requestCancellation = _session.LinkCancellation(key.Session, CancellationToken.None);
+            return await GetStringAsync(key.Path, requestCancellation.Token, key.Session).ConfigureAwait(false);
+        }
+        finally
+        {
+            _chatOverviewRequests.TryRemove(key, out _);
         }
     }
 
@@ -491,20 +521,11 @@ public sealed class SolarApiClient : ISolarApiClient
         var id = Uri.EscapeDataString(roomId);
         try
         {
-            // Official Solian web: POST /messager/chat/{id}/read
             await PostAsync($"/messager/chat/{id}/read", cancellationToken).ConfigureAwait(false);
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
-            // Fallback some deployments use
-            try
-            {
-                await PostAsync($"/messager/chat/{id}/messages/read", cancellationToken).ConfigureAwait(false);
-            }
-            catch (SolarApiException)
-            {
-                // Best-effort; local UI still clears unread.
-            }
+            await PostAsync($"/messager/chat/{id}/messages/read", cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -1038,9 +1059,9 @@ public sealed class SolarApiClient : ISolarApiClient
     public Task UnmuteRealtimeParticipantAsync(Guid roomId, Guid targetAccountId, CancellationToken cancellationToken = default)
         => PostAsync($"/messager/chat/realtime/{roomId:D}/unmute/{targetAccountId:D}", cancellationToken);
 
-    private async Task<string> GetStringAsync(string relativePath, CancellationToken cancellationToken)
+    private async Task<string> GetStringAsync(string relativePath, CancellationToken cancellationToken, long? expectedSession = null)
     {
-        using var response = await SendCoreAsync(HttpMethod.Get, relativePath, content: null, allowRefresh: true, cancellationToken)
+        using var response = await SendCoreAsync(HttpMethod.Get, relativePath, contentFactory: null, allowRefresh: true, cancellationToken, expectedSession)
             .ConfigureAwait(false);
         await EnsureSuccessAsync(response).ConfigureAwait(false);
         return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -2328,8 +2349,17 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnPostSubscription>> GetMyPostSubscriptionsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/posts/subscriptions", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPostSubscription>(json);
+        try
+        {
+            var json = await GetStringAsync("/sphere/posts/subscriptions", cancellationToken).ConfigureAwait(false);
+            return JsonListParser.ParseList<SnPostSubscription>(json);
+        }
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound)
+        {
+            // api.solian.app does not expose a global /sphere/posts/subscriptions list route
+            // (it matches /sphere/posts/{id} and returns 404 Post not found).
+            return [];
+        }
     }
 
     public Task SubscribeTagAsync(string slug, CancellationToken cancellationToken = default)
@@ -2634,7 +2664,7 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<List<SnAccountBoardItem>> GetAccountBoardAsync(string name, CancellationToken cancellationToken = default)
     {
         var json = await GetStringAsync(
-            $"/passport/accounts/{Uri.EscapeDataString(name.Trim())}/board",
+            $"/stargate/accounts/{Uri.EscapeDataString(name.Trim())}/board",
             cancellationToken).ConfigureAwait(false);
         return JsonListParser.ParseList<SnAccountBoardItem>(json);
     }
@@ -2674,7 +2704,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnAccountBoardItem>> GetMyBoardAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/accounts/me/board", cancellationToken).ConfigureAwait(false);
+        var json = await GetStringAsync("/stargate/accounts/me/board", cancellationToken).ConfigureAwait(false);
         return JsonListParser.ParseList<SnAccountBoardItem>(json);
     }
 
@@ -2767,7 +2797,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<FriendOverviewItem>> GetFriendsOverviewAsync(CancellationToken cancellationToken = default, bool includeOffline = false)
     {
-        var path = includeOffline ? "/passport/friends/overview?includeOffline=true" : "/passport/friends/overview";
+        var path = includeOffline ? "/stargate/friends/overview?includeOffline=true" : "/stargate/friends/overview";
         var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
         return JsonListParser.ParseList<FriendOverviewItem>(json);
     }
@@ -4168,9 +4198,10 @@ public sealed class SolarApiClient : ISolarApiClient
         string relativePath,
         Func<HttpContent>? contentFactory,
         bool allowRefresh,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        long? expectedSession = null)
     {
-        var sessionVersion = _session.Version;
+        var sessionVersion = expectedSession ?? _session.Version;
         Exception? lastException = null;
         var didRefresh = false;
         // Without a verified idempotency key contract, mutation requests must never
