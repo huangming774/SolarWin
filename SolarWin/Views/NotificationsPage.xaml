@@ -223,6 +223,14 @@
                 ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 SelectionMode="None">
+                <ListView.ItemContainerTransitions>
+                    <TransitionCollection />
+                </ListView.ItemContainerTransitions>
+                <ListView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsStackPanel CacheLength="2.5" />
+                    </ItemsPanelTemplate>
+                </ListView.ItemsPanel>
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -339,9 +347,9 @@
             <controls:PageStateOverlay
                 EmptyMessage="暂无通知，新的动态会显示在这里"
                 ErrorMessage="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
-                HasError="{x:Bind ViewModel.HasError, Mode=OneWay}"
+                HasError="{x:Bind ViewModel.ShowFullPageError, Mode=OneWay}"
                 IsEmpty="{x:Bind ViewModel.IsEmpty, Mode=OneWay}"
-                IsLoading="{x:Bind ViewModel.IsBusy, Mode=OneWay}"
+                IsLoading="{x:Bind ViewModel.ShowFullPageLoading, Mode=OneWay}"
                 LoadingMessage="正在加载通知…" />
         </Grid>
     </Grid>

@@ -7,11 +7,11 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
     <!-- Product version (settings page / assembly / MSIX identity) -->
-    <Version>2.0.4</Version>
-    <AssemblyVersion>2.0.4.0</AssemblyVersion>
-    <FileVersion>2.0.4.0</FileVersion>
-    <InformationalVersion>2.0.4</InformationalVersion>
-    <ApplicationDisplayVersion>2.0.4</ApplicationDisplayVersion>
+    <Version>2.0.5</Version>
+    <AssemblyVersion>2.0.5.0</AssemblyVersion>
+    <FileVersion>2.0.5.0</FileVersion>
+    <InformationalVersion>2.0.5</InformationalVersion>
+    <ApplicationDisplayVersion>2.0.5</ApplicationDisplayVersion>
     <ApplicationVersion>1</ApplicationVersion>
     <Platforms>x86;x64;ARM64</Platforms>
     <!-- Prefer Platform → RID so ARM64/x86 builds work when cross-compiling from another host arch. -->

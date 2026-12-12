@@ -17,6 +17,7 @@ public sealed partial class ThinkingPage : Page
 
     public ThinkingPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<ThinkingViewModel>();
         InitializeComponent();
         _messagesChangedHandler = (_, _) =>
@@ -32,7 +33,7 @@ public sealed partial class ThinkingPage : Page
         ViewModel.Messages.CollectionChanged -= _messagesChangedHandler;
         ViewModel.Messages.CollectionChanged += _messagesChangedHandler;
         UpdateEmptyState();
-        if (ViewModel.AgentNames.Count == 0 && ViewModel.LoadCommand.CanExecute(null))
+        if (ViewModel.NeedsInitialLoad && ViewModel.LoadCommand.CanExecute(null))
         {
             ViewModel.LoadCommand.Execute(null);
         }

@@ -507,7 +507,9 @@ public class ChatSearchRepositoryTests
         /// </summary>
         public async Task<IReadOnlyList<string>> ExplainPlanAsync(string sql, params (string Name, object? Value)[] parameters)
         {
-            await using var connection = new SqliteConnection($"Data Source={_path};Mode=ReadOnly");
+            // Migrations run on another connection. EXPLAIN can reuse the pooled reader's
+            // pre-migration schema without executing the query that would invalidate it.
+            await using var connection = new SqliteConnection($"Data Source={_path};Mode=ReadOnly;Pooling=False");
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
             command.CommandText = "EXPLAIN QUERY PLAN " + sql;

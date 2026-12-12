@@ -211,6 +211,15 @@
                 IsItemClickEnabled="False"
                 ItemsSource="{x:Bind ViewModel.Messages, Mode=OneWay}"
                 SelectionMode="None">
+                <!-- Only the new local bubble animates. Recycled rows stay where they are. -->
+                <ListView.ItemContainerTransitions>
+                    <TransitionCollection />
+                </ListView.ItemContainerTransitions>
+                <ListView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsStackPanel ItemsUpdatingScrollMode="KeepItemsInView" />
+                    </ItemsPanelTemplate>
+                </ListView.ItemsPanel>
                 <ListView.Resources>
                     <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="Transparent" />
                     <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="Transparent" />
@@ -241,15 +250,6 @@
                             ColumnSpacing="8"
                             PointerEntered="MessageRow_OnPointerEntered"
                             PointerExited="MessageRow_OnPointerExited">
-                            <Grid.Transitions>
-                                <TransitionCollection>
-                                    <EntranceThemeTransition
-                                        FromHorizontalOffset="{x:Bind EntranceOffset}"
-                                        FromVerticalOffset="8"
-                                        IsStaggeringEnabled="False" />
-                                    <RepositionThemeTransition IsStaggeringEnabled="False" />
-                                </TransitionCollection>
-                            </Grid.Transitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
@@ -317,7 +317,7 @@
                                     <Button Click="CopyMessage_OnClick" Style="{StaticResource MessageHoverIconButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="复制" Visibility="{x:Bind CopyActionVisibility, Mode=OneWay}">
                                         <FontIcon FontSize="12" Glyph="&#xE8C8;" />
                                     </Button>
-                                    <Button Click="ThreadMessage_OnClick" Style="{StaticResource MessageHoverIconButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="消息线程" Visibility="{x:Bind ThreadButtonVisibility}">
+                                    <Button Click="ThreadMessage_OnClick" IsEnabled="{x:Bind CanOpenThread, Mode=OneWay}" Style="{StaticResource MessageHoverIconButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="消息线程">
                                         <FontIcon FontSize="12" Glyph="&#xE8F2;" />
                                     </Button>
                                     <Button Click="EditMessage_OnClick" Style="{StaticResource MessageHoverIconButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="编辑">
@@ -345,7 +345,7 @@
                                     <MenuFlyout>
                                         <MenuFlyoutItem Click="CopyMessage_OnClick" Tag="{x:Bind}" Text="复制" Visibility="{x:Bind CopyActionVisibility, Mode=OneWay}" />
                                         <MenuFlyoutItem Click="ReplyMessage_OnClick" Tag="{x:Bind}" Text="回复" />
-                                        <MenuFlyoutItem Click="ThreadMessage_OnClick" Tag="{x:Bind}" Text="打开消息线程" Visibility="{x:Bind ThreadButtonVisibility}" />
+                                        <MenuFlyoutItem Click="ThreadMessage_OnClick" Tag="{x:Bind}" Text="打开消息线程" Visibility="{x:Bind ThreadButtonVisibility, Mode=OneWay}" />
                                         <MenuFlyoutItem Click="ReactMessage_OnClick" Tag="{x:Bind}" Text="点赞" />
                                         <MenuFlyoutItem Click="PinMessage_OnClick" Tag="{x:Bind}" Text="置顶" />
                                         <MenuFlyoutSeparator Visibility="{x:Bind MineChromeVisibility}" />
@@ -610,28 +610,30 @@
                                                 CornerRadius="6"
                                                 Tag="{x:Bind}"
                                                 ToolTipService.ToolTip="打开消息线程"
-                                                Visibility="{x:Bind ThreadCountBadgeVisibility}">
+                                                Visibility="{x:Bind ThreadCountBadgeVisibility, Mode=OneWay}">
                                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                                     <FontIcon FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8F2;" />
                                                     <TextBlock
                                                         FontSize="11"
                                                         Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                                        Text="{x:Bind ThreadRepliesText}" />
+                                                        Text="{x:Bind ThreadRepliesText, Mode=OneWay}" />
                                                 </StackPanel>
                                             </Button>
 
                                             <TextBlock
                                                 VerticalAlignment="Center"
                                                 Style="{StaticResource ChatDetailMetadataStyle}"
-                                                Text="{x:Bind TimeText}" />
+                                                Text="{x:Bind TimeText, Mode=OneWay}" />
 
                                             <StackPanel
                                                 VerticalAlignment="Center"
                                                 Orientation="Horizontal"
                                                 Spacing="4"
                                                 Visibility="{x:Bind MineChromeVisibility}">
-                                                <ProgressRing Width="11" Height="11" IsActive="{x:Bind IsPending}" Visibility="{x:Bind PendingVisibility}" />
-                                                <FontIcon FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE73E;" Visibility="{x:Bind SentVisibility}" />
+                                                <Grid Width="12" Height="12">
+                                                    <ProgressRing Width="11" Height="11" IsActive="{x:Bind IsPending, Mode=OneWay}" Visibility="{x:Bind PendingVisibility, Mode=OneWay}" />
+                                                    <FontIcon FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE73E;" Visibility="{x:Bind SentVisibility, Mode=OneWay}" />
+                                                </Grid>
                                                 <TextBlock Style="{StaticResource ChatDetailMetadataStyle}" Text="{x:Bind DeliveryStatusText, Mode=OneWay}" />
                                                 <Button
                                                     MinHeight="20"
@@ -679,7 +681,7 @@
                                     <Button Click="CopyMessage_OnClick" Style="{StaticResource MessageHoverIconButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="复制" Visibility="{x:Bind CopyActionVisibility, Mode=OneWay}">
                                         <FontIcon FontSize="12" Glyph="&#xE8C8;" />
                                     </Button>
-                                    <Button Click="ThreadMessage_OnClick" Style="{StaticResource MessageHoverIconButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="消息线程" Visibility="{x:Bind ThreadButtonVisibility}">
+                                    <Button Click="ThreadMessage_OnClick" Style="{StaticResource MessageHoverIconButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="消息线程" Visibility="{x:Bind ThreadButtonVisibility, Mode=OneWay}">
                                         <FontIcon FontSize="12" Glyph="&#xE8F2;" />
                                     </Button>
                                     <Button Click="PinMessage_OnClick" Style="{StaticResource MessageHoverIconButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="置顶">
@@ -1433,7 +1435,7 @@
                         MaxHeight="132"
                         AcceptsReturn="True"
                         CornerRadius="10"
-                        IsEnabled="{x:Bind ViewModel.IsComposerEnabled, Mode=OneWay}"
+                        IsEnabled="{x:Bind ViewModel.IsDraftEnabled, Mode=OneWay}"
                         PlaceholderText="输入消息…（Enter 发送，Shift + Enter 换行，/ 命令，@ 提及）"
                         PreviewKeyDown="DraftBox_OnPreviewKeyDown"
                         ScrollViewer.VerticalScrollBarVisibility="Auto"
@@ -1444,6 +1446,7 @@
                         MinWidth="76"
                         MinHeight="38"
                         VerticalAlignment="Bottom"
+                        AllowFocusOnInteraction="False"
                         Command="{x:Bind ViewModel.SendCommand}"
                         Content="发送"
                         CornerRadius="10"

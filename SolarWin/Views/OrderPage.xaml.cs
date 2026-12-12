@@ -17,11 +17,13 @@ public sealed partial class OrderPage : Page
     private readonly PropertyChangedEventHandler _vmPropertyChangedHandler;
     private bool _syncingTokenBox;
     private bool _isActive;
+    private bool? _lastIsWide;
 
     public OrderViewModel ViewModel { get; }
 
     public OrderPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<OrderViewModel>();
         InitializeComponent();
         _vmPropertyChangedHandler = OnViewModelPropertyChanged;
@@ -46,7 +48,6 @@ public sealed partial class OrderPage : Page
             await ViewModel.InitializeAsync();
             if (!_isActive) return;
             SyncTokenBox();
-            Bindings.Update();
             ApplyResponsiveLayout(LayoutRoot.ActualWidth);
         }
         catch (Exception ex)
@@ -84,6 +85,8 @@ public sealed partial class OrderPage : Page
     {
         if (width <= 0) return;
         var isWide = width >= WideLayoutThreshold;
+        if (_lastIsWide == isWide) return;
+        _lastIsWide = isWide;
         CartColumn.Width = isWide ? new GridLength(360) : new GridLength(0);
         WorkspaceGrid.ColumnSpacing = isWide ? 16 : 0;
         VisualStateManager.GoToState(this, isWide ? "Wide" : "Narrow", false);

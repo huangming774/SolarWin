@@ -16,6 +16,7 @@ public partial class HomeViewModel
     private IReadOnlyDictionary<string, ChatSummaryResponse>? _recentChatSummary;
     private readonly List<PostItemViewModel> _featuredPosts = [];
     private CancellationTokenSource? _dashboardCancellation;
+    private readonly NavigationRefresh _dashboardRefresh = new(TimeSpan.FromMinutes(1));
     private int _featuredIndex;
     private bool _dashboardCheckInLoaded;
 
@@ -50,15 +51,16 @@ public partial class HomeViewModel
         DayGlyph = now.Hour is >= 6 and < 18 ? "" : "";
     }
 
-    public void StopDashboard() => _dashboardCancellation?.Cancel();
-
     private async Task LoadDashboardAsync()
     {
         if (_dashboardCancellation is { IsCancellationRequested: false }) return;
-        using var cancellation = new CancellationTokenSource();
+        // The cached page can finish an in-flight request across a quick tab switch.
+        // Changing accounts still cancels the entire batch.
+        var session = _authSession.Version;
+        using var cancellation = _authSession.LinkCancellation(session, CancellationToken.None);
         _dashboardCancellation = cancellation;
         var token = cancellation.Token;
-        var session = _authSession.Version;
+        var anyLoaded = false;
 
         void CheckDashboard()
         {
@@ -66,12 +68,14 @@ public partial class HomeViewModel
             _authSession.ThrowIfChanged(session);
         }
 
-        async Task LoadCardAsync(Func<Task> load, Action onError)
+        async Task LoadCardAsync(Func<Task> load, Action onError, bool canUseLocalData = false)
         {
             try
             {
                 CheckDashboard();
                 await load();
+                // Weather and recent chats can fall back to local data even while offline.
+                if (!canUseLocalData) anyLoaded = true;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested || session != _authSession.Version || _authSession.IsTransitioning) { }
             catch (Exception)
@@ -110,7 +114,7 @@ public partial class HomeViewModel
                     FriendsStatus = online.Count == 0 ? "暂无在线好友" : string.Empty;
                 }, () => FriendsStatus = "好友状态暂不可用，点击右上角重试"),
                 LoadCardAsync(() => LoadRecentChatsAsync(session, token),
-                    () => ChatsStatus = "最近聊天暂不可用，点击右上角重试"),
+                    () => ChatsStatus = "最近聊天暂不可用，点击右上角重试", canUseLocalData: true),
                 LoadCardAsync(async () =>
                 {
                     var notifications = await _api.GetNotificationsAsync(0, 3, token);
@@ -130,7 +134,9 @@ public partial class HomeViewModel
                     ShowFeaturedPost();
                     FeaturedStatus = posts.Count == 0 ? "暂无精选帖子" : string.Empty;
                 }, () => FeaturedStatus = "精选帖子暂不可用，点击右上角重试"),
-                LoadCardAsync(Weather.RefreshIfStaleAsync, () => { }));
+                LoadCardAsync(Weather.RefreshIfStaleAsync, () => { }, canUseLocalData: true));
+            if (anyLoaded && !token.IsCancellationRequested && session == _authSession.Version)
+                _dashboardRefresh.MarkLoaded();
         }
         finally
         {

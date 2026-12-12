@@ -15,6 +15,7 @@ public sealed partial class HomePage : Page
 
     public HomePage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<HomeViewModel>();
         InitializeComponent();
         Loaded += OnLoaded;
@@ -94,7 +95,6 @@ public sealed partial class HomePage : Page
     {
         _clockTimer.Stop();
         _clockTimer.Tick -= Clock_OnTick;
-        ViewModel.StopDashboard();
         ViewModel.NavigateToUserProfile -= OnNavigateToUserProfile;
         ViewModel.NavigateToRealmDetail -= OnNavigateToRealmDetail;
         ViewModel.NavigateToChatDetail -= OnNavigateToChatDetail;

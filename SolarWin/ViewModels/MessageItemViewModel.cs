@@ -93,17 +93,10 @@ public partial class MessageItemViewModel : ObservableObject
         TextOpacity = HasText ? 1.0 : 0.0;
         RefreshContentBlocks();
 
-        SenderName = message.Sender?.Nick
-            ?? message.Sender?.Username
-            ?? message.Sender?.Account?.Nick
-            ?? message.Sender?.Account?.Name
-            ?? (IsMine ? "我" : "对方");
+        SenderName = ResolveSenderName(message, IsMine ? "我" : "对方");
         SenderAccountName = message.Sender?.Account?.Name
             ?? message.Sender?.Username;
-        SenderAccountId = message.Sender?.Account?.Id
-            ?? (message.Sender?.AccountId is { } aid && aid != Guid.Empty ? aid : null);
-        TimeText = FormatTime(message.CreatedAt);
-        IsPending = IsMine && message.Id == Guid.Empty;
+        SenderAccountId = ResolveSenderAccountId(message);
         DeliveryStatusText = IsPending ? "同步中" : "已发送";
         ShowSenderName = !IsMine;
         SenderNameOpacity = IsMine ? 0.0 : 0.65;
@@ -221,7 +214,56 @@ public partial class MessageItemViewModel : ObservableObject
         }
     }
 
-    public SnChatMessage Message { get; }
+    public SnChatMessage Message { get; private set; }
+
+    /// <summary>Keep the realized row, selection, loaded media and animation state on an acknowledgement.</summary>
+    public bool TryApplyUpdate(SnChatMessage merged, Guid? currentAccountId)
+    {
+        var current = Message;
+        if (IsMine != IsSentByCurrentUser(merged, currentAccountId)
+            || !ChatMessageReconciliation.HasSameBubbleBody(current, merged))
+        {
+            return false;
+        }
+
+        if (!IsMine && (SenderName != ResolveSenderName(merged, "对方")
+            || SenderAccountName != (merged.Sender?.Account?.Name ?? merged.Sender?.Username)
+            || SenderAccountId != ResolveSenderAccountId(merged)
+            || AvatarUrl != CloudFileUrlHelper.ResolveAccountAvatar(merged.Sender?.Account)))
+        {
+            return false;
+        }
+
+        var wasPending = IsPending;
+        Message = merged;
+        if (current.Id != merged.Id)
+        {
+            OnPropertyChanged(nameof(MessageId));
+            OnPropertyChanged(nameof(CanOpenThread));
+            OnPropertyChanged(nameof(ThreadButtonVisibility));
+        }
+        if (wasPending && !IsPending)
+        {
+            IsSendFailed = false;
+            if (DeliveryStatusText is not ("已送达" or "已读")) DeliveryStatusText = "已发送";
+            OnPropertyChanged(nameof(IsPending));
+            OnPropertyChanged(nameof(PendingVisibility));
+            OnPropertyChanged(nameof(SentVisibility));
+        }
+        if (current.CreatedAt != merged.CreatedAt) OnPropertyChanged(nameof(TimeText));
+        if (current.RoomSequence != merged.RoomSequence) OnPropertyChanged(nameof(RoomSequence));
+        if (current.Id != merged.Id || current.ThreadRepliesCount != merged.ThreadRepliesCount)
+        {
+            OnPropertyChanged(nameof(ThreadCountBadgeVisibility));
+            OnPropertyChanged(nameof(ThreadRepliesText));
+        }
+        if (current.ReactionsCount is { Count: > 0 } || merged.ReactionsCount is { Count: > 0 })
+        {
+            RefreshReactionText();
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// Returns true once for a newly sent local echo. ListView recycling and server
@@ -253,13 +295,14 @@ public partial class MessageItemViewModel : ObservableObject
 
     public bool IsMine { get; }
 
-    public bool IsPending { get; }
+    public bool IsPending => IsMine && Message.Id == Guid.Empty;
 
     [ObservableProperty]
     public partial string DeliveryStatusText { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FailedVisibility))]
+    [NotifyPropertyChangedFor(nameof(PendingVisibility))]
     public partial bool IsSendFailed { get; private set; }
 
     public Visibility FailedVisibility => IsSendFailed ? Visibility.Visible : Visibility.Collapsed;
@@ -292,7 +335,7 @@ public partial class MessageItemViewModel : ObservableObject
 
     public Visibility OtherChromeVisibility => IsMine ? Visibility.Collapsed : Visibility.Visible;
 
-    public Visibility PendingVisibility => IsPending ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PendingVisibility => IsPending && !IsSendFailed ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>
     /// Set to <c>true</c> by <c>ChatDetailPage</c> right after a search-jump scroll, cleared
@@ -313,8 +356,6 @@ public partial class MessageItemViewModel : ObservableObject
     public CornerRadius BubbleCornerRadius => IsMine
         ? new CornerRadius(16, 16, 4, 16)
         : new CornerRadius(16, 16, 16, 4);
-
-    public double EntranceOffset => IsMine ? 34 : -22;
 
     public HorizontalAlignment FooterAlignment => IsMine
         ? HorizontalAlignment.Right
@@ -343,8 +384,9 @@ public partial class MessageItemViewModel : ObservableObject
     public Visibility ForwardedPreviewVisibility =>
         HasForwardedPreview ? Visibility.Visible : Visibility.Collapsed;
 
-    public Visibility ThreadButtonVisibility =>
-        Message.Id == Guid.Empty ? Visibility.Collapsed : Visibility.Visible;
+    public bool CanOpenThread => Message.Id != Guid.Empty;
+
+    public Visibility ThreadButtonVisibility => CanOpenThread ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility ThreadCountBadgeVisibility =>
         Message.Id != Guid.Empty && Message.ThreadRepliesCount > 0
@@ -440,9 +482,11 @@ public partial class MessageItemViewModel : ObservableObject
 
     public string SenderName { get; }
 
-    public string TimeText { get; }
+    public string TimeText => FormatTime(Message.CreatedAt);
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasReactions))]
+    [NotifyPropertyChangedFor(nameof(ReactionVisibility))]
     public partial string ReactionText { get; set; } = string.Empty;
 
     public bool HasReactions => !string.IsNullOrWhiteSpace(ReactionText);
@@ -454,16 +498,12 @@ public partial class MessageItemViewModel : ObservableObject
         if (Message.ReactionsCount is not { Count: > 0 })
         {
             ReactionText = string.Empty;
-            OnPropertyChanged(nameof(HasReactions));
-            OnPropertyChanged(nameof(ReactionVisibility));
             return;
         }
 
         ReactionText = string.Join(" ", Message.ReactionsCount
             .Where(kv => kv.Value > 0)
             .Select(kv => $"{kv.Key}×{kv.Value}"));
-        OnPropertyChanged(nameof(HasReactions));
-        OnPropertyChanged(nameof(ReactionVisibility));
     }
 
     public void ApplyEditedContent(string text)
@@ -602,7 +642,8 @@ public partial class MessageItemViewModel : ObservableObject
     {
         foreach (var sticker in source.Stickers)
         {
-            if (!string.IsNullOrWhiteSpace(sticker.FileId))
+            if (!string.IsNullOrWhiteSpace(sticker.FileId)
+                && StickerPlaceholders.Contains(sticker.Placeholder, StringComparer.OrdinalIgnoreCase))
             {
                 EnsureStickerSlot(
                     sticker.Placeholder,
@@ -818,6 +859,10 @@ public partial class MessageItemViewModel : ObservableObject
 
         return false;
     }
+
+    private static Guid? ResolveSenderAccountId(SnChatMessage message)
+        => message.Sender?.Account?.Id
+           ?? (message.Sender?.AccountId is { } id && id != Guid.Empty ? id : null);
 
     private static string ResolveSenderName(SnChatMessage message, string fallback)
         => message.Sender?.Nick

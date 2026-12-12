@@ -205,6 +205,14 @@
                         ItemClick="GroupList_OnItemClick"
                         ItemsSource="{x:Bind ViewModel.Groups, Mode=OneWay}"
                         SelectionMode="Single">
+                        <ListView.ItemContainerTransitions>
+                            <TransitionCollection />
+                        </ListView.ItemContainerTransitions>
+                        <ListView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <ItemsStackPanel CacheLength="2.0" />
+                            </ItemsPanelTemplate>
+                        </ListView.ItemsPanel>
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -495,6 +503,14 @@
                         ItemClick="RoomList_OnItemClick"
                         ItemsSource="{x:Bind ViewModel.Rooms, Mode=OneWay}"
                         SelectionMode="None">
+                        <ListView.ItemContainerTransitions>
+                            <TransitionCollection />
+                        </ListView.ItemContainerTransitions>
+                        <ListView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <ItemsStackPanel CacheLength="2.5" />
+                            </ItemsPanelTemplate>
+                        </ListView.ItemsPanel>
                         <ListView.Header>
                             <Grid Margin="10,6,10,8" ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>

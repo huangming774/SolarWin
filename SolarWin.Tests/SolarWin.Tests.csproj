@@ -49,6 +49,8 @@
     <Compile Include="..\SolarWin\Helpers\ChatMessageReconciliation.cs" Link="Helpers\ChatMessageReconciliation.cs" />
     <Compile Include="..\SolarWin\Helpers\TrustedMediaOrigin.cs" Link="Helpers\TrustedMediaOrigin.cs" />
     <Compile Include="..\SolarWin\Helpers\ViewModelRaceOwnership.cs" Link="Helpers\ViewModelRaceOwnership.cs" />
+    <Compile Include="..\SolarWin\Helpers\NavigationRefresh.cs" Link="Helpers\NavigationRefresh.cs" />
+    <Compile Include="..\SolarWin\Helpers\ListReconciliation.cs" Link="Helpers\ListReconciliation.cs" />
     <Compile Include="..\SolarWin\Helpers\DeepLinkParser.cs" Link="Helpers\DeepLinkParser.cs" />
     <Compile Include="..\SolarWin\Helpers\JsonListParser.cs" Link="Helpers\JsonListParser.cs" />
     <Compile Include="..\SolarWin\Helpers\JsonDefaults.cs" Link="Helpers\JsonDefaults.cs" />

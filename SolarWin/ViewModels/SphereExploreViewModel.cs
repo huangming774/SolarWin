@@ -17,6 +17,7 @@ public partial class SphereExploreViewModel : ObservableObject
     private readonly ISolarApiClient _api;
     private readonly IToastService _toast;
     private readonly DysonFileImageLoader _imageLoader;
+    internal NavigationRefresh RefreshOnEntry { get; } = new(TimeSpan.FromMinutes(1));
 
     public SphereExploreViewModel(
         ISolarApiClient api,
@@ -257,22 +258,26 @@ public partial class SphereExploreViewModel : ObservableObject
             ErrorMessage = null;
             var failures = new List<string>();
 
-            await AsyncConcurrencyHelper.RunAsync(
-                4,
+            Func<Task>[] sections =
+            [
                 () => SafeCollectAsync(LoadPublishersAsync, failures),
                 () => SafeCollectAsync(LoadSubscriptionsAsync, failures),
                 () => SafeCollectAsync(LoadBookmarksAsync, failures),
                 () => SafeCollectAsync(LoadDraftsAndFeaturedAsync, failures),
                 () => SafeCollectAsync(LoadTagsCategoriesAsync, failures),
-                () => SafeCollectAsync(LoadStickersAsync, failures)).ConfigureAwait(true);
+                () => SafeCollectAsync(LoadStickersAsync, failures),
+            ];
+            await AsyncConcurrencyHelper.RunAsync(4, sections).ConfigureAwait(true);
 
             if (failures.Count > 0)
             {
                 ErrorMessage = $"部分内容加载失败（{failures.Count} 项）：{failures[0]}";
             }
+            if (failures.Count < sections.Length) RefreshOnEntry.MarkLoaded();
 
             StatusText = $"更新于 {DateTime.Now:HH:mm}";
         }
+        catch (OperationCanceledException) { /* Account changed while loading. */ }
         catch (SolarApiException ex)
         {
             ErrorMessage = ex.ApiMessage ?? ex.Message;

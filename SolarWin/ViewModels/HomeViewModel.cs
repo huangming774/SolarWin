@@ -20,6 +20,7 @@ public partial class HomeViewModel : ObservableObject
     private readonly IToastService _toast;
     private readonly ChatViewModel _chat;
     private readonly HashSet<int> _loadedSections = [];
+    private readonly NavigationRefresh _overviewRefresh = new(TimeSpan.FromMinutes(5));
     private readonly HashSet<int> _failedSections = [];
     private readonly SemaphoreSlim _loadGate = new(1, 1);
 
@@ -228,7 +229,9 @@ public partial class HomeViewModel : ObservableObject
     [ObservableProperty]
     public partial string SpellResultText { get; set; } = string.Empty;
 
-    public Task InitializeAsync() => Task.WhenAll(LoadSectionAsync(SelectedSectionIndex), LoadDashboardAsync());
+    public Task InitializeAsync() => Task.WhenAll(
+        LoadSectionAsync(SelectedSectionIndex),
+        _dashboardRefresh.IsDue ? LoadDashboardAsync() : Task.CompletedTask);
 
     public async Task LoadSectionAsync(int sectionIndex)
     {
@@ -241,7 +244,8 @@ public partial class HomeViewModel : ObservableObject
         await _loadGate.WaitAsync().ConfigureAwait(true);
         try
         {
-            if (session != _authSession.Version || _authSession.IsTransitioning || _loadedSections.Contains(sectionIndex))
+            if (session != _authSession.Version || _authSession.IsTransitioning
+                || (_loadedSections.Contains(sectionIndex) && (sectionIndex != 0 || !_overviewRefresh.IsDue)))
             {
                 return;
             }
@@ -291,7 +295,10 @@ public partial class HomeViewModel : ObservableObject
             if (GetSectionLoader(sectionIndex) is { } load)
                 await load();
             if (!_failedSections.Contains(sectionIndex))
+            {
                 _loadedSections.Add(sectionIndex);
+                if (sectionIndex == 0) _overviewRefresh.MarkLoaded();
+            }
         }
         catch (OperationCanceledException)
         {

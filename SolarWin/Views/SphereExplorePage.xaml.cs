@@ -13,21 +13,27 @@ public sealed partial class SphereExplorePage : Page
 
     public SphereExplorePage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<SphereExploreViewModel>();
         InitializeComponent();
         ExploreSelectorBar.SelectedItem = DiscoverTab;
+        Loaded += OnLoaded;
+        SizeChanged += OnPageSizeChanged;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
         ViewModel.NavigateToPublisher += OnNavigateToPublisher;
         ViewModel.NavigateToPost += OnNavigateToPost;
         ViewModel.NavigateToFeed += OnNavigateToFeed;
-        SizeChanged += OnPageSizeChanged;
-        Unloaded += OnUnloaded;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
         UpdateResponsiveLayout(ActualWidth);
-        if (ViewModel.LoadCommand.CanExecute(null))
+        if (ViewModel.RefreshOnEntry.IsDue && ViewModel.LoadCommand.CanExecute(null))
         {
             ViewModel.LoadCommand.Execute(null);
         }
@@ -310,7 +316,5 @@ public sealed partial class SphereExplorePage : Page
         ViewModel.NavigateToPublisher -= OnNavigateToPublisher;
         ViewModel.NavigateToPost -= OnNavigateToPost;
         ViewModel.NavigateToFeed -= OnNavigateToFeed;
-        SizeChanged -= OnPageSizeChanged;
-        Unloaded -= OnUnloaded;
     }
 }

@@ -2,8 +2,14 @@
 <UserControl
     x:Class="SolarWin.Controls.WordCloudControl"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:canvas="using:Microsoft.Graphics.Canvas.UI.Xaml">
     <Grid SizeChanged="Root_OnSizeChanged">
-        <Canvas x:Name="CloudCanvas" Clip="{x:Null}" />
+        <canvas:CanvasControl
+            x:Name="CloudCanvas"
+            Draw="CloudCanvas_OnDraw"
+            PointerExited="CloudCanvas_OnPointerExited"
+            PointerMoved="CloudCanvas_OnPointerMoved"
+            PointerPressed="CloudCanvas_OnPointerPressed" />
     </Grid>
 </UserControl>

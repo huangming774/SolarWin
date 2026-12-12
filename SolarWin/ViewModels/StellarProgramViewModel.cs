@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
 
@@ -11,6 +12,7 @@ namespace SolarWin.ViewModels;
 public partial class StellarProgramViewModel : ObservableObject
 {
     private readonly ISolarApiClient _api;
+    internal NavigationRefresh RefreshOnEntry { get; } = new(TimeSpan.FromSeconds(30));
     private string? _currentIdentifier;
 
     public StellarProgramViewModel(ISolarApiClient api)
@@ -72,6 +74,7 @@ public partial class StellarProgramViewModel : ObservableObject
             ApplyGroup(group);
             LastUpdatedText = $"更新于 {DateTimeOffset.Now:HH:mm}";
         }
+        catch (OperationCanceledException) { /* Account changed while loading. */ }
         catch (SolarApiException ex)
         {
             ErrorMessage = ex.Message;
@@ -116,6 +119,7 @@ public partial class StellarProgramViewModel : ObservableObject
 
     private void ApplyGroup(SnStellarSubscriptionGroup group)
     {
+        RefreshOnEntry.MarkLoaded();
         Plans.Clear();
 
         var current = group.Current;

@@ -80,6 +80,7 @@ public partial class MainViewModel : ObservableObject
 
     public async Task RefreshNotificationBadgeAsync()
     {
+        var accountId = _authService.CurrentAccount?.Id;
         if (!_authService.IsAuthenticated)
         {
             UnreadNotificationCount = 0;
@@ -88,7 +89,9 @@ public partial class MainViewModel : ObservableObject
 
         try
         {
-            UnreadNotificationCount = Math.Max(0, await _api.GetNotificationCountAsync().ConfigureAwait(true));
+            var unread = await _api.GetNotificationCountAsync().ConfigureAwait(true);
+            if (_authService.IsAuthenticated && accountId == _authService.CurrentAccount?.Id)
+                UnreadNotificationCount = Math.Max(0, unread);
         }
         catch (OperationCanceledException) { /* session changed */ }
         catch (SolarApiException)

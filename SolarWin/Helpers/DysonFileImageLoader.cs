@@ -43,7 +43,7 @@ public sealed class DysonFileImageLoader : IDisposable
 
     private const int MaxEntries = 160;
     private const int MaxDownloadBytes = 16 * 1024 * 1024;
-    private const int PersistentThumbnailMaxDecodeWidth = 256;
+    private const int PersistentThumbnailMaxDecodeWidth = FeedImageDecodeWidth;
     private const int PersistentThumbnailMaxFileBytes = 4 * 1024 * 1024;
     private const long PersistentThumbnailMaxTotalBytes = 256L * 1024 * 1024;
     private static readonly TimeSpan PersistentThumbnailMaxAge = TimeSpan.FromDays(30);
@@ -51,8 +51,8 @@ public sealed class DysonFileImageLoader : IDisposable
     /// <summary>RAM budget for legacy BitmapImage cache (chat / profile).</summary>
     private const long LegacyCacheMaxBytes = 64L * 1024 * 1024;
 
-    /// <summary>VRAM budget for CanvasBitmap lease cache (posts FastWin2DImage path).</summary>
-    private const long GpuCacheMaxBytes = 64L * 1024 * 1024;
+    /// <summary>VRAM budget for CanvasBitmap lease cache (posts / files / chat FastWin2DImage path).</summary>
+    private const long GpuCacheMaxBytes = 128L * 1024 * 1024;
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly MediaSession _mediaSession;
@@ -323,7 +323,9 @@ public sealed class DysonFileImageLoader : IDisposable
             {
                 ScaledWidth = targetWidth,
                 ScaledHeight = targetHeight,
-                InterpolationMode = BitmapInterpolationMode.Fant,
+                InterpolationMode = decodeWidth <= FeedImageDecodeWidth
+                    ? BitmapInterpolationMode.Linear
+                    : BitmapInterpolationMode.Cubic,
             };
 
             using var softwareBitmap = await decoder.GetSoftwareBitmapAsync(

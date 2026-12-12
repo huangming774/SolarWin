@@ -2,6 +2,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Navigation;
 using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
@@ -16,6 +18,9 @@ public sealed partial class ShellPage : Page
     private readonly IToastService _toast;
     private readonly IIncomingCallService _incomingCalls;
     private readonly IGitHubUpdateService _updateService;
+    private readonly IAuthService _auth;
+    private Guid? _pageAccountId;
+    private bool _syncingNavSelection;
     private DispatcherTimer? _toastTimer;
     private DispatcherTimer? _badgeTimer;
     private CancellationTokenSource? _updateCheckCts;
@@ -30,8 +35,12 @@ public sealed partial class ShellPage : Page
         _toast = App.Services.GetRequiredService<IToastService>();
         _incomingCalls = App.Services.GetRequiredService<IIncomingCallService>();
         _updateService = App.Services.GetRequiredService<IGitHubUpdateService>();
+        _auth = App.Services.GetRequiredService<IAuthService>();
+        _pageAccountId = _auth.CurrentAccount?.Id;
         InitializeComponent();
+        ContentFrame.CacheSize = MaxCachedPages;
 
+        _auth.AuthenticationStateChanged += OnAuthenticationChanged;
         ViewModel.LoggedOut += OnLoggedOut;
         _toast.MessageRaised += OnToastMessage;
         _incomingCalls.Changed += OnIncomingCallChanged;
@@ -161,12 +170,30 @@ public sealed partial class ShellPage : Page
         }
     }
 
-    /// <summary>
-    /// Cap content-frame history. Pages use the default NavigationCacheMode (instances are
-    /// recreated on each visit), so back entries are small records — but their parameters
-    /// and any future cached page would otherwise accumulate without bound.
-    /// </summary>
+    // Only opted-in top-level pages are reusable. Detail pages keep their own lifetimes.
+    private const int MaxCachedPages = 12;
     private const int MaxBackStackDepth = 4;
+
+    private void OnAuthenticationChanged(object? sender, EventArgs e)
+    {
+        var account = _auth.IsAuthenticated ? _auth.CurrentAccount?.Id : null;
+        if (account == _pageAccountId && account is not null) return;
+
+        _pageAccountId = account;
+        // Account switching can happen inside Settings without recreating the shell.
+        // Drop cached page instances as well as history parameters from the old account.
+        ContentFrame.CacheSize = 0;
+        if (account is not null)
+        {
+            ContentFrame.CacheSize = MaxCachedPages;
+            // The current page is still on screen even when the frame's cache is empty.
+            if (ContentFrame.Content is Page and not SettingsPage)
+                ContentFrame.Navigate(typeof(HomePage), null, new SuppressNavigationTransitionInfo());
+        }
+        ContentFrame.BackStack.Clear();
+        ContentFrame.ForwardStack.Clear();
+        NavView.IsBackEnabled = false;
+    }
 
     private void NavigateContent(Type pageType, object? parameter = null)
     {
@@ -175,7 +202,10 @@ public sealed partial class ShellPage : Page
             return;
         }
 
-        if (!ContentFrame.Navigate(pageType, parameter))
+        var navigated = parameter is null
+            ? ContentFrame.Navigate(pageType, null, new SuppressNavigationTransitionInfo())
+            : ContentFrame.Navigate(pageType, parameter);
+        if (!navigated)
         {
             return;
         }
@@ -203,19 +233,36 @@ public sealed partial class ShellPage : Page
     private void SelectNavTag(string tag)
     {
         ViewModel.SelectedTag = tag;
-        foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
+        _syncingNavSelection = true;
+        try
         {
-            if (item.Tag is string t && t == tag)
-            {
-                NavView.SelectedItem = item;
-                break;
-            }
+            NavView.SelectedItem = tag == "settings" ? NavView.SettingsItem
+                : NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(item => item.Tag as string == tag);
+        }
+        finally
+        {
+            _syncingNavSelection = false;
         }
     }
 
-    private void ContentFrame_OnNavigated(object sender, Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+    private void ContentFrame_OnNavigated(object sender, NavigationEventArgs e)
     {
         NavView.IsBackEnabled = ContentFrame.CanGoBack;
+        // Back and dashboard shortcuts also change the selected tab. Do not navigate twice.
+        if (e.SourcePageType == typeof(SettingsPage))
+        {
+            SelectNavTag("settings");
+            return;
+        }
+
+        foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
+        {
+            if (item.Tag is string tag && PageForTag(tag) == e.SourcePageType)
+            {
+                if (!ReferenceEquals(NavView.SelectedItem, item)) SelectNavTag(tag);
+                break;
+            }
+        }
     }
 
     private void OnWallpaperSettingsChanged(object? sender, EventArgs e)
@@ -281,6 +328,7 @@ public sealed partial class ShellPage : Page
 
     private void NavView_OnSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
+        if (_syncingNavSelection) return;
         if (args.IsSettingsSelected)
         {
             ViewModel.SelectedTag = "settings";
@@ -294,7 +342,12 @@ public sealed partial class ShellPage : Page
         }
 
         ViewModel.SelectedTag = tag;
-        var pageType = tag switch
+        NavigateContent(PageForTag(tag));
+    }
+
+    private static Type PageForTag(string tag)
+    {
+        return tag switch
         {
             "home" => typeof(HomePage),
             "chat" => typeof(ChatPage),
@@ -312,13 +365,6 @@ public sealed partial class ShellPage : Page
             "profile" => typeof(ProfilePage),
             _ => typeof(HomePage),
         };
-
-        NavigateContent(pageType);
-
-        if (tag == "notifications")
-        {
-            _ = ViewModel.RefreshNotificationBadgeAsync();
-        }
     }
 
     private void OnToastMessage(object? sender, ToastMessage message)
@@ -424,6 +470,7 @@ public sealed partial class ShellPage : Page
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _auth.AuthenticationStateChanged -= OnAuthenticationChanged;
         ViewModel.LoggedOut -= OnLoggedOut;
         _toast.MessageRaised -= OnToastMessage;
         _incomingCalls.Changed -= OnIncomingCallChanged;

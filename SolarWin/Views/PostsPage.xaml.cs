@@ -22,11 +22,13 @@ public sealed partial class PostsPage : Page
     private CancellationTokenSource? _thumbnailLoadCts;
     private ScrollViewer? _feedScrollViewer;
     private bool _syncingSelectorBar;
+    private bool? _lastCompact;
 
     public PostsViewModel ViewModel { get; }
 
     public PostsPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<PostsViewModel>();
         _toast = App.Services.GetRequiredService<IToastService>();
         _imageLoader = App.Services.GetRequiredService<DysonFileImageLoader>();
@@ -41,7 +43,7 @@ public sealed partial class PostsPage : Page
         ResetThumbnailLoads();
         SyncFeedSelectorBar();
         UpdateResponsiveLayout(ActualWidth);
-        if (ViewModel.Items.Count == 0 && ViewModel.LoadCommand.CanExecute(null))
+        if (ViewModel.NeedsInitialLoad && ViewModel.LoadCommand.CanExecute(null))
         {
             ViewModel.LoadCommand.Execute(null);
         }
@@ -59,8 +61,6 @@ public sealed partial class PostsPage : Page
     private void OnPageUnloaded(object sender, RoutedEventArgs args)
     {
         DetachScrollViewer();
-        SizeChanged -= OnPageSizeChanged;
-        Unloaded -= OnPageUnloaded;
     }
 
     private void UpdateResponsiveLayout(double width)
@@ -71,6 +71,12 @@ public sealed partial class PostsPage : Page
         }
 
         var compact = width < 680;
+        if (_lastCompact == compact)
+        {
+            return;
+        }
+
+        _lastCompact = compact;
         HeaderContainer.Padding = compact ? new Thickness(12, 12, 12, 8) : new Thickness(20, 16, 20, 8);
         Grid.SetRow(PostSearchBox, compact ? 1 : 0);
         Grid.SetColumn(PostSearchBox, compact ? 0 : 1);

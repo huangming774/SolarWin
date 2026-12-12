@@ -11,6 +11,7 @@ public partial class ProfileViewModel : ObservableObject
 {
     private const string CheckInCacheKeyPrefix = "daily_check_in_v1_";
     private static readonly TimeSpan CheckInCacheTtl = TimeSpan.FromDays(2);
+    internal NavigationRefresh RefreshOnEntry { get; } = new(TimeSpan.FromMinutes(1));
 
     private readonly ISolarApiClient _api;
     private readonly IAuthService _authService;
@@ -142,14 +143,18 @@ public partial class ProfileViewModel : ObservableObject
 
             ApplyAccountUi(me, _profile);
             await LoadAvatarAsync(_profile?.Picture).ConfigureAwait(true);
-            await LoadStatusAsync().ConfigureAwait(true);
-            await LoadCheckInInfoAsync().ConfigureAwait(true);
+            await Task.WhenAll(LoadStatusAsync(), LoadCheckInInfoAsync()).ConfigureAwait(true);
+            RefreshOnEntry.MarkLoaded();
         }
+        catch (OperationCanceledException) { /* Account changed while loading. */ }
         catch (SolarApiException ex)
         {
             ErrorMessage = ex.Message;
-            ApplyCachedFallback();
-            _ = LoadAvatarAsync(_authService.CurrentAccount?.Profile?.Picture);
+            if (_account is null)
+            {
+                ApplyCachedFallback();
+                _ = LoadAvatarAsync(_authService.CurrentAccount?.Profile?.Picture);
+            }
         }
         finally
         {

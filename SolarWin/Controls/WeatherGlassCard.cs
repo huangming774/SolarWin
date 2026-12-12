@@ -7,6 +7,11 @@ using Windows.UI.ViewManagement;
 
 namespace SolarWin.Controls;
 
+/// <summary>
+/// Applies a lightweight translucent glass surface to weather cards without
+/// per-card live <c>AcrylicBrush</c> backdrop sampling, keeping 240Hz scroll
+/// free of per-frame Gaussian blur passes.
+/// </summary>
 public static class WeatherGlassCard
 {
     private static readonly ConditionalWeakTable<Border, CardMaterial> Materials = new();
@@ -38,7 +43,7 @@ public static class WeatherGlassCard
         private readonly Border _card;
         private readonly UISettings _uiSettings = new();
         private readonly AccessibilitySettings _accessibility = new();
-        private readonly AcrylicBrush _acrylic = new();
+        private readonly SolidColorBrush _surface = new();
         private bool _observingSystemColors;
 
         public CardMaterial(Border card)
@@ -57,7 +62,7 @@ public static class WeatherGlassCard
             _card.Loaded -= OnLoaded;
             _card.Unloaded -= OnUnloaded;
             _card.ActualThemeChanged -= OnThemeChanged;
-            if (ReferenceEquals(_card.Background, _acrylic)) _card.ClearValue(Border.BackgroundProperty);
+            if (ReferenceEquals(_card.Background, _surface)) _card.ClearValue(Border.BackgroundProperty);
         }
 
         private void OnLoaded(object sender, RoutedEventArgs args) => StartObserving();
@@ -92,14 +97,16 @@ public static class WeatherGlassCard
 
             var dark = _card.ActualTheme == ElementTheme.Dark;
             var highContrast = _accessibility.HighContrast;
-            _acrylic.FallbackColor = highContrast
+            _surface.Color = highContrast
                 ? _uiSettings.GetColorValue(UIColorType.Background)
-                : dark ? Color.FromArgb(255, 28, 47, 69) : Color.FromArgb(255, 233, 245, 253);
-            _acrylic.TintColor = dark ? Color.FromArgb(255, 23, 42, 62) : Color.FromArgb(255, 246, 251, 255);
-            _acrylic.TintOpacity = dark ? 0.36 : 0.28;
-            _acrylic.TintLuminosityOpacity = dark ? 0.68 : 0.62;
-            _acrylic.AlwaysUseFallback = highContrast;
-            _card.Background = _acrylic;
+                : dark
+                    ? Color.FromArgb(198, 25, 44, 65)
+                    : Color.FromArgb(208, 240, 248, 254);
+
+            if (!ReferenceEquals(_card.Background, _surface))
+            {
+                _card.Background = _surface;
+            }
         }
     }
 }

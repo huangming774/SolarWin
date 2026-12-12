@@ -9,7 +9,7 @@ using SolarWin.Services;
 
 namespace SolarWin.ViewModels;
 
-public partial class FilesViewModel : ObservableObject, IDisposable
+public partial class FilesViewModel : ObservableObject
 {
     /// <summary>Files at or above this size use chunked upload (create → chunks → complete).</summary>
     private const long ChunkedUploadThresholdBytes = 5 * 1024 * 1024;
@@ -20,9 +20,9 @@ public partial class FilesViewModel : ObservableObject, IDisposable
     private readonly VideoMediaCache _videoMediaCache;
     private readonly Stack<(string? Id, string Name)> _navStack = new();
     private readonly Dictionary<FileItemViewModel, CancellationTokenSource> _thumbnailRequests = new();
-    private CancellationTokenSource _folderThumbnailCts = new();
     private int _folderVersion;
-    private bool _disposed;
+    private (string? Parent, bool Recycled)? _displayedFolder;
+    internal NavigationRefresh RefreshOnEntry { get; } = new(TimeSpan.FromSeconds(45));
 
     public FilesViewModel(
         ISolarApiClient api,
@@ -66,7 +66,10 @@ public partial class FilesViewModel : ObservableObject, IDisposable
     public partial FileItemViewModel? SelectedFile { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RecycleBinButtonText))]
     public partial bool IsRecycleBinMode { get; set; }
+
+    public string RecycleBinButtonText => IsRecycleBinMode ? "退出回收站" : "回收站";
 
     [ObservableProperty]
     public partial Visibility NormalModeVisibility { get; set; } = Visibility.Visible;
@@ -88,20 +91,26 @@ public partial class FilesViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task LoadAsync()
     {
-        CancelAllThumbnailRequests(resetThumbnails: true);
-        var loadVersion = _folderVersion;
+        var loadVersion = ++_folderVersion;
+        var folder = (Parent: CurrentParentId, Recycled: IsRecycleBinMode);
+        var changingFolder = _displayedFolder != folder;
 
         try
         {
             IsBusy = true;
             ErrorMessage = null;
-            SelectedFile = null;
-            Files.ReplaceAll([]);
-            FolderTargets.ReplaceAll([]);
+            if (changingFolder)
+            {
+                RefreshOnEntry.Invalidate();
+                _displayedFolder = null;
+                CancelAllThumbnailRequests();
+                SelectedFile = null;
+                if (Files.Count > 0) Files.Clear();
+                if (FolderTargets.Count > 0) FolderTargets.Clear();
+            }
 
-            var parentId = CurrentParentId;
             var list = await _api
-                .GetMyFilesAsync(parentId, offset: 0, take: 100, recycled: IsRecycleBinMode)
+                .GetMyFilesAsync(folder.Parent, offset: 0, take: 100, recycled: folder.Recycled)
                 .ConfigureAwait(true);
 
             if (loadVersion != _folderVersion)
@@ -116,13 +125,30 @@ public partial class FilesViewModel : ObservableObject, IDisposable
                 .Select(file => new FileItemViewModel(file))
                 .ToList();
 
-            Files.ReplaceAll(items);
+            if (changingFolder)
+            {
+                Files.ReplaceAll(items);
+            }
+            else
+            {
+                ListReconciliation.Apply(Files, items, item => item.Id, (old, next) =>
+                    old.Name == next.Name && old.IsFolder == next.IsFolder && old.MimeType == next.MimeType
+                    && old.File.Size == next.File.Size && old.File.UpdatedAt == next.File.UpdatedAt
+                    && old.File.CreatedAt == next.File.CreatedAt && old.File.Hash == next.File.Hash
+                    && old.DownloadUrl == next.DownloadUrl && old.VideoSource == next.VideoSource
+                    && old.FullImageSource == next.FullImageSource
+                    && (old.ThumbnailUrl == next.ThumbnailUrl || next.IsVideo && next.ThumbnailUrl is null));
+                if (SelectedFile is { } selected && !Files.Contains(selected)) SelectedFile = null;
+            }
+            _displayedFolder = folder;
+            RefreshOnEntry.MarkLoaded();
             RebuildFolderTargets();
             StatusMessage = IsRecycleBinMode
                 ? $"回收站 · 共 {Files.Count} 项"
                 : $"共 {Files.Count} 项";
             OnPropertyChanged(nameof(CanGoUp));
         }
+        catch (OperationCanceledException) { }
         catch (SolarApiException ex)
         {
             if (loadVersion != _folderVersion)
@@ -131,7 +157,7 @@ public partial class FilesViewModel : ObservableObject, IDisposable
             }
 
             ErrorMessage = ex.Message;
-            StatusMessage = "加载失败";
+            StatusMessage = Files.Count == 0 ? "加载失败" : "刷新失败，正在显示上次的文件列表";
             _toast.Error("文件列表加载失败");
         }
         finally
@@ -546,7 +572,7 @@ public partial class FilesViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(_folderThumbnailCts.Token);
+        var cts = new CancellationTokenSource();
         _thumbnailRequests[item] = cts;
         _ = LoadVideoThumbnailAsync(item, cts);
     }
@@ -560,27 +586,11 @@ public partial class FilesViewModel : ObservableObject, IDisposable
         }
     }
 
-    public void CancelAllThumbnailRequests(bool resetThumbnails = false)
+    public void CancelAllThumbnailRequests()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _folderVersion++;
-        _folderThumbnailCts.Cancel();
-        _folderThumbnailCts.Dispose();
-        _folderThumbnailCts = new CancellationTokenSource();
-        foreach (var cts in _thumbnailRequests.Values)
-        {
-            cts.Cancel();
-            cts.Dispose();
-        }
-        _thumbnailRequests.Clear();
-        if (resetThumbnails)
-        {
-            foreach (var item in Files.Where(static item => item.IsVideo)) item.ThumbnailUrl = null;
-        }
+        // Suspend viewport work independently of the folder request. A quick return
+        // can reuse both the completed listing and thumbnails already on screen.
+        foreach (var item in _thumbnailRequests.Keys.ToArray()) CancelThumbnailForItem(item);
     }
 
     public int ThumbnailMaxConcurrency => _thumbnailLoader.MaxConcurrency;
@@ -631,18 +641,6 @@ public partial class FilesViewModel : ObservableObject, IDisposable
     private void RebuildFolderTargets()
     {
         FolderTargets.ReplaceAll(Files.Where(x => x.IsFolder && !string.IsNullOrWhiteSpace(x.Id)));
-    }
-
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        CancelAllThumbnailRequests(resetThumbnails: false);
-        _disposed = true;
-        _folderThumbnailCts.Dispose();
     }
 
     private void UpdateModeVisibility()

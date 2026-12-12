@@ -277,6 +277,9 @@ public partial class ChatDetailViewModel : ObservableObject
     public partial bool IsComposerEnabled { get; set; } = true;
 
     [ObservableProperty]
+    public partial bool IsDraftEnabled { get; private set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PendingImageVisibility))]
     public partial double PendingImagePanelOpacity { get; set; }
 
@@ -432,7 +435,7 @@ public partial class ChatDetailViewModel : ObservableObject
     public partial Microsoft.UI.Xaml.Media.ImageSource? RemoteVideoBitmap { get; set; }
 
     [ObservableProperty]
-    public partial Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap? LocalVideoBitmap { get; set; }
+    public partial Microsoft.UI.Xaml.Media.ImageSource? LocalVideoBitmap { get; set; }
 
     /// <summary>Multi-party video tiles from media service.</summary>
     public System.Collections.ObjectModel.ObservableCollection<CallVideoTile> VideoTiles =>
@@ -839,17 +842,11 @@ public partial class ChatDetailViewModel : ObservableObject
     private void UpdateCanSend()
     {
         var sendAllowed = _roomEncryptionStateKnown && (!_requiresUnavailableMlsState || _mlsReady);
-        CanSend = sendAllowed
-            && !IsSending
-            && !IsUploadingImage
-            && !IsRecording
-            && !IsSendingVoice
+        // A previous HTTP send owns its attachments, not the next line being typed.
+        IsDraftEnabled = sendAllowed && !IsUploadingImage && !IsRecording && !IsSendingVoice;
+        IsComposerEnabled = IsDraftEnabled && !IsSending;
+        CanSend = IsComposerEnabled
             && (!string.IsNullOrWhiteSpace(Draft) || !string.IsNullOrWhiteSpace(PendingImageFileId));
-        IsComposerEnabled = sendAllowed
-            && !IsSending
-            && !IsUploadingImage
-            && !IsRecording
-            && !IsSendingVoice;
         PendingImagePanelOpacity = string.IsNullOrWhiteSpace(PendingImageFileId) && string.IsNullOrWhiteSpace(PendingImageName)
             ? 0.0
             : 1.0;
@@ -953,10 +950,10 @@ public partial class ChatDetailViewModel : ObservableObject
                 if (IsStaleLoad(generation, roomId, cancellationToken)) return;
                 var index = FindMessageIndex(item => message.Id != Guid.Empty && item.Message.Id == message.Id);
                 if (index < 0 || string.IsNullOrEmpty(message.Content)) continue;
-                if (await ApplyFullMessageUpdateAsync(message, persist: false)
-                    && writer is not null && !IsStaleLoad(generation, roomId, cancellationToken))
+                var merged = UpdateMessageAt(index, message, ChatMessageSource.Ws);
+                if (writer is not null && !IsStaleLoad(generation, roomId, cancellationToken))
                 {
-                    await _cache.UpsertRoomMessageAsync(roomId, message, expectedWriter: writer);
+                    await _cache.UpsertRoomMessageAsync(roomId, merged, expectedWriter: writer);
                 }
             }
         }).ConfigureAwait(false);
@@ -1311,10 +1308,12 @@ public partial class ChatDetailViewModel : ObservableObject
                         return;
                     }
 
-                    if (paintedLocal)
+                    var hasLocalMessages = Messages.Count > 0;
+                    var appended = false;
+                    if (hasLocalMessages)
                     {
                         // Merge the page with existing local messages.
-                        await CalibrateFirstPageFromServerAsync(ordered, batch.Count, currentAccountId, roomId, generation, ct);
+                        appended = await CalibrateFirstPageFromServerAsync(ordered, batch.Count, roomId, generation, ct);
                     }
                     else
                     {
@@ -1329,7 +1328,10 @@ public partial class ChatDetailViewModel : ObservableObject
 
                     // L1 snapshot only (no SQLite full flush).
                     PersistMessagesToCache();
-                    ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
+                    if (!hasLocalMessages)
+                        ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
+                    else if (appended)
+                        IncomingMessageScrollRequested?.Invoke(this, EventArgs.Empty);
                 }).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -1473,37 +1475,29 @@ public partial class ChatDetailViewModel : ObservableObject
     /// Merges the server's first page with local messages on the UI thread.
     /// A paginated response can omit messages, so only explicit retractions remove their content.
     /// </summary>
-    private async Task CalibrateFirstPageFromServerAsync(
+    private async Task<bool> CalibrateFirstPageFromServerAsync(
         IReadOnlyList<SnChatMessage> ordered,
         int batchCount,
-        Guid? currentAccountId,
         Guid roomId,
         int generation,
         CancellationToken cancellationToken)
     {
-        // Cold path: nothing local — should not reach here, but safe.
-        if (Messages.Count == 0)
-        {
-            var items = BuildMessageItems(ordered, currentAccountId);
-            ApplyMessagePage(items, batchCount, hasMore: batchCount >= PageSize, replace: true);
-            return;
-        }
-
         // Adopt this page in the UI. The caller submits the page as one cache operation.
+        var appended = false;
         foreach (var msg in ordered)
         {
-            if (IsStaleLoad(generation, roomId, cancellationToken)) return;
-            var item = new MessageItemViewModel(msg, currentAccountId, _imageLoader);
-            await TryAdoptPreparedMessageAsync(item, append: true, persist: false, source: ChatMessageSource.Api);
+            if (IsStaleLoad(generation, roomId, cancellationToken)) return false;
+            appended |= await AddMessageInternalAsync(msg, persist: false, source: ChatMessageSource.Api);
         }
 
-        if (IsStaleLoad(generation, roomId, cancellationToken)) return;
+        if (IsStaleLoad(generation, roomId, cancellationToken)) return false;
         _offset = Math.Max(_offset, batchCount);
         // Always allow LoadMore to probe older local / API; short server page ≠ no history.
         _hasMoreOlder = true;
         _hasMore = true;
         UpdateSyncCursorFromMessages();
         RefreshOldestLoadedCursor();
+        return appended;
     }
 
     private async Task EstablishRealtimeAsync(Guid roomId, int generation, CancellationToken cancellationToken)
@@ -3036,8 +3030,7 @@ public partial class ChatDetailViewModel : ObservableObject
         try
         {
             var msg = await _api.SendPlaceholderMessageAsync(RoomId, "typing").ConfigureAwait(true);
-            await AddMessageInternalAsync(msg, append: true, playSendAnimation: true);
-            ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
+            await AddMessageInternalAsync(msg, playSendAnimation: true);
             _toast.Success("已发送 placeholder(typing)");
         }
         catch (SolarApiException ex)
@@ -3082,8 +3075,7 @@ public partial class ChatDetailViewModel : ObservableObject
         try
         {
             var msg = await _api.RedirectMessagesAsync(RoomId, ids).ConfigureAwait(true);
-            await AddMessageInternalAsync(msg, append: true, playSendAnimation: true);
-            ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
+            await AddMessageInternalAsync(msg, playSendAnimation: true);
             RedirectMessageIdsText = string.Empty;
             _toast.Success($"已 redirect {ids.Count} 条");
         }
@@ -3255,10 +3247,9 @@ public partial class ChatDetailViewModel : ObservableObject
 
         await RunOnUiWorkAsync(async () =>
         {
-            if (IsCurrent() && await AddMessageInternalAsync(message, append: true) && IsCurrent())
+            if (IsCurrent() && await AddMessageInternalAsync(message) && IsCurrent())
             {
                 IncomingMessageScrollRequested?.Invoke(this, EventArgs.Empty);
-                _ = LoadMediaAsync();
             }
         }).WaitAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -3285,17 +3276,10 @@ public partial class ChatDetailViewModel : ObservableObject
         await RunOnUiWorkAsync(async () =>
         {
             if (!isCurrent()) return;
-            var type = message.Type ?? string.Empty;
-            if (type.Contains("update", StringComparison.OrdinalIgnoreCase)
-                && await ApplyFullMessageUpdateAsync(message, persist: writer is not null, expectedWriter: writer))
-            {
-                return;
-            }
-            if (await AddMessageInternalAsync(message, append: true, persist: writer is not null, expectedWriter: writer)
+            if (await AddMessageInternalAsync(message, persist: writer is not null, expectedWriter: writer)
                 && isCurrent())
             {
                 IncomingMessageScrollRequested?.Invoke(this, EventArgs.Empty);
-                _ = LoadMediaAsync();
             }
         }).ConfigureAwait(false);
     }
@@ -3349,9 +3333,7 @@ public partial class ChatDetailViewModel : ObservableObject
                     clip.DurationMs)
                 .ConfigureAwait(true);
 
-            await AddMessageInternalAsync(sent, append: true, playSendAnimation: true);
-            ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
-            _ = LoadMediaAsync();
+            await AddMessageInternalAsync(sent, playSendAnimation: true);
             _toast.Success($"语音已发送（{clip.DurationMs / 1000.0:0.0}s）");
         }
         catch (SolarApiException ex)
@@ -3621,7 +3603,7 @@ public partial class ChatDetailViewModel : ObservableObject
                 return;
             }
 
-            ReplyTarget = null;
+            if (ReferenceEquals(ReplyTarget, replied)) ReplyTarget = null;
 
             // Cache file id so history reloads can paint without another lookup.
             if (!string.IsNullOrWhiteSpace(item.ImageFileId))
@@ -3637,9 +3619,7 @@ public partial class ChatDetailViewModel : ObservableObject
                 echoVm.SeedStickerFromFileId(placeholder, item.ImageFileId!);
             }
 
-            ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
-            _ = LoadMediaAsync(CancellationToken.None, generation, roomId);
-            _ = ReconcileAfterSendAsync(generation, roomId);
+            _ = ReconcileAfterSendAsync(generation, roomId, clientMessageId);
         }
         catch (SolarApiException ex)
         {
@@ -4626,7 +4606,9 @@ public partial class ChatDetailViewModel : ObservableObject
             return;
         }
 
-        var text = Draft?.Trim();
+        var draft = Draft;
+        var text = draft.Trim();
+        var repliedSnapshot = ReplyTarget;
         var attachmentId = PendingImageFileId;
         var attachmentName = PendingImageName;
         var attachmentMimeType = PendingAttachmentMimeType;
@@ -4644,7 +4626,7 @@ public partial class ChatDetailViewModel : ObservableObject
             IsSending = true;
             ErrorMessage = null;
 
-            var replyId = ReplyTarget?.Message.Id;
+            var replyId = repliedSnapshot?.Message.Id;
             if (replyId is null || replyId == Guid.Empty)
             {
                 replyId = null;
@@ -4667,7 +4649,8 @@ public partial class ChatDetailViewModel : ObservableObject
                 return;
             }
 
-            var repliedSnapshot = ReplyTarget;
+            // Clear only the draft we prepared. A slow request must never erase the next draft.
+            if (Draft == draft) Draft = string.Empty;
             await AddLocalEchoAsync(
                 text,
                 attachmentId,
@@ -4689,14 +4672,9 @@ public partial class ChatDetailViewModel : ObservableObject
                 return;
             }
 
-            Draft = string.Empty;
-            ReplyTarget = null;
-            ClearPendingImage();
-
-            // The echo was registered before HTTP so either packet order converges by client ID.
-            ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
-            _ = LoadMediaAsync(CancellationToken.None, generation, roomId);
-            _ = ReconcileAfterSendAsync(generation, roomId);
+            if (ReferenceEquals(ReplyTarget, repliedSnapshot)) ReplyTarget = null;
+            if (attachmentId is not null && PendingImageFileId == attachmentId) ClearPendingImage();
+            _ = ReconcileAfterSendAsync(generation, roomId, clientMessageId);
         }
         catch (Exception ex) when (ex is SolarApiException or MlsClientException or MlsNativeException)
         {
@@ -4704,7 +4682,10 @@ public partial class ChatDetailViewModel : ObservableObject
             {
                 var failed = Messages.FirstOrDefault(item =>
                     string.Equals(item.Message.ClientMessageId, clientMessageId, StringComparison.Ordinal));
+                // WebSocket may have confirmed the same send before an HTTP timeout.
+                if (failed is { IsPending: false }) return;
                 failed?.MarkSendFailed();
+                if (Draft.Length == 0) Draft = draft;
                 ErrorMessage = ex.Message;
             }
         }
@@ -4764,7 +4745,7 @@ public partial class ChatDetailViewModel : ObservableObject
             }
 
             item.MarkDelivered();
-            _ = ReconcileAfterSendAsync(generation, roomId);
+            _ = ReconcileAfterSendAsync(generation, roomId, request.ClientMessageId);
         }
         catch (OperationCanceledException)
         {
@@ -4870,7 +4851,7 @@ public partial class ChatDetailViewModel : ObservableObject
             RepliedMessage = repliedTo?.Message,
         };
 
-        await AddMessageInternalAsync(echo, append: true, playSendAnimation: true);
+        await AddMessageInternalAsync(echo, playSendAnimation: true);
     }
 
     private async Task DropUnsentEchoAsync(Guid roomId, string clientMessageId)
@@ -4935,10 +4916,7 @@ public partial class ChatDetailViewModel : ObservableObject
         return t.Length <= 48 ? t : t[..48] + "…";
     }
 
-    private Task ReconcileAfterSendAsync()
-        => ReconcileAfterSendAsync(_loadGeneration, RoomId);
-
-    private async Task ReconcileAfterSendAsync(int generation, Guid roomId)
+    private async Task ReconcileAfterSendAsync(int generation, Guid roomId, string? clientMessageId)
     {
         var cancellationToken = _loadCts?.Token ?? CancellationToken.None;
         if (IsStaleLoad(generation, roomId, cancellationToken))
@@ -4948,7 +4926,31 @@ public partial class ChatDetailViewModel : ObservableObject
 
         try
         {
-            await SyncOnceAsync(cancellationToken).ConfigureAwait(false);
+            // Give the ordered socket a chance to deliver the confirmation first. Queued
+            // sends can also be covered by a previous sync while waiting for this gate.
+            if (_ws.State == ChatWsConnectionState.Connected)
+            {
+                await Task.Delay(300, cancellationToken).ConfigureAwait(true);
+            }
+
+            await _syncGate.WaitAsync(cancellationToken).ConfigureAwait(true);
+            try
+            {
+                if (IsStaleLoad(generation, roomId, cancellationToken)) return;
+                if (!string.IsNullOrEmpty(clientMessageId)
+                    && Messages.Any(item => item.MessageId != Guid.Empty
+                        && item.Message.ClientMessageId == clientMessageId)
+                    && _cache.FindPendingRepair(roomId) is null)
+                {
+                    return;
+                }
+
+                await SyncOnceAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _syncGate.Release();
+            }
         }
         catch (OperationCanceledException)
         {
@@ -5344,14 +5346,12 @@ public partial class ChatDetailViewModel : ObservableObject
         // Pure data sort only — BitmapImage/WinRT VMs must be created on the UI thread.
         var ordered = incoming.Count <= 1 ? incoming : NormalizeOrder(incoming);
         await DecryptMessagesAsync(ordered, cancellationToken).ConfigureAwait(false);
-        var currentAccountId = _authService.CurrentAccount?.Id;
 
         if (IsStaleLoad(generation, roomId, cancellationToken))
         {
             return;
         }
 
-        var added = false;
         await RunOnUiWorkAsync(async () =>
         {
             if (IsStaleLoad(generation, roomId, cancellationToken))
@@ -5359,13 +5359,14 @@ public partial class ChatDetailViewModel : ObservableObject
                 return;
             }
 
-            var prebuilt = BuildMessageItems(ordered, currentAccountId);
-            foreach (var item in prebuilt)
+            var appended = false;
+            foreach (var message in ordered)
             {
-                if (await TryAdoptPreparedMessageAsync(item, append: true, persist: false, source: ChatMessageSource.Api))
-                {
-                    added = true;
-                }
+                appended |= await AddMessageInternalAsync(message, persist: false, source: ChatMessageSource.Api);
+            }
+            if (appended)
+            {
+                IncomingMessageScrollRequested?.Invoke(this, EventArgs.Empty);
             }
 
             var completedRepair = completeResponse ? pendingRepair : null;
@@ -5384,25 +5385,16 @@ public partial class ChatDetailViewModel : ObservableObject
             {
                 UpdateSyncCursorFromMessages();
             }
-
-            if (added)
-            {
-                ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
-            }
         }).ConfigureAwait(false);
-
-        if (added)
-        {
-            _ = LoadMediaAsync(cancellationToken, _loadGeneration, roomId);
-        }
     }
 
+    /// <returns>True only for a newly appended row. Acknowledgements and edits never request a scroll.</returns>
     private async Task<bool> AddMessageInternalAsync(
         SnChatMessage message,
-        bool append,
         bool playSendAnimation = false,
         bool persist = true,
-        IChatAccountWriter? expectedWriter = null)
+        IChatAccountWriter? expectedWriter = null,
+        ChatMessageSource source = ChatMessageSource.Ws)
     {
         var currentId = _authService.CurrentAccount?.Id;
         var targetRoom = message.ChatRoomId != Guid.Empty ? message.ChatRoomId : RoomId;
@@ -5411,96 +5403,66 @@ public partial class ChatDetailViewModel : ObservableObject
             return false;
         }
 
-        // Reconcile optimistic echoes: the server copy carries the same client_message_id.
-        if (!string.IsNullOrEmpty(message.ClientMessageId))
+        // Reconcile before constructing a bubble. The socket and a catch-up page often carry
+        // the same message, and either can arrive before the HTTP send has returned.
+        var known = message.Id != Guid.Empty && _knownMessageIds.Contains(message.Id);
+        var index = known ? FindMessageIndex(item => item.MessageId == message.Id) : -1;
+        if (index < 0 && message.Id != Guid.Empty && !string.IsNullOrWhiteSpace(message.ClientMessageId))
         {
-            for (var i = 0; i < Messages.Count; i++)
+            index = FindMessageIndex(item => item.MessageId == Guid.Empty
+                && ChatMessageReconciliation.HasSameClientMessageId(item.Message, message));
+        }
+
+        var appended = false;
+        if (index >= 0)
+        {
+            message = UpdateMessageAt(index, message, source);
+        }
+        else if (!known && (!_hasDetachedNewer || playSendAnimation))
+        {
+            if (message.Id != Guid.Empty) _knownMessageIds.Add(message.Id);
+            var item = new MessageItemViewModel(message, currentId, _imageLoader, playSendAnimation);
+            var insertAt = Messages.Count;
+            if (message.RoomSequence > 0)
             {
-                var existing = Messages[i].Message;
-                if (existing.Id == Guid.Empty
-                    && ChatMessageReconciliation.HasSameClientMessageId(existing, message))
-                {
-                    // RFC 9420 senders cannot decrypt their own application message. Preserve the
-                    // locally-held plaintext when replacing the optimistic echo with the server row.
-                    if (message.GetEncryptionMeta() is not null && string.IsNullOrEmpty(message.Content))
-                    {
-                        message.Content = existing.Content;
-                    }
-                    if (message.Id != Guid.Empty)
-                    {
-                        _knownMessageIds.Add(message.Id);
-                    }
-
-                    var replacement = new MessageItemViewModel(
-                        message,
-                        currentId,
-                        _imageLoader,
-                        Messages[i].TakePendingSendAnimation());
-                    replacement.CopyResolvedStickersFrom(Messages[i]);
-                    Messages[i] = replacement;
-                    if (persist)
-                    {
-                        await _cache.UpsertRoomMessageAsync(targetRoom, message, expectedWriter: expectedWriter);
-                    }
-
-                    return true;
-                }
-            }
-        }
-
-        if (message.Id != Guid.Empty && _knownMessageIds.Contains(message.Id))
-        {
-            await ApplyFullMessageUpdateAsync(message, persist, expectedWriter: expectedWriter);
-            return false;
-        }
-
-        if (message.Id != Guid.Empty)
-        {
-            _knownMessageIds.Add(message.Id);
-        }
-
-        var item = new MessageItemViewModel(
-            message,
-            currentId,
-            _imageLoader,
-            playSendAnimation);
-
-        if (append)
-        {
-            if (Messages.Count > 0 && message.RoomSequence > 0)
-            {
-                var last = Messages[^1];
-                if (message.RoomSequence < last.RoomSequence)
-                {
-                    var idx = Messages.Count - 1;
-                    while (idx >= 0 && Messages[idx].RoomSequence > message.RoomSequence)
-                    {
-                        idx--;
-                    }
-
-                    Messages.Insert(idx + 1, item);
-                    if (persist)
-                    {
-                        await _cache.UpsertRoomMessageAsync(targetRoom, message, expectedWriter: expectedWriter);
-                    }
-
-                    return true;
-                }
+                while (insertAt > 0 && Messages[insertAt - 1].RoomSequence > message.RoomSequence)
+                    insertAt--;
             }
 
-            Messages.Add(item);
-        }
-        else
-        {
-            Messages.Insert(0, item);
+            appended = insertAt == Messages.Count;
+            Messages.Insert(insertAt, item);
+            if (playSendAnimation) ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
+            if (item.NeedsStickerLookup) QueueStickerLookup();
         }
 
+        // Detached newer rows stay in cache until the reader returns to the live tail.
         if (persist)
         {
-            await _cache.UpsertRoomMessageAsync(targetRoom, message, expectedWriter: expectedWriter);
+            await _cache.UpsertRoomMessageAsync(targetRoom, message, source, expectedWriter);
         }
 
-        return true;
+        return appended;
+    }
+
+    private SnChatMessage UpdateMessageAt(int index, SnChatMessage message, ChatMessageSource source)
+    {
+        var existing = Messages[index];
+        var current = existing.Message;
+        var merged = ChatMessageMapper.MergeExistingMessage(current, message, source);
+        if (ReferenceEquals(merged, current)) return current;
+
+        if (merged.Id != Guid.Empty) _knownMessageIds.Add(merged.Id);
+        var accountId = _authService.CurrentAccount?.Id;
+        if (!existing.TryApplyUpdate(merged, accountId))
+        {
+            // A real edit, retraction or changed attachment only invalidates this one row.
+            var replacement = new MessageItemViewModel(merged, accountId, _imageLoader, existing.TakePendingSendAnimation());
+            replacement.CopyResolvedStickersFrom(existing);
+            Messages[index] = replacement;
+            if (replacement.NeedsStickerLookup) QueueStickerLookup();
+        }
+
+        return merged;
     }
 
     private static bool TryReadRealtimeMessage(ChatWsPacket packet, out SnChatMessage? message)
@@ -5621,151 +5583,6 @@ public partial class ChatDetailViewModel : ObservableObject
         RefreshOldestLoadedCursor();
     }
 
-    /// <summary>
-    /// Adopt a pre-built bubble into the live collection (dedupe / echo reconcile).
-    /// Must run on the UI thread.
-    /// </summary>
-    private async Task<bool> TryAdoptPreparedMessageAsync(
-        MessageItemViewModel item, bool append, bool persist = true, ChatMessageSource source = ChatMessageSource.Ws)
-    {
-        var message = item.Message;
-
-        if (!string.IsNullOrEmpty(message.ClientMessageId))
-        {
-            for (var i = 0; i < Messages.Count; i++)
-            {
-                var existing = Messages[i].Message;
-                if (existing.Id == Guid.Empty
-                    && ChatMessageReconciliation.HasSameClientMessageId(existing, message))
-                {
-                    if (message.Id != Guid.Empty)
-                    {
-                        _knownMessageIds.Add(message.Id);
-                    }
-
-                    var existingVm = Messages[i];
-                    var replacement = new MessageItemViewModel(
-                        message,
-                        _authService.CurrentAccount?.Id,
-                        _imageLoader,
-                        existingVm.TakePendingSendAnimation());
-                    replacement.CopyResolvedStickersFrom(existingVm);
-                    item = replacement;
-                    Messages[i] = item;
-                    if (persist)
-                    {
-                        await _cache.UpsertRoomMessageAsync(RoomId, message, source);
-                    }
-                    return true;
-                }
-            }
-        }
-
-        if (message.Id != Guid.Empty && _knownMessageIds.Contains(message.Id))
-        {
-            await ApplyFullMessageUpdateAsync(message, persist, source);
-            return false;
-        }
-
-        // Phase 5: UI tail was trimmed — keep L2 warm but do not append into a gap.
-        // Scroll-to-bottom rehydrate will paint this message with the rest of the tail.
-        if (append && _hasDetachedNewer)
-        {
-            if (persist)
-            {
-                await _cache.UpsertRoomMessageAsync(RoomId, message, source);
-            }
-            return false;
-        }
-
-        if (message.Id != Guid.Empty)
-        {
-            _knownMessageIds.Add(message.Id);
-        }
-
-        if (append)
-        {
-            if (Messages.Count > 0 && message.RoomSequence > 0)
-            {
-                var last = Messages[^1];
-                if (message.RoomSequence < last.RoomSequence)
-                {
-                    var idx = Messages.Count - 1;
-                    while (idx >= 0 && Messages[idx].RoomSequence > message.RoomSequence)
-                    {
-                        idx--;
-                    }
-
-                    Messages.Insert(idx + 1, item);
-                    if (persist)
-                    {
-                        await _cache.UpsertRoomMessageAsync(RoomId, message, source);
-                    }
-                    return true;
-                }
-            }
-
-            Messages.Add(item);
-        }
-        else
-        {
-            Messages.Insert(0, item);
-        }
-
-        if (persist)
-        {
-            await _cache.UpsertRoomMessageAsync(RoomId, message, source);
-        }
-        return true;
-    }
-
-    private async Task<bool> ApplyFullMessageUpdateAsync(
-        SnChatMessage message, bool persist = true, ChatMessageSource source = ChatMessageSource.Ws,
-        IChatAccountWriter? expectedWriter = null)
-    {
-        if (message.Id == Guid.Empty)
-        {
-            return false;
-        }
-
-        var roomId = RoomId;
-        var index = FindMessageIndex(item => item.Message.Id == message.Id);
-        if (index < 0)
-        {
-            // The UI may have trimmed this row, but its L1/L2 payload must still converge.
-            if (persist)
-            {
-                await _cache.UpsertRoomMessageAsync(roomId, message, source, expectedWriter);
-            }
-            return false;
-        }
-
-        var existing = Messages[index];
-        var current = existing.Message;
-        message = ChatMessageMapper.MergeExistingMessage(current, message, source);
-        if (ReferenceEquals(message, current))
-        {
-            return true;
-        }
-
-        var replacement = new MessageItemViewModel(
-            message,
-            _authService.CurrentAccount?.Id,
-            _imageLoader,
-            existing.TakePendingSendAnimation());
-        replacement.CopyResolvedStickersFrom(existing);
-        Messages[index] = replacement;
-        _knownMessageIds.Add(message.Id);
-        if (persist)
-        {
-            await _cache.UpsertRoomMessageAsync(roomId, message, source, expectedWriter);
-        }
-        // Full payload replacement can introduce attachments or unresolved sticker placeholders.
-        // Refresh media without treating the update as a new message or scrolling the list.
-        _ = LoadMediaAsync();
-        return true;
-    }
-
     private int FindMessageIndex(Func<MessageItemViewModel, bool> match)
     {
         for (var i = 0; i < Messages.Count; i++)
@@ -5842,11 +5659,23 @@ public partial class ChatDetailViewModel : ObservableObject
 
     private int _mediaEpoch;
 
-    private Task LoadMediaAsync()
-        => LoadMediaAsync(
-            _loadCts?.Token ?? CancellationToken.None,
-            _loadGeneration,
-            RoomId);
+    private bool _stickerLookupQueued;
+
+    // Called on the UI thread. Batch all new placeholders in a sync page into one lookup.
+    private void QueueStickerLookup()
+    {
+        if (_stickerLookupQueued) return;
+        var generation = _loadGeneration;
+        var roomId = RoomId;
+        var ct = _loadCts?.Token ?? CancellationToken.None;
+        var epoch = Volatile.Read(ref _mediaEpoch);
+        _stickerLookupQueued = App.DispatcherQueue.TryEnqueue(() =>
+        {
+            _stickerLookupQueued = false;
+            if (epoch == Volatile.Read(ref _mediaEpoch) && !IsStaleLoad(generation, roomId, ct))
+                _ = LoadMediaAsync(ct, generation, roomId);
+        });
+    }
 
     /// <summary>
     /// Resolve sticker placeholders → file ids. Bitmap paint is owned by <c>FastWin2DImage</c>
