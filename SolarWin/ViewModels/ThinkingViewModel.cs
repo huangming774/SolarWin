@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
 
@@ -14,6 +15,9 @@ public partial class ThinkingViewModel : ObservableObject
 {
     private readonly ISolarApiClient _api;
     private readonly IToastService _toast;
+    private readonly NavigationRefresh _emptyAgentsRefresh = new(TimeSpan.FromSeconds(30));
+
+    internal bool NeedsInitialLoad => AgentNames.Count == 0 && _emptyAgentsRefresh.IsDue;
 
     private string? _conversationId;
     private List<ThoughtAgent> _agents = [];
@@ -99,6 +103,7 @@ public partial class ThinkingViewModel : ObservableObject
 
             if (_agents.Count == 0)
             {
+                _emptyAgentsRefresh.MarkLoaded();
                 StatusText = "暂无可用机器人";
                 ErrorMessage = "GET /personality/agents 返回空列表";
                 SelectedAgentIndex = -1;

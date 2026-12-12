@@ -213,6 +213,14 @@
                 ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
                 Loaded="PostList_OnLoaded"
                 SelectionMode="None">
+                <ListView.ItemContainerTransitions>
+                    <TransitionCollection />
+                </ListView.ItemContainerTransitions>
+                <ListView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsStackPanel CacheLength="2.0" />
+                    </ItemsPanelTemplate>
+                </ListView.ItemsPanel>
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
                         <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -249,11 +257,21 @@
                                         AutomationProperties.Name="{x:Bind AuthorName}"
                                         ToolTipService.ToolTip="查看主页">
                                         <Grid Width="40" Height="40">
-                                            <PersonPicture
+                                            <Border
                                                 Width="40"
                                                 Height="40"
-                                                Initials="{x:Bind Initials}" />
+                                                Background="{ThemeResource AccentFillColorSecondaryBrush}"
+                                                CornerRadius="20">
+                                                <TextBlock
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="14"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                    Text="{x:Bind Initials}" />
+                                            </Border>
                                             <controls:FastWin2DImage
+                                                x:Phase="1"
                                                 Width="40"
                                                 Height="40"
                                                 CornerRadius="20"

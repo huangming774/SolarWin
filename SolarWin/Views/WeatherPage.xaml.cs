@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Navigation;
 using SolarWin.Models;
 using SolarWin.ViewModels;
 
@@ -14,6 +15,7 @@ public sealed partial class WeatherPage : Page
 
     public WeatherPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<WeatherViewModel>();
         InitializeComponent();
         HourlyScroll.RegisterPropertyChangedCallback(ScrollViewer.HorizontalOffsetProperty, OnHourlyScrollMetricsChanged);
@@ -34,7 +36,8 @@ public sealed partial class WeatherPage : Page
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
         ViewModel.DailyForecast.CollectionChanged -= OnDailyForecastChanged;
-        ViewModel.CancelPendingRequests();
+        // The home card shares this forecast. Let it complete while the tab is hidden.
+        ViewModel.CancelCitySuggestions();
     }
 
     private void UpdateLayout(double width)

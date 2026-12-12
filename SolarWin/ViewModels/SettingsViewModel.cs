@@ -133,7 +133,7 @@ public partial class SettingsViewModel : ObservableObject
     ];
 
     [ObservableProperty]
-    public partial string VersionText { get; set; } = "2.0.4";
+    public partial string VersionText { get; set; } = "2.0.5";
 
     [ObservableProperty]
     public partial string ThemeLabel { get; set; } = "跟随系统";

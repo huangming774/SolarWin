@@ -12,6 +12,10 @@ public partial class NotificationsViewModel : ObservableObject
     private readonly IToastService _toast;
     private readonly MainViewModel _main;
     private readonly DysonFileImageLoader _imageLoader;
+    private readonly NavigationRefresh _refresh = new(TimeSpan.FromSeconds(30));
+    private int _lastBadge;
+
+    internal bool NeedsRefresh => _refresh.IsDue || _main.UnreadNotificationCount != _lastBadge;
 
     public NotificationsViewModel(
         ISolarApiClient api,
@@ -29,12 +33,13 @@ public partial class NotificationsViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmpty))]
-    [NotifyPropertyChangedFor(nameof(ShowContent))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageLoading))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageError))]
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
-    [NotifyPropertyChangedFor(nameof(ShowContent))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageError))]
     public partial string? ErrorMessage { get; set; }
 
     [ObservableProperty]
@@ -47,47 +52,51 @@ public partial class NotificationsViewModel : ObservableObject
 
     public bool IsEmpty => !IsBusy && !HasError && Items.Count == 0;
 
-    public bool ShowContent => !IsBusy && !HasError && Items.Count > 0;
+    public bool ShowFullPageLoading => IsBusy && Items.Count == 0;
+
+    public bool ShowFullPageError => !IsBusy && HasError && Items.Count == 0;
 
     [RelayCommand]
     private async Task LoadAsync()
     {
+        if (IsBusy) return;
         try
         {
             IsBusy = true;
             ErrorMessage = null;
-            Items.Clear();
-            OnPropertyChanged(nameof(IsEmpty));
-            OnPropertyChanged(nameof(ShowContent));
 
             var list = await _api.GetNotificationsAsync(offset: 0, take: 20).ConfigureAwait(true);
-            foreach (var n in list.OrderByDescending(x => x.CreatedAt))
-            {
-                Items.Add(new NotificationItemViewModel(n, _imageLoader));
-            }
+            var ordered = list.OrderByDescending(x => x.CreatedAt)
+                .Select(n => new NotificationItemViewModel(n, _imageLoader)).ToList();
+            ListReconciliation.Apply(Items, ordered, item => item.Id, (old, next) =>
+                old.Title == next.Title && old.Subtitle == next.Subtitle && old.Content == next.Content
+                && old.IsUnread == next.IsUnread && old.TimeText == next.TimeText && old.Topic == next.Topic
+                && old.AvatarUrl == next.AvatarUrl && old.Initials == next.Initials);
 
             UnreadCount = Items.Count(i => i.IsUnread);
             StatusText = $"共 {Items.Count} 条 · 未读 {UnreadCount}";
+            OnPropertyChanged(nameof(ShowFullPageLoading));
             await _main.RefreshNotificationBadgeAsync().ConfigureAwait(true);
+            _lastBadge = _main.UnreadNotificationCount;
+            _refresh.MarkLoaded();
         }
+        catch (OperationCanceledException) { }
         catch (SolarApiException ex)
         {
             ErrorMessage = ex.Message;
-            StatusText = "加载失败";
+            StatusText = Items.Count == 0 ? "加载失败" : "刷新失败，正在显示上次的通知";
             _toast.Error("通知加载失败");
         }
         finally
         {
             IsBusy = false;
-            OnPropertyChanged(nameof(IsEmpty));
-            OnPropertyChanged(nameof(ShowContent));
-            OnPropertyChanged(nameof(HasError));
         }
     }
 
     [RelayCommand]
     private async Task MarkAllReadAsync()
     {
+        if (IsBusy) return;
         try
         {
             IsBusy = true;
@@ -102,8 +111,10 @@ public partial class NotificationsViewModel : ObservableObject
             UnreadCount = 0;
             StatusText = $"共 {Items.Count} 条 · 未读 0";
             await _main.RefreshNotificationBadgeAsync().ConfigureAwait(true);
+            _lastBadge = _main.UnreadNotificationCount;
             _toast.Success("已全部标为已读");
         }
+        catch (OperationCanceledException) { }
         catch (SolarApiException ex)
         {
             ErrorMessage = ex.Message;
@@ -112,9 +123,6 @@ public partial class NotificationsViewModel : ObservableObject
         finally
         {
             IsBusy = false;
-            OnPropertyChanged(nameof(IsEmpty));
-            OnPropertyChanged(nameof(ShowContent));
-            OnPropertyChanged(nameof(HasError));
         }
     }
 }

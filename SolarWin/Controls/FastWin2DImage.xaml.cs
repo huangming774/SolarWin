@@ -1,26 +1,23 @@
 using System.Numerics;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Graphics.Canvas;
-using Microsoft.Graphics.Canvas.Geometry;
-using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using SolarWin.Helpers;
 using Windows.Foundation;
 
 namespace SolarWin.Controls;
 
 /// <summary>
-/// High-performance Win2D image control for <see cref="DysonFileImageLoader"/> GPU bitmaps.
+/// High-performance DirectComposition + Win2D image control for <see cref="DysonFileImageLoader"/> GPU bitmaps.
 /// <list type="bullet">
-/// <item>Draws via <see cref="CanvasControl"/> on the shared <see cref="CanvasDevice"/>.</item>
-/// <item>Acquires a <see cref="DysonFileImageLoader.CanvasBitmapLease"/> for <see cref="Source"/>.</item>
-/// <item>Releases the lease on Unloaded / off-viewport / Source clear so VRAM can be disposed.</item>
-/// <item>Optional gray placeholder + short fade-in when the bitmap arrives.</item>
+/// <item>Renders directly through a <see cref="SpriteVisual"/> + <see cref="CompositionSurfaceBrush"/> backed by a <see cref="CompositionDrawingSurface"/>.</item>
+/// <item>Allocates and blits surfaces off the UI thread via <see cref="ImageSurfaceCache"/> to keep 240Hz frames free of synchronous D2D flushes.</item>
+/// <item>Applies rounded corner clipping, stretch and fade-in purely on the DWM GPU compositor thread.</item>
+/// <item>Releases leases on Unloaded / far off-viewport / Source clear so VRAM can be reclaimed.</item>
 /// </list>
-/// Prefer this over legacy <c>Image</c> + <c>BitmapImage</c> on the posts pipeline.
 /// </summary>
 public sealed partial class FastWin2DImage : UserControl
 {
@@ -84,14 +81,26 @@ public sealed partial class FastWin2DImage : UserControl
         new PropertyMetadata(true));
 
     private readonly DysonFileImageLoader _loader;
+    private readonly ImageSurfaceCache _surfaces = ImageSurfaceCache.Current;
     private DysonFileImageLoader.CanvasBitmapLease? _lease;
+    private string? _activeSource;
+    private string? _activeFallbackSource;
+    private int _activeDecodeWidth;
     private CancellationTokenSource? _loadCancellation;
-    private Storyboard? _fadeStoryboard;
+    private Compositor? _compositor;
+    private SpriteVisual? _spriteVisual;
+    private CompositionSurfaceBrush? _surfaceBrush;
+    private CompositionRoundedRectangleGeometry? _clipGeometry;
+    private CompositionGeometricClip? _geometricClip;
+    private Vector2 _arrangedSize;
     private bool _isInEffectiveViewport = true;
     private bool _isLoaded;
-    private bool _hasBitmap;
     private double _naturalWidth;
     private double _naturalHeight;
+
+    // Keep leases alive slightly outside the viewport so rapid scrolling and bounce
+    // do not tear down and re-apply images on every 1px edge crossing.
+    private const double ViewportHysteresisMargin = 360.0;
 
     public FastWin2DImage()
     {
@@ -100,10 +109,9 @@ public sealed partial class FastWin2DImage : UserControl
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         EffectiveViewportChanged += OnEffectiveViewportChanged;
-        SizeChanged += OnSizeChanged;
-        // Reuse Control.CornerRadius (no shadowing DP) for rounded / circular clip.
         RegisterPropertyChangedCallback(CornerRadiusProperty, OnCornerRadiusChanged);
-        UpdatePlaceholderChrome();
+        UpdateCorners();
+        UpdatePlaceholder();
     }
 
     /// <summary>Image URL or drive file id / cache key resolved by <see cref="DysonFileImageLoader"/>.</summary>
@@ -140,7 +148,7 @@ public sealed partial class FastWin2DImage : UserControl
         set => SetValue(ShowPlaceholderProperty, value);
     }
 
-    /// <summary>Animate canvas opacity 0→1 when a new bitmap is ready.</summary>
+    /// <summary>Animate image opacity 0→1 when a new bitmap is ready.</summary>
     public bool EnableFadeIn
     {
         get => (bool)GetValue(EnableFadeInProperty);
@@ -167,40 +175,115 @@ public sealed partial class FastWin2DImage : UserControl
     }
 
     private static void OnImagePropertyChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
-        => ((FastWin2DImage)sender).RestartLoad();
+    {
+        var control = (FastWin2DImage)sender;
+        control.RestartLoad();
+    }
 
     private static void OnVisualPropertyChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
         var control = (FastWin2DImage)sender;
-        control.UpdatePlaceholderChrome();
-        if (control._isLoaded)
+        if (args.Property == StretchProperty)
         {
-            control.ImageCanvas.Invalidate();
+            if (control._surfaceBrush is { } brush)
+            {
+                brush.Stretch = MapStretch(control.Stretch);
+            }
+
+            control.InvalidateMeasure();
+        }
+        else
+        {
+            control.UpdatePlaceholder();
         }
     }
 
     private static void OnCornerRadiusChanged(DependencyObject sender, DependencyProperty property)
+        => ((FastWin2DImage)sender).UpdateCorners();
+
+    private void EnsureCompositionVisual()
     {
-        var control = (FastWin2DImage)sender;
-        control.UpdatePlaceholderChrome();
-        if (control._isLoaded)
+        if (_spriteVisual is not null && _surfaceBrush is not null && _compositor is not null)
         {
-            control.ImageCanvas.Invalidate();
+            return;
+        }
+
+        var hostVisual = ElementCompositionPreview.GetElementVisual(ImageHost);
+        var compositor = hostVisual.Compositor;
+        var brush = compositor.CreateSurfaceBrush();
+        brush.Stretch = MapStretch(Stretch);
+        brush.BitmapInterpolationMode = CompositionBitmapInterpolationMode.MagLinearMinLinearMipLinear;
+        brush.HorizontalAlignmentRatio = 0.5f;
+        brush.VerticalAlignmentRatio = 0.5f;
+
+        var sprite = compositor.CreateSpriteVisual();
+        sprite.RelativeSizeAdjustment = Vector2.One;
+        sprite.Brush = brush;
+
+        ElementCompositionPreview.SetElementChildVisual(ImageHost, sprite);
+
+        _compositor = compositor;
+        _surfaceBrush = brush;
+        _spriteVisual = sprite;
+        UpdateVisualClip();
+    }
+
+    private static CompositionStretch MapStretch(Stretch stretch) => stretch switch
+    {
+        Stretch.None => CompositionStretch.None,
+        Stretch.Fill => CompositionStretch.Fill,
+        Stretch.UniformToFill => CompositionStretch.UniformToFill,
+        _ => CompositionStretch.Uniform,
+    };
+
+    private void UpdateCorners()
+    {
+        Placeholder.CornerRadius = CornerRadius;
+        UpdateVisualClip();
+    }
+
+    private void UpdateVisualClip()
+    {
+        if (_spriteVisual is null || _compositor is null)
+        {
+            return;
+        }
+
+        var cr = CornerRadius;
+        var maxCorner = (float)Math.Max(
+            Math.Max(cr.TopLeft, cr.TopRight),
+            Math.Max(cr.BottomLeft, cr.BottomRight));
+
+        if (maxCorner <= 0f || _arrangedSize.X <= 0f || _arrangedSize.Y <= 0f)
+        {
+            if (_spriteVisual.Clip is not null)
+            {
+                _spriteVisual.Clip = null;
+            }
+
+            return;
+        }
+
+        var clampedRadius = MathF.Min(maxCorner, MathF.Min(_arrangedSize.X, _arrangedSize.Y) * 0.5f);
+        _clipGeometry ??= _compositor.CreateRoundedRectangleGeometry();
+        _clipGeometry.Size = _arrangedSize;
+        _clipGeometry.CornerRadius = new Vector2(clampedRadius, clampedRadius);
+
+        _geometricClip ??= _compositor.CreateGeometricClip(_clipGeometry);
+        if (!ReferenceEquals(_spriteVisual.Clip, _geometricClip))
+        {
+            _spriteVisual.Clip = _geometricClip;
         }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs args)
     {
-        if (_isLoaded)
-        {
-            return;
-        }
+        if (_isLoaded) return;
 
         _isLoaded = true;
-        ImageCanvas.Draw -= ImageCanvas_OnDraw;
-        ImageCanvas.Draw += ImageCanvas_OnDraw;
-        ImageCanvas.CustomDevice = _loader.Device;
+        EnsureCompositionVisual();
         _loader.GpuCacheInvalidated += OnGpuCacheInvalidated;
+        _surfaces.Invalidated += OnGpuCacheInvalidated;
         RestartLoad();
     }
 
@@ -208,12 +291,9 @@ public sealed partial class FastWin2DImage : UserControl
     {
         _isLoaded = false;
         _loader.GpuCacheInvalidated -= OnGpuCacheInvalidated;
-        ImageCanvas.Draw -= ImageCanvas_OnDraw;
-        ReleaseImage(resetPlaceholder: true);
+        _surfaces.Invalidated -= OnGpuCacheInvalidated;
+        ReleaseImage();
     }
-
-    private void OnSizeChanged(object sender, SizeChangedEventArgs args)
-        => UpdatePlaceholderChrome();
 
     private void OnEffectiveViewportChanged(FrameworkElement sender, EffectiveViewportChangedEventArgs args)
     {
@@ -229,9 +309,12 @@ public sealed partial class FastWin2DImage : UserControl
             return;
         }
 
-        // ListView recycle / scroll-off: EffectiveViewport becomes empty.
+        // ListView recycle / scroll-off: keep a small prefetch/hysteresis band around the
+        // viewport so scrolling 1px past the edge does not churn CompositionSurfaceBrush & Placeholder.
         var viewport = args.EffectiveViewport;
-        var visible = viewport.Width > 0 && viewport.Height > 0;
+        var visible = (viewport.Width > 0 && viewport.Height > 0)
+            || (Math.Abs(args.BringIntoViewDistanceY) <= ViewportHysteresisMargin
+                && Math.Abs(args.BringIntoViewDistanceX) <= ViewportHysteresisMargin);
         if (_isInEffectiveViewport == visible)
         {
             return;
@@ -244,50 +327,127 @@ public sealed partial class FastWin2DImage : UserControl
         }
         else
         {
-            // Drop GPU lease while recycled so LRU can dispose the CanvasBitmap.
-            ReleaseImage(resetPlaceholder: true);
+            // Drop GPU lease while far offscreen so LRU can dispose the CanvasBitmap.
+            ReleaseImage();
+            UpdatePlaceholder();
         }
     }
 
     private void OnGpuCacheInvalidated(object? sender, EventArgs args)
     {
-        void RebindAndRestart()
+        void Reload()
         {
-            if (!_isLoaded)
-            {
-                return;
-            }
-
-            ImageCanvas.CustomDevice = _loader.Device;
-            ImageCanvas.Invalidate();
+            if (!_isLoaded) return;
+            ReleaseImage();
             RestartLoad();
         }
 
-        if (DispatcherQueue.HasThreadAccess)
-        {
-            RebindAndRestart();
-        }
-        else
-        {
-            DispatcherQueue.TryEnqueue(RebindAndRestart);
-        }
+        if (DispatcherQueue.HasThreadAccess) Reload();
+        else DispatcherQueue.TryEnqueue(Reload);
     }
 
     private void RestartLoad()
     {
-        ReleaseImage(resetPlaceholder: true);
-        if (!_isLoaded
-            || !_isInEffectiveViewport
-            || string.IsNullOrWhiteSpace(Source)
-            || DecodeWidth <= 0)
+        var source = Source;
+        var fallbackSource = FallbackSource;
+        var width = DecodeWidth;
+
+        if (!_isLoaded || !_isInEffectiveViewport || string.IsNullOrWhiteSpace(source) || width <= 0)
         {
-            IsLoading = false;
+            ReleaseImage();
+            if (string.IsNullOrWhiteSpace(source)) SetNaturalSize(0, 0);
+            UpdatePlaceholder();
             return;
         }
 
+        // Already displaying this exact GPU bitmap lease — avoid tearing down & re-binding visual surface.
+        if (_lease is not null
+            && string.Equals(_activeSource, source, StringComparison.Ordinal)
+            && string.Equals(_activeFallbackSource, fallbackSource, StringComparison.Ordinal)
+            && _activeDecodeWidth == width)
+        {
+            return;
+        }
+
+        // Cancel any obsolete in-flight async request without clearing the currently displayed bitmap yet.
+        CancelInFlightLoad();
+        EnsureCompositionVisual();
+
+        // Fast path: both CanvasBitmap and CompositionDrawingSurface are already cached.
+        // Swap the brush surface synchronously on the UI thread in <0.01ms with zero D2D flush.
+        if (_loader.TryAcquireCached(source, width, out var cached) && cached is not null)
+        {
+            if (cached.TryGetBitmap(out var cachedBitmap)
+                && cachedBitmap is not null
+                && _surfaces.TryGetCached(cachedBitmap, out var cachedSurface)
+                && cachedSurface is not null)
+            {
+                ApplySurface(cached, cachedSurface, cachedBitmap.SizeInPixels, source, fallbackSource, width, animate: false);
+                return;
+            }
+
+            // Bitmap is cached but CompositionDrawingSurface is not built yet — blit off-thread.
+            _loadCancellation = new CancellationTokenSource();
+            _ = PrepareSurfaceAndApplyAsync(cached, source, fallbackSource, width, animate: false, _loadCancellation);
+            return;
+        }
+
+        // Cache miss: release previous recycled image and show placeholder while decoding & blitting off-thread.
+        ReleaseImage();
+        SetNaturalSize(0, 0);
+        UpdatePlaceholder();
         IsLoading = true;
         _loadCancellation = new CancellationTokenSource();
-        _ = LoadAsync(Source, FallbackSource, DecodeWidth, _loadCancellation);
+        _ = LoadAsync(source, fallbackSource, width, _loadCancellation);
+    }
+
+    private async Task PrepareSurfaceAndApplyAsync(
+        DysonFileImageLoader.CanvasBitmapLease lease,
+        string source,
+        string? fallbackSource,
+        int decodeWidth,
+        bool animate,
+        CancellationTokenSource request)
+    {
+        var applied = false;
+        try
+        {
+            if (_compositor is null || !lease.TryGetBitmap(out var bitmap) || bitmap is null)
+            {
+                return;
+            }
+
+            var surface = await _surfaces.GetOrCreateAsync(bitmap, _compositor, request.Token).ConfigureAwait(true);
+            if (!CanApply(request, source, fallbackSource, decodeWidth))
+            {
+                return;
+            }
+
+            applied = true;
+            ApplySurface(lease, surface, bitmap.SizeInPixels, source, fallbackSource, decodeWidth, animate);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            HandleSurfaceError(ex);
+        }
+        finally
+        {
+            if (!applied)
+            {
+                lease.Dispose();
+            }
+
+            if (ReferenceEquals(_loadCancellation, request))
+            {
+                _loadCancellation = null;
+                IsLoading = false;
+            }
+
+            request.Dispose();
+        }
     }
 
     private async Task LoadAsync(
@@ -296,22 +456,11 @@ public sealed partial class FastWin2DImage : UserControl
         int decodeWidth,
         CancellationTokenSource request)
     {
+        DysonFileImageLoader.CanvasBitmapLease? lease = null;
+        var applied = false;
         try
         {
-            // Fast path: already in GPU LRU — acquire lease without network.
-            if (_loader.TryAcquireCached(source, decodeWidth, out var cached) && cached is not null)
-            {
-                if (!CanApply(request, source, fallbackSource, decodeWidth))
-                {
-                    cached.Dispose();
-                    return;
-                }
-
-                ApplyLease(cached, animate: false);
-                return;
-            }
-
-            var lease = await _loader.LoadImageAsync(source, decodeWidth, request.Token).ConfigureAwait(true);
+            lease = await _loader.LoadImageAsync(source, decodeWidth, request.Token).ConfigureAwait(true);
             if (lease is null
                 && !string.IsNullOrWhiteSpace(fallbackSource)
                 && !string.Equals(source, fallbackSource, StringComparison.OrdinalIgnoreCase))
@@ -324,32 +473,44 @@ public sealed partial class FastWin2DImage : UserControl
                 }
             }
 
-            if (lease is null)
+            if (lease is null || !CanApply(request, source, fallbackSource, decodeWidth))
             {
-                if (ReferenceEquals(_loadCancellation, request))
-                {
-                    IsLoading = false;
-                }
-
                 return;
             }
 
+            EnsureCompositionVisual();
+            if (_compositor is null || !lease.TryGetBitmap(out var bitmap) || bitmap is null)
+            {
+                return;
+            }
+
+            var surface = await _surfaces.GetOrCreateAsync(bitmap, _compositor, request.Token).ConfigureAwait(true);
             if (!CanApply(request, source, fallbackSource, decodeWidth))
             {
-                lease.Dispose();
                 return;
             }
 
-            ApplyLease(lease, animate: EnableFadeIn);
+            applied = true;
+            ApplySurface(lease, surface, bitmap.SizeInPixels, source, fallbackSource, decodeWidth, animate: EnableFadeIn);
         }
         catch (OperationCanceledException)
         {
         }
+        catch (Exception ex)
+        {
+            HandleSurfaceError(ex);
+        }
         finally
         {
+            if (!applied)
+            {
+                lease?.Dispose();
+            }
+
             if (ReferenceEquals(_loadCancellation, request))
             {
                 _loadCancellation = null;
+                IsLoading = false;
             }
 
             request.Dispose();
@@ -369,106 +530,133 @@ public sealed partial class FastWin2DImage : UserControl
            && _isLoaded
            && _isInEffectiveViewport;
 
-    private void ApplyLease(DysonFileImageLoader.CanvasBitmapLease lease, bool animate)
+    private void ApplySurface(
+        DysonFileImageLoader.CanvasBitmapLease lease,
+        CompositionDrawingSurface surface,
+        Windows.Graphics.Imaging.BitmapSize pixels,
+        string sourceKey,
+        string? fallbackKey,
+        int decodeWidth,
+        bool animate)
     {
-        _lease = lease;
-        _hasBitmap = lease.TryGetBitmap(out var bitmap) && bitmap is not null;
-        if (_hasBitmap && bitmap is not null)
+        DysonFileImageLoader.CanvasBitmapLease? previousLease = null;
+        try
         {
-            _naturalWidth = bitmap.SizeInPixels.Width;
-            _naturalHeight = bitmap.SizeInPixels.Height;
-            InvalidateMeasure();
-        }
+            EnsureCompositionVisual();
+            if (_spriteVisual is null || _surfaceBrush is null)
+            {
+                return;
+            }
 
-        IsLoading = false;
-        UpdatePlaceholderChrome();
-        if (_isLoaded)
-        {
-            ImageCanvas.Invalidate();
-        }
+            if (!animate)
+            {
+                _spriteVisual.StopAnimation(nameof(_spriteVisual.Opacity));
+                _spriteVisual.Opacity = 1f;
+            }
 
-        if (animate)
-        {
-            StartFadeIn();
+            // Swap CompositionDrawingSurface atomically before releasing previous lease.
+            _surfaceBrush.Surface = surface;
+            previousLease = _lease;
+            _lease = lease;
+            _activeSource = sourceKey;
+            _activeFallbackSource = fallbackKey;
+            _activeDecodeWidth = decodeWidth;
+            SetNaturalSize(pixels.Width, pixels.Height);
+            if (animate && FadeInDuration > TimeSpan.Zero)
+            {
+                StartFadeIn();
+            }
+            else
+            {
+                _spriteVisual.Opacity = 1f;
+            }
         }
-        else
+        catch (Exception ex)
         {
-            StopFade();
-            ImageCanvas.Opacity = _hasBitmap ? 1 : 0;
+            HandleSurfaceError(ex);
+        }
+        finally
+        {
+            previousLease?.Dispose();
+            if (!ReferenceEquals(_lease, lease)) lease.Dispose();
+            UpdatePlaceholder();
         }
     }
 
-    private void ReleaseImage(bool resetPlaceholder)
+    private void HandleSurfaceError(Exception ex)
+    {
+        // Surface allocation can fail during a display/device change. Let the
+        // existing device recovery path recreate the textures and rebind rows.
+        System.Diagnostics.Debug.WriteLine($"[Win2D] Composition image surface unavailable: {ex.Message}");
+        var device = _loader.Device;
+        if (device.IsDeviceLost()) device.RaiseDeviceLost();
+    }
+
+    private void SetNaturalSize(double width, double height)
+    {
+        if (width == _naturalWidth && height == _naturalHeight) return;
+        _naturalWidth = width;
+        _naturalHeight = height;
+        if (double.IsNaN(Width) || double.IsNaN(Height)) InvalidateMeasure();
+    }
+
+    private void CancelInFlightLoad()
     {
         var cancellation = Interlocked.Exchange(ref _loadCancellation, null);
         if (cancellation is not null)
         {
             cancellation.Cancel();
-        }
-
-        Interlocked.Exchange(ref _lease, null)?.Dispose();
-        _hasBitmap = false;
-        _naturalWidth = 0;
-        _naturalHeight = 0;
-        IsLoading = false;
-        StopFade();
-        if (_isLoaded)
-        {
-            ImageCanvas.Opacity = 0;
-        }
-        if (resetPlaceholder)
-        {
-            UpdatePlaceholderChrome();
-        }
-
-        InvalidateMeasure();
-        if (_isLoaded)
-        {
-            ImageCanvas.Invalidate();
+            IsLoading = false;
         }
     }
 
-    private void UpdatePlaceholderChrome()
+    private void ReleaseImage()
     {
-        Placeholder.CornerRadius = CornerRadius;
-        var show = ShowPlaceholder
-                   && !_hasBitmap
-                   && !string.IsNullOrWhiteSpace(Source);
-        Placeholder.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        CancelInFlightLoad();
+
+        if (_lease is null) return;
+        if (_spriteVisual is not null)
+        {
+            _spriteVisual.StopAnimation(nameof(_spriteVisual.Opacity));
+            _spriteVisual.Opacity = 1f;
+        }
+
+        if (_surfaceBrush is not null)
+        {
+            _surfaceBrush.Surface = null;
+        }
+
+        _lease.Dispose();
+        _lease = null;
+        _activeSource = null;
+        _activeFallbackSource = null;
+        _activeDecodeWidth = 0;
+        // Keep the aspect ratio until the source changes. Scrolling a row out of
+        // view or switching tabs must not resize it back to its placeholder.
+    }
+
+    private void UpdatePlaceholder()
+    {
+        var show = ShowPlaceholder && _lease is null && !string.IsNullOrWhiteSpace(Source);
+        var target = show ? Visibility.Visible : Visibility.Collapsed;
+        if (Placeholder.Visibility != target)
+        {
+            Placeholder.Visibility = target;
+        }
     }
 
     private void StartFadeIn()
     {
-        StopFade();
-        ImageCanvas.Opacity = 0;
-        var duration = FadeInDuration <= TimeSpan.Zero
-            ? TimeSpan.FromMilliseconds(1)
-            : FadeInDuration;
-        var animation = new DoubleAnimation
-        {
-            From = 0,
-            To = 1,
-            Duration = new Duration(duration),
-            EnableDependentAnimation = true,
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
-        };
-        Storyboard.SetTarget(animation, ImageCanvas);
-        Storyboard.SetTargetProperty(animation, "Opacity");
-        _fadeStoryboard = new Storyboard();
-        _fadeStoryboard.Children.Add(animation);
-        _fadeStoryboard.Begin();
-    }
-
-    private void StopFade()
-    {
-        if (_fadeStoryboard is null)
+        if (_spriteVisual is null || _compositor is null)
         {
             return;
         }
 
-        _fadeStoryboard.Stop();
-        _fadeStoryboard.Children.Clear();
-        _fadeStoryboard = null;
+        var fade = _compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(0f, 0f);
+        fade.InsertKeyFrame(1f, 1f);
+        fade.Duration = FadeInDuration;
+        _spriteVisual.StartAnimation(nameof(_spriteVisual.Opacity), fade);
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -589,117 +777,14 @@ public sealed partial class FastWin2DImage : UserControl
     protected override Size ArrangeOverride(Size finalSize)
     {
         RootGrid.Arrange(new Rect(0, 0, finalSize.Width, finalSize.Height));
+
+        var newSize = new Vector2((float)finalSize.Width, (float)finalSize.Height);
+        if (newSize != _arrangedSize)
+        {
+            _arrangedSize = newSize;
+            UpdateVisualClip();
+        }
+
         return finalSize;
-    }
-
-    private void ImageCanvas_OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
-    {
-        var lease = _lease;
-        if (lease is null || !lease.TryGetBitmap(out var bitmap) || bitmap is null)
-        {
-            return;
-        }
-
-        var destination = CalculateDestinationRect(
-            bitmap.SizeInPixels.Width,
-            bitmap.SizeInPixels.Height,
-            sender.ActualWidth,
-            sender.ActualHeight,
-            Stretch);
-        if (destination.Width <= 0 || destination.Height <= 0)
-        {
-            return;
-        }
-
-        var clip = TryCreateClipGeometry(sender, CornerRadius);
-        if (clip is not null)
-        {
-            using (clip)
-            using (args.DrawingSession.CreateLayer(1f, clip))
-            {
-                args.DrawingSession.DrawImage(bitmap, destination);
-            }
-
-            return;
-        }
-
-        args.DrawingSession.DrawImage(bitmap, destination);
-    }
-
-    private static CanvasGeometry? TryCreateClipGeometry(CanvasControl sender, CornerRadius radius)
-    {
-        var w = (float)sender.ActualWidth;
-        var h = (float)sender.ActualHeight;
-        if (w <= 0 || h <= 0)
-        {
-            return null;
-        }
-
-        var tl = (float)Math.Max(0, radius.TopLeft);
-        var tr = (float)Math.Max(0, radius.TopRight);
-        var br = (float)Math.Max(0, radius.BottomRight);
-        var bl = (float)Math.Max(0, radius.BottomLeft);
-        if (tl <= 0 && tr <= 0 && br <= 0 && bl <= 0)
-        {
-            return null;
-        }
-
-        // Uniform circular avatar: all corners ≈ half of the smaller side.
-        var halfMin = Math.Min(w, h) / 2f;
-        if (Math.Abs(tl - tr) < 0.5f
-            && Math.Abs(tr - br) < 0.5f
-            && Math.Abs(br - bl) < 0.5f
-            && tl >= halfMin - 0.5f)
-        {
-            var center = new Vector2(w / 2f, h / 2f);
-            return CanvasGeometry.CreateCircle(sender.Device, center, halfMin);
-        }
-
-        var maxR = halfMin;
-        tl = Math.Min(tl, maxR);
-        tr = Math.Min(tr, maxR);
-        br = Math.Min(br, maxR);
-        bl = Math.Min(bl, maxR);
-
-        // Rounded rectangle path (independent corner radii approximated with a uniform radius
-        // when corners differ slightly; use average for CreateRoundedRectangle).
-        var uniform = (tl + tr + br + bl) / 4f;
-        return CanvasGeometry.CreateRoundedRectangle(sender.Device, 0, 0, w, h, uniform, uniform);
-    }
-
-    internal static Rect CalculateDestinationRect(
-        double sourceWidth,
-        double sourceHeight,
-        double targetWidth,
-        double targetHeight,
-        Stretch stretch)
-    {
-        if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 || targetHeight <= 0)
-        {
-            return Rect.Empty;
-        }
-
-        if (stretch == Stretch.Fill)
-        {
-            return new Rect(0, 0, targetWidth, targetHeight);
-        }
-
-        if (stretch == Stretch.None)
-        {
-            return new Rect(
-                (targetWidth - sourceWidth) / 2,
-                (targetHeight - sourceHeight) / 2,
-                sourceWidth,
-                sourceHeight);
-        }
-
-        var scaleX = targetWidth / sourceWidth;
-        var scaleY = targetHeight / sourceHeight;
-        var scale = stretch == Stretch.UniformToFill
-            ? Math.Max(scaleX, scaleY)
-            : Math.Min(scaleX, scaleY);
-        var width = sourceWidth * scale;
-        var height = sourceHeight * scale;
-        return new Rect((targetWidth - width) / 2, (targetHeight - height) / 2, width, height);
     }
 }

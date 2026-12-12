@@ -17,17 +17,23 @@ public sealed partial class ProfilePage : Page
 
     public ProfilePage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<ProfileViewModel>();
         InitializeComponent();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
         ViewModel.LoggedOut += OnLoggedOut;
         ViewModel.EditProfileRequested += OnEditProfileRequested;
-        Unloaded += OnUnloaded;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (ViewModel.LoadCommand.CanExecute(null))
+        if (ViewModel.RefreshOnEntry.IsDue && !ViewModel.IsBusy && ViewModel.LoadCommand.CanExecute(null))
         {
             ViewModel.LoadCommand.Execute(null);
         }
@@ -37,7 +43,6 @@ public sealed partial class ProfilePage : Page
     {
         ViewModel.LoggedOut -= OnLoggedOut;
         ViewModel.EditProfileRequested -= OnEditProfileRequested;
-        Unloaded -= OnUnloaded;
     }
 
     private void EditProfile_OnClick(object sender, RoutedEventArgs e)

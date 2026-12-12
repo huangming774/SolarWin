@@ -207,7 +207,19 @@
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
                                                     <Grid Width="34" Height="34">
-                                                        <PersonPicture Width="34" Height="34" Initials="{x:Bind Initials}" />
+                                                        <Border
+                                                            Width="34"
+                                                            Height="34"
+                                                            Background="{ThemeResource AccentFillColorSecondaryBrush}"
+                                                            CornerRadius="17">
+                                                            <TextBlock
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="13"
+                                                                FontWeight="SemiBold"
+                                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                                Text="{x:Bind Initials}" />
+                                                        </Border>
                                                         <controls:FastWin2DImage
                                                             Width="34"
                                                             Height="34"
@@ -479,7 +491,19 @@
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <PersonPicture Width="36" Height="36" Initials="{x:Bind Initials}" />
+                                                    <Border
+                                                        Width="36"
+                                                        Height="36"
+                                                        Background="{ThemeResource AccentFillColorSecondaryBrush}"
+                                                        CornerRadius="18">
+                                                        <TextBlock
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center"
+                                                            FontSize="13"
+                                                            FontWeight="SemiBold"
+                                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                            Text="{x:Bind Initials}" />
+                                                    </Border>
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                                         <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" />
@@ -588,7 +612,19 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <PersonPicture Width="36" Height="36" Initials="{x:Bind Initials}" />
+                                                <Border
+                                                        Width="36"
+                                                        Height="36"
+                                                        Background="{ThemeResource AccentFillColorSecondaryBrush}"
+                                                        CornerRadius="18">
+                                                        <TextBlock
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center"
+                                                            FontSize="13"
+                                                            FontWeight="SemiBold"
+                                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                            Text="{x:Bind Initials}" />
+                                                    </Border>
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                                     <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" />
@@ -1098,7 +1134,19 @@
                                                     <StackPanel Spacing="5">
                                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                                             <Grid Width="26" Height="26">
-                                                                <PersonPicture Width="26" Height="26" Initials="{x:Bind Initials}" />
+                                                                <Border
+                                                                    Width="26"
+                                                                    Height="26"
+                                                                    Background="{ThemeResource AccentFillColorSecondaryBrush}"
+                                                                    CornerRadius="13">
+                                                                    <TextBlock
+                                                                        HorizontalAlignment="Center"
+                                                                        VerticalAlignment="Center"
+                                                                        FontSize="11"
+                                                                        FontWeight="SemiBold"
+                                                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                                        Text="{x:Bind Initials}" />
+                                                                </Border>
                                                                 <controls:FastWin2DImage
                                                                     Width="26"
                                                                     Height="26"
@@ -1231,7 +1279,19 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <PersonPicture Width="34" Height="34" Initials="{x:Bind Initials}" />
+                                                <Border
+                                                            Width="34"
+                                                            Height="34"
+                                                            Background="{ThemeResource AccentFillColorSecondaryBrush}"
+                                                            CornerRadius="17">
+                                                            <TextBlock
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="13"
+                                                                FontWeight="SemiBold"
+                                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                                Text="{x:Bind Initials}" />
+                                                        </Border>
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                                     <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" />

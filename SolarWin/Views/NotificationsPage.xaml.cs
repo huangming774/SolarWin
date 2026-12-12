@@ -11,6 +11,7 @@ public sealed partial class NotificationsPage : Page
 
     public NotificationsPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<NotificationsViewModel>();
         InitializeComponent();
     }
@@ -18,7 +19,7 @@ public sealed partial class NotificationsPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (ViewModel.LoadCommand.CanExecute(null))
+        if (ViewModel.NeedsRefresh && !ViewModel.IsBusy && ViewModel.LoadCommand.CanExecute(null))
         {
             ViewModel.LoadCommand.Execute(null);
         }

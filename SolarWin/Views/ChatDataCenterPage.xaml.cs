@@ -15,6 +15,7 @@ public sealed partial class ChatDataCenterPage : Page
 
     public ChatDataCenterPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<ChatDataCenterViewModel>();
         InitializeComponent();
         Loaded += Page_OnLoaded;
@@ -32,12 +33,6 @@ public sealed partial class ChatDataCenterPage : Page
         };
     }
 
-    protected override void OnNavigatedFrom(NavigationEventArgs e)
-    {
-        ViewModel.Close();
-        base.OnNavigatedFrom(e);
-    }
-
     private async void Page_OnLoaded(object sender, RoutedEventArgs e)
     {
         try
@@ -47,7 +42,8 @@ public sealed partial class ChatDataCenterPage : Page
                 await ViewModel.InitializeCommand.ExecuteAsync(null);
             }
 
-            if (_requestedConversationId is { } requested)
+            if (IsLoaded && _requestedConversationId is { } requested
+                && !string.Equals(ViewModel.SelectedConversation?.Id, requested, StringComparison.OrdinalIgnoreCase))
             {
                 ViewModel.SelectedConversation = ViewModel.Conversations.FirstOrDefault(
                     item => string.Equals(item.Id, requested, StringComparison.OrdinalIgnoreCase));
@@ -65,7 +61,10 @@ public sealed partial class ChatDataCenterPage : Page
     }
 
     private void Page_OnUnloaded(object sender, RoutedEventArgs e)
-        => ViewModel.Close();
+    {
+        if (Frame is { IsLoaded: true }) ViewModel.SuspendLayout();
+        else ViewModel.Close();
+    }
 
     private async void WordCloud_OnRelayoutRequested(object? sender, WordCloudSizeChangedEventArgs e)
     {

@@ -25,6 +25,7 @@ public partial class ChatViewModel : ObservableObject
     private readonly IChatDataCache _cache;
     private readonly IRoomLocalStore _roomStore;
     private readonly DysonFileImageLoader _imageLoader;
+    private readonly NavigationRefresh _emptyRoomsRefresh = new(TimeSpan.FromSeconds(30));
 
     private long _roomsSyncTimestamp;
     private bool _avatarsLoaded;
@@ -64,6 +65,7 @@ public partial class ChatViewModel : ObservableObject
         BindCacheToAccount();
         if (!_authService.IsAuthenticated)
         {
+            _emptyRoomsRefresh.Invalidate();
             ++_loadGeneration;
             _wsRefreshCts?.Cancel();
             _messageSearchCts?.Cancel();
@@ -374,7 +376,8 @@ public partial class ChatViewModel : ObservableObject
         }
 
         _messageNotifier.Start();
-        _ = ConnectWsAsync();
+        if (_ws.State is ChatWsConnectionState.Disconnected or ChatWsConnectionState.Error)
+            _ = ConnectWsAsync();
     }
 
     private async Task ConnectWsAsync()
@@ -460,6 +463,9 @@ public partial class ChatViewModel : ObservableObject
         var session = _authSession.Version;
         EnsureRealtimeStarted();
         BindCacheToAccount();
+
+        // A successful empty response has no room rows to restore from memory or disk.
+        if (!_emptyRoomsRefresh.IsDue && !HasCache) return;
 
         // Project L1 / SQLite → UI before network (fully async; no sync-over-async).
         await ApplyRoomsFromCacheIfEmptyAsync().ConfigureAwait(true);
@@ -721,6 +727,11 @@ public partial class ChatViewModel : ObservableObject
             if (!IsCurrent()) return;
             await ApplyRoomsSyncAsync(gen, syncTask, unreadRevision).ConfigureAwait(true);
             if (!IsCurrent()) return;
+
+            if (roomsFromServer && rooms.Count == 0 && Rooms.Count == 0)
+                _emptyRoomsRefresh.MarkLoaded();
+            else
+                _emptyRoomsRefresh.Invalidate();
 
             RefreshStatusText();
             if (Rooms.Count > 0

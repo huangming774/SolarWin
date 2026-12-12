@@ -155,7 +155,12 @@
                 <TextBlock Text="{x:Bind ViewModel.WelcomeText, Mode=OneWay}" FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-                <ProgressRing Width="20" Height="20" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
+                <ProgressRing
+                    x:Name="HomeBusyRing"
+                    x:Load="{x:Bind ViewModel.IsBusy, Mode=OneWay}"
+                    Width="20"
+                    Height="20"
+                    IsActive="True" />
                 <Button Style="{StaticResource DashboardIconButtonStyle}" Command="{x:Bind ViewModel.LoadCommand}" ToolTipService.ToolTip="刷新首页" AutomationProperties.Name="刷新首页">
                     <FontIcon Glyph="&#xE72C;" FontSize="16" />
                 </Button>

@@ -2,7 +2,6 @@ using System.Collections.ObjectModel;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using SolarWin.Models;
 
 namespace SolarWin.Services;
@@ -38,7 +37,7 @@ public interface IRealtimeCallService : IAsyncDisposable
     /// <summary>Remote + local video tiles (multi-party). UI binds to collection changes.</summary>
     ObservableCollection<CallVideoTile> VideoTiles { get; }
 
-    WriteableBitmap? LocalVideo { get; }
+    ImageSource? LocalVideo { get; }
 
     /// <summary>Focused remote tile (or first remote).</summary>
     ImageSource? FocusedRemoteVideo { get; }

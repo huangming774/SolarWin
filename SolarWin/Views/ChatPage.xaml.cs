@@ -10,14 +10,18 @@ namespace SolarWin.Views;
 public sealed partial class ChatPage : Page
 {
     private bool? _userShowGroupsOverride;
+    private bool? _lastCompact;
+    private bool? _lastNarrow;
+    private bool? _lastShowGroups;
 
     public ChatViewModel ViewModel { get; }
 
     public ChatPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<ChatViewModel>();
         InitializeComponent();
-        ViewModel.RoomSelected += OnRoomSelected;
+        Loaded += OnPageLoaded;
         SizeChanged += OnPageSizeChanged;
         Unloaded += OnPageUnloaded;
     }
@@ -36,11 +40,12 @@ public sealed partial class ChatPage : Page
     private void OnPageSizeChanged(object sender, SizeChangedEventArgs args)
         => UpdateResponsiveLayout(args.NewSize.Width);
 
+    private void OnPageLoaded(object sender, RoutedEventArgs args)
+        => ViewModel.RoomSelected += OnRoomSelected;
+
     private void OnPageUnloaded(object sender, RoutedEventArgs args)
     {
         ViewModel.RoomSelected -= OnRoomSelected;
-        SizeChanged -= OnPageSizeChanged;
-        Unloaded -= OnPageUnloaded;
     }
 
     private void UpdateResponsiveLayout(double width)
@@ -51,8 +56,17 @@ public sealed partial class ChatPage : Page
         }
 
         var compact = width < 820;
+        var narrow = width < 640;
         var showGroups = _userShowGroupsOverride ?? !compact;
-        LayoutRoot.Padding = width < 640 ? new Thickness(12, 12, 12, 10) : new Thickness(20, 16, 20, 14);
+        if (_lastCompact == compact && _lastNarrow == narrow && _lastShowGroups == showGroups)
+        {
+            return;
+        }
+
+        _lastCompact = compact;
+        _lastNarrow = narrow;
+        _lastShowGroups = showGroups;
+        LayoutRoot.Padding = narrow ? new Thickness(12, 12, 12, 10) : new Thickness(20, 16, 20, 14);
         LayoutRoot.ColumnSpacing = showGroups ? 14 : 0;
         GroupRailBorder.Visibility = showGroups ? Visibility.Visible : Visibility.Collapsed;
         GroupRailColumn.Width = showGroups ? new GridLength(compact ? 210 : 248) : new GridLength(0);

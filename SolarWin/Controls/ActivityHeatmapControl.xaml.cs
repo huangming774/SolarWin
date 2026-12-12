@@ -1,32 +1,73 @@
 using System.Collections.Specialized;
 using System.Windows.Input;
+using Microsoft.Graphics.Canvas.Text;
+using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using SolarWin.Converters;
+using Microsoft.UI.Xaml.Input;
 using SolarWin.Models.Analytics;
+using Windows.Foundation;
+using Windows.UI;
 
 namespace SolarWin.Controls;
 
+/// <summary>
+/// Single-layer Win2D GPU activity heatmap (7×24). Replaces ~200 XAML Button/TextBlock
+/// elements with one Direct2D draw pass and O(1) pointer coordinate hit-testing.
+/// </summary>
 public sealed partial class ActivityHeatmapControl : UserControl
 {
-    private readonly HeatLevelToBrushConverter _brushConverter = new();
+    private const float LabelColumnWidth = 66f;
+    private const float HeaderRowHeight = 24f;
+    private const float CellPitchX = 33f;
+    private const float CellPitchY = 35f;
+    private const float CellSize = 28f;
+    private const float CellMargin = 2f;
+    private const float CellCornerRadius = 5f;
+
+    private static readonly string[] DayLabels =
+        ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"];
+
+    private static readonly string[] HourLabels =
+        Enumerable.Range(0, 24).Select(static h => h.ToString("00")).ToArray();
+
+    private readonly ActivityHeatmapCell[,] _cells = new ActivityHeatmapCell[7, 24];
+    private readonly CanvasTextFormat _hourTextFormat = new()
+    {
+        FontSize = 11f,
+        HorizontalAlignment = CanvasHorizontalAlignment.Center,
+        VerticalAlignment = CanvasVerticalAlignment.Center,
+    };
+
+    private readonly CanvasTextFormat _dayTextFormat = new()
+    {
+        FontSize = 12f,
+        HorizontalAlignment = CanvasHorizontalAlignment.Left,
+        VerticalAlignment = CanvasVerticalAlignment.Center,
+    };
+
     private INotifyCollectionChanged? _observableItems;
     private bool _isLoaded;
+    private int _hoverDay = -1;
+    private int _hoverHour = -1;
 
     public ActivityHeatmapControl()
     {
         InitializeComponent();
-        ActualThemeChanged += (_, _) => BuildGrid();
+        InitializeEmptyCells();
+
+        ActualThemeChanged += (_, _) => HeatmapCanvas?.Invalidate();
         Loaded += (_, _) =>
         {
             _isLoaded = true;
             AttachCollection(ItemsSource);
+            RebuildData();
         };
         Unloaded += (_, _) =>
         {
             _isLoaded = false;
             DetachCollection();
+            ClearHover();
         };
     }
 
@@ -58,15 +99,12 @@ public sealed partial class ActivityHeatmapControl : UserControl
     {
         var control = (ActivityHeatmapControl)d;
         control.DetachCollection();
-        // Only subscribe while the control is in the visual tree. A subscription made
-        // while detached would survive to the next Unloaded that never fires, letting a
-        // long-lived view-model collection root this control (and its ~200 buttons).
         if (control._isLoaded)
         {
             control.AttachCollection(e.NewValue as IEnumerable<ActivityHeatmapCell>);
         }
 
-        control.BuildGrid();
+        control.RebuildData();
     }
 
     private void AttachCollection(IEnumerable<ActivityHeatmapCell>? items)
@@ -80,7 +118,7 @@ public sealed partial class ActivityHeatmapControl : UserControl
     }
 
     private void Items_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-        => BuildGrid();
+        => RebuildData();
 
     private void DetachCollection()
     {
@@ -91,84 +129,199 @@ public sealed partial class ActivityHeatmapControl : UserControl
         }
     }
 
-    private void BuildGrid()
+    private void InitializeEmptyCells()
     {
-        if (HeatmapGrid is null) return;
-        HeatmapGrid.Children.Clear();
-        HeatmapGrid.RowDefinitions.Clear();
-        HeatmapGrid.ColumnDefinitions.Clear();
-        HeatmapGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(66) });
-        for (var hour = 0; hour < 24; hour++)
-        {
-            HeatmapGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(33) });
-        }
-        HeatmapGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         for (var day = 0; day < 7; day++)
         {
-            HeatmapGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(35) });
-        }
-
-        for (var hour = 0; hour < 24; hour++)
-        {
-            var label = new TextBlock
-            {
-                Text = hour.ToString("00"),
-                FontSize = 11,
-                Opacity = 0.58,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 5),
-            };
-            Grid.SetColumn(label, hour + 1);
-            HeatmapGrid.Children.Add(label);
-        }
-
-        var cells = ItemsSource?.ToDictionary(static x => (x.DayOfWeekIndex, x.Hour)) ?? [];
-        var hasData = false;
-        for (var day = 0; day < 7; day++)
-        {
-            var dayLabel = new TextBlock
-            {
-                Text = DayLabels[day],
-                FontSize = 12,
-                Opacity = 0.72,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            Grid.SetRow(dayLabel, day + 1);
-            HeatmapGrid.Children.Add(dayLabel);
-
             for (var hour = 0; hour < 24; hour++)
             {
-                var cell = cells.TryGetValue((day, hour), out var existing)
-                    ? existing
-                    : new ActivityHeatmapCell { DayOfWeekIndex = day, DayLabel = DayLabels[day], Hour = hour };
-                hasData |= cell.MessageCount > 0;
-                var button = new Button
+                _cells[day, hour] = new ActivityHeatmapCell
                 {
-                    Width = 28,
-                    Height = 28,
-                    Padding = new Thickness(0),
-                    Margin = new Thickness(2),
-                    CornerRadius = new CornerRadius(5),
-                    BorderThickness = new Thickness(0),
-                    Background = (Microsoft.UI.Xaml.Media.Brush)_brushConverter.Convert(
-                        cell.Intensity,
-                        typeof(Microsoft.UI.Xaml.Media.Brush),
-                        ActualTheme,
-                        string.Empty),
-                    Command = CellClickCommand,
-                    CommandParameter = cell,
+                    DayOfWeekIndex = day,
+                    DayLabel = DayLabels[day],
+                    Hour = hour,
                 };
-                ToolTipService.SetToolTip(button, cell.TooltipText);
-                AutomationProperties.SetName(button, cell.TooltipText);
-                Grid.SetRow(button, day + 1);
-                Grid.SetColumn(button, hour + 1);
-                HeatmapGrid.Children.Add(button);
+            }
+        }
+    }
+
+    private void RebuildData()
+    {
+        InitializeEmptyCells();
+        var hasData = false;
+        if (ItemsSource is not null)
+        {
+            foreach (var cell in ItemsSource)
+            {
+                if (cell.DayOfWeekIndex is >= 0 and < 7 && cell.Hour is >= 0 and < 24)
+                {
+                    _cells[cell.DayOfWeekIndex, cell.Hour] = cell;
+                    if (cell.MessageCount > 0) hasData = true;
+                }
             }
         }
 
-        EmptyOverlay.Visibility = hasData ? Visibility.Collapsed : Visibility.Visible;
+        if (EmptyOverlay is not null)
+        {
+            EmptyOverlay.Visibility = hasData ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        HeatmapCanvas?.Invalidate();
     }
 
-    private static readonly string[] DayLabels =
-        ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"];
+    private void HeatmapCanvas_OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
+    {
+        var ds = args.DrawingSession;
+        var dark = ActualTheme == ElementTheme.Dark
+                   || (ActualTheme == ElementTheme.Default
+                       && Application.Current.RequestedTheme == ApplicationTheme.Dark);
+
+        var lowColor = dark ? Color.FromArgb(255, 46, 48, 54) : Color.FromArgb(255, 237, 241, 246);
+        var accentColor = ResolveAccentColor();
+        var hourLabelColor = dark ? Color.FromArgb(148, 255, 255, 255) : Color.FromArgb(148, 0, 0, 0);
+        var dayLabelColor = dark ? Color.FromArgb(184, 255, 255, 255) : Color.FromArgb(184, 0, 0, 0);
+        var hoverStroke = dark ? Color.FromArgb(220, 255, 255, 255) : Color.FromArgb(190, 20, 24, 32);
+
+        // Draw 24 hour column headers.
+        for (var hour = 0; hour < 24; hour++)
+        {
+            var x = LabelColumnWidth + hour * CellPitchX;
+            ds.DrawText(
+                HourLabels[hour],
+                new Rect(x, 0, CellPitchX, HeaderRowHeight - 2),
+                hourLabelColor,
+                _hourTextFormat);
+        }
+
+        // Draw 7 day labels and 7×24 rounded cells in a single GPU pass.
+        for (var day = 0; day < 7; day++)
+        {
+            var rowY = HeaderRowHeight + day * CellPitchY;
+            ds.DrawText(
+                DayLabels[day],
+                new Rect(0, rowY, LabelColumnWidth - 6, CellPitchY),
+                dayLabelColor,
+                _dayTextFormat);
+
+            for (var hour = 0; hour < 24; hour++)
+            {
+                var cell = _cells[day, hour];
+                var intensity = Math.Clamp(cell.Intensity, 0, 1);
+                var amount = intensity <= 0 ? 0 : 0.18 + intensity * 0.82;
+                var fill = Blend(lowColor, accentColor, amount);
+
+                var cellX = LabelColumnWidth + hour * CellPitchX + CellMargin;
+                var cellY = rowY + CellMargin;
+                ds.FillRoundedRectangle(cellX, cellY, CellSize, CellSize, CellCornerRadius, CellCornerRadius, fill);
+
+                if (day == _hoverDay && hour == _hoverHour)
+                {
+                    ds.DrawRoundedRectangle(
+                        cellX + 0.75f,
+                        cellY + 0.75f,
+                        CellSize - 1.5f,
+                        CellSize - 1.5f,
+                        CellCornerRadius,
+                        CellCornerRadius,
+                        hoverStroke,
+                        1.5f);
+                }
+            }
+        }
+    }
+
+    private void HeatmapCanvas_OnPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        var pos = e.GetCurrentPoint(HeatmapCanvas).Position;
+        if (TryHitTest(pos, out var day, out var hour))
+        {
+            if (day != _hoverDay || hour != _hoverHour)
+            {
+                _hoverDay = day;
+                _hoverHour = hour;
+                ToolTipService.SetToolTip(HeatmapCanvas, _cells[day, hour].TooltipText);
+                HeatmapCanvas.Invalidate();
+            }
+        }
+        else
+        {
+            ClearHover();
+        }
+    }
+
+    private void HeatmapCanvas_OnPointerExited(object sender, PointerRoutedEventArgs e)
+        => ClearHover();
+
+    private void HeatmapCanvas_OnPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var pos = e.GetCurrentPoint(HeatmapCanvas).Position;
+        if (!TryHitTest(pos, out var day, out var hour)) return;
+
+        var cell = _cells[day, hour];
+        if (CellClickCommand is { } command && command.CanExecute(cell))
+        {
+            command.Execute(cell);
+        }
+    }
+
+    private void ClearHover()
+    {
+        if (_hoverDay < 0 && _hoverHour < 0) return;
+
+        _hoverDay = -1;
+        _hoverHour = -1;
+        ToolTipService.SetToolTip(HeatmapCanvas, null);
+        HeatmapCanvas?.Invalidate();
+    }
+
+    private static bool TryHitTest(Point point, out int day, out int hour)
+    {
+        var localX = point.X - LabelColumnWidth;
+        var localY = point.Y - HeaderRowHeight;
+        if (localX < 0 || localY < 0)
+        {
+            day = -1;
+            hour = -1;
+            return false;
+        }
+
+        hour = (int)(localX / CellPitchX);
+        day = (int)(localY / CellPitchY);
+        if (day is < 0 or >= 7 || hour is < 0 or >= 24)
+        {
+            day = -1;
+            hour = -1;
+            return false;
+        }
+
+        var inCellX = localX - hour * CellPitchX;
+        var inCellY = localY - day * CellPitchY;
+        return inCellX >= CellMargin && inCellX <= CellMargin + CellSize
+            && inCellY >= CellMargin && inCellY <= CellMargin + CellSize;
+    }
+
+    private static Color ResolveAccentColor()
+    {
+        try
+        {
+            if (Application.Current.Resources.TryGetValue("SystemAccentColor", out var value)
+                && value is Color color)
+            {
+                return color;
+            }
+        }
+        catch
+        {
+            // fall back below
+        }
+
+        return Color.FromArgb(255, 54, 123, 245);
+    }
+
+    private static Color Blend(Color from, Color to, double amount)
+        => Color.FromArgb(
+            255,
+            (byte)Math.Round(from.R + (to.R - from.R) * amount),
+            (byte)Math.Round(from.G + (to.G - from.G) * amount),
+            (byte)Math.Round(from.B + (to.B - from.B) * amount));
 }

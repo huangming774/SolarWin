@@ -17,6 +17,7 @@ public sealed partial class AiPage : Page
 
     public AiPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<AiViewModel>();
         InitializeComponent();
         // AiViewModel is a singleton — subscribing from the constructor without a
@@ -41,7 +42,6 @@ public sealed partial class AiPage : Page
         ViewModel.LoadSettingsFromStore();
         SyncApiKeyBox();
         ViewModel.Messages.CollectionChanged += _messagesChangedHandler;
-        Bindings.Update();
         UpdateEmptyState();
     }
 

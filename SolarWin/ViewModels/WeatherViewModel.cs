@@ -367,6 +367,8 @@ public partial class WeatherViewModel : ObservableObject
         return LoadDashboardAsync(resolveLocation: false, selected: city);
     }
 
+    public void CancelCitySuggestions() => _suggestCts?.Cancel();
+
     public void CancelPendingRequests()
     {
         _loadVersion++;

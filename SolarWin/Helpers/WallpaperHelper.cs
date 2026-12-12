@@ -1,4 +1,5 @@
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
@@ -46,8 +47,10 @@ public static class WallpaperHelper
     private static DateTime _cachedWriteUtc;
     private static CanvasImageSource? _fullImageSource;
     private static int _fullEdge;
+    private static int _fullBlurKey;
     private static CanvasImageSource? _previewImageSource;
     private static int _previewEdge;
+    private static int _previewBlurKey;
     private static int _applyGeneration;
 
     public static event EventHandler? Changed;
@@ -113,7 +116,9 @@ public static class WallpaperHelper
             _fullImageSource = null;
             _previewImageSource = null;
             _fullEdge = 0;
+            _fullBlurKey = -1;
             _previewEdge = 0;
+            _previewBlurKey = -1;
             _cachedPath = null;
             _cachedWriteUtc = default;
         }
@@ -189,7 +194,7 @@ public static class WallpaperHelper
 
     /// <summary>GPU-backed preview for settings (long edge ≤ <paramref name="maxEdge"/>).</summary>
     public static Task<ImageSource?> CreatePreviewImageSourceAsync(int maxEdge = PreviewMaxEdge)
-        => GetOrCreateImageSourceAsync(Math.Clamp(maxEdge, 64, 1024), isPreview: true);
+        => GetOrCreateImageSourceAsync(Math.Clamp(maxEdge, 64, 1024), isPreview: true, blurAmount: 0f);
 
     /// <summary>
     /// Paint wallpaper layers on the main window host.
@@ -207,13 +212,17 @@ public static class WallpaperHelper
         var enabled = IsEnabled && HasImage;
         var generation = Interlocked.Increment(ref _applyGeneration);
 
+        var blur = BlurPercent / 100.0;
+        var mode = EffectMode;
+        var gpuBlurAmount = ResolveGpuBlurAmount(mode, blur);
+
         if (image is not null)
         {
             if (enabled)
             {
                 image.Opacity = OpacityPercent / 100.0;
                 image.Visibility = Visibility.Visible;
-                _ = ApplyImageSourceAsync(image, generation);
+                _ = ApplyImageSourceAsync(image, generation, gpuBlurAmount);
             }
             else
             {
@@ -226,28 +235,22 @@ public static class WallpaperHelper
             enabled = false;
         }
 
-        if (!enabled && image is not null)
-        {
-            // Keep collapsed if async apply aborted.
-        }
-
         // Re-evaluate enabled for overlays (file may be missing mid-apply).
         enabled = IsEnabled && HasImage;
 
-        var blur = BlurPercent / 100.0;
-        var mode = EffectMode;
         var isDark = contentRoot?.ActualTheme == ElementTheme.Dark
                      || (contentRoot?.ActualTheme == ElementTheme.Default
                          && Application.Current.RequestedTheme == ApplicationTheme.Dark);
 
         if (blurWash is not null)
         {
+            // Real Gaussian blur is now baked once on the GPU into the wallpaper surface;
+            // keep only a lightweight contrast wash when blur > 0 so text stays legible.
             if (enabled && blur > 0.01)
             {
-                // Soft desaturating wash simulates “blur strength” without a full blur pass.
-                var alpha = (byte)Math.Clamp((int)(blur * (mode == WallpaperEffectMode.Frosted ? 140 : 90)), 0, 180);
+                var alpha = (byte)Math.Clamp((int)(blur * (mode == WallpaperEffectMode.Frosted ? 90 : 52)), 0, 140);
                 var c = isDark
-                    ? Color.FromArgb(alpha, 20, 24, 32)
+                    ? Color.FromArgb(alpha, 16, 20, 28)
                     : Color.FromArgb(alpha, 255, 255, 255);
                 blurWash.Background = new SolidColorBrush(c);
                 blurWash.Visibility = Visibility.Visible;
@@ -296,11 +299,23 @@ public static class WallpaperHelper
         }
     }
 
-    private static async Task ApplyImageSourceAsync(Image target, int generation)
+    private static float ResolveGpuBlurAmount(WallpaperEffectMode mode, double blur01)
+    {
+        var baseBlur = mode switch
+        {
+            WallpaperEffectMode.Frosted => 10.0,
+            WallpaperEffectMode.Glass => 4.0,
+            _ => 0.0,
+        };
+        var sliderBlur = Math.Clamp(blur01, 0, 1) * 18.0;
+        return (float)Math.Clamp(baseBlur + sliderBlur, 0, 26);
+    }
+
+    private static async Task ApplyImageSourceAsync(Image target, int generation, float blurAmount)
     {
         try
         {
-            var source = await GetOrCreateImageSourceAsync(FullMaxEdge, isPreview: false)
+            var source = await GetOrCreateImageSourceAsync(FullMaxEdge, isPreview: false, blurAmount)
                 .ConfigureAwait(true);
             if (generation != Volatile.Read(ref _applyGeneration) || source is null)
             {
@@ -321,7 +336,7 @@ public static class WallpaperHelper
         }
     }
 
-    private static async Task<ImageSource?> GetOrCreateImageSourceAsync(int maxEdge, bool isPreview)
+    private static async Task<ImageSource?> GetOrCreateImageSourceAsync(int maxEdge, bool isPreview, float blurAmount)
     {
         if (!HasImage)
         {
@@ -330,18 +345,19 @@ public static class WallpaperHelper
 
         var path = ImagePath!;
         var writeUtc = File.GetLastWriteTimeUtc(path);
+        var blurKey = (int)Math.Round(Math.Clamp(blurAmount, 0f, 32f) * 2f);
 
         lock (CacheGate)
         {
             if (string.Equals(_cachedPath, path, StringComparison.OrdinalIgnoreCase)
                 && _cachedWriteUtc == writeUtc)
             {
-                if (isPreview && _previewImageSource is not null && _previewEdge == maxEdge)
+                if (isPreview && _previewImageSource is not null && _previewEdge == maxEdge && _previewBlurKey == blurKey)
                 {
                     return _previewImageSource;
                 }
 
-                if (!isPreview && _fullImageSource is not null && _fullEdge == maxEdge)
+                if (!isPreview && _fullImageSource is not null && _fullEdge == maxEdge && _fullBlurKey == blurKey)
                 {
                     return _fullImageSource;
                 }
@@ -352,7 +368,9 @@ public static class WallpaperHelper
                 _fullImageSource = null;
                 _previewImageSource = null;
                 _fullEdge = 0;
+                _fullBlurKey = -1;
                 _previewEdge = 0;
+                _previewBlurKey = -1;
             }
         }
 
@@ -373,8 +391,32 @@ public static class WallpaperHelper
             var dispH = Math.Max(1f, (float)Math.Round(pixelH * scale));
 
             var imageSource = new CanvasImageSource(device, dispW, dispH, 96);
-            using (var session = imageSource.CreateDrawingSession(Color.FromArgb(0, 0, 0, 0)))
+            if (blurAmount > 0.25f)
             {
+                // Bake Gaussian blur ONCE on the GPU into the cached surface instead of paying
+                // a full-window live AcrylicBrush blur pass on every scroll/navigation frame.
+                using var scaled = new CanvasRenderTarget(device, dispW, dispH, 96);
+                using (var scaleSession = scaled.CreateDrawingSession())
+                {
+                    scaleSession.DrawImage(
+                        bitmap,
+                        new Rect(0, 0, dispW, dispH),
+                        new Rect(0, 0, pixelW, pixelH));
+                }
+
+                using var blurEffect = new GaussianBlurEffect
+                {
+                    Source = scaled,
+                    BlurAmount = blurAmount,
+                    BorderMode = EffectBorderMode.Hard,
+                    Optimization = EffectOptimization.Speed,
+                };
+                using var session = imageSource.CreateDrawingSession(Color.FromArgb(0, 0, 0, 0));
+                session.DrawImage(blurEffect);
+            }
+            else
+            {
+                using var session = imageSource.CreateDrawingSession(Color.FromArgb(0, 0, 0, 0));
                 session.DrawImage(
                     bitmap,
                     new Rect(0, 0, dispW, dispH),
@@ -389,11 +431,13 @@ public static class WallpaperHelper
                 {
                     _previewImageSource = imageSource;
                     _previewEdge = maxEdge;
+                    _previewBlurKey = blurKey;
                 }
                 else
                 {
                     _fullImageSource = imageSource;
                     _fullEdge = maxEdge;
+                    _fullBlurKey = blurKey;
                 }
             }
 
@@ -409,50 +453,20 @@ public static class WallpaperHelper
     public static Brush CreateEffectBrush(WallpaperEffectMode mode, double blur01, bool isDark)
     {
         blur01 = Math.Clamp(blur01, 0, 1);
-        try
+        // Blur is baked once into the GPU wallpaper surface; a static tint veil avoids
+        // re-running full-window In-App Acrylic blur shaders on every scrolling frame.
+        if (mode == WallpaperEffectMode.Glass)
         {
-            if (mode == WallpaperEffectMode.Glass)
-            {
-                // Liquid glass: lighter tint, more wallpaper, luminosity for refraction feel.
-                var tint = isDark
-                    ? Color.FromArgb(0x55, 0x30, 0x38, 0x50)
-                    : Color.FromArgb(0x50, 0xE8, 0xF0, 0xFF);
-                var fallback = isDark
-                    ? Color.FromArgb(0x66, 0x18, 0x1C, 0x28)
-                    : Color.FromArgb(0x55, 0xF0, 0xF4, 0xFA);
-                return new AcrylicBrush
-                {
-                    TintColor = tint,
-                    TintOpacity = 0.18 + blur01 * 0.28,
-                    TintLuminosityOpacity = 0.35 + blur01 * 0.35,
-                    FallbackColor = fallback,
-                };
-            }
-
-            // Frosted / matte: denser milky layer.
-            var frostTint = isDark
-                ? Color.FromArgb(0x90, 0x22, 0x26, 0x32)
-                : Color.FromArgb(0xA0, 0xF5, 0xF5, 0xF7);
-            var frostFallback = isDark
-                ? Color.FromArgb(0xB0, 0x1A, 0x1A, 0x1E)
-                : Color.FromArgb(0xB8, 0xF2, 0xF2, 0xF4);
-            return new AcrylicBrush
-            {
-                TintColor = frostTint,
-                TintOpacity = 0.42 + blur01 * 0.40,
-                TintLuminosityOpacity = 0.55 + blur01 * 0.30,
-                FallbackColor = frostFallback,
-            };
-        }
-        catch
-        {
-            var a = (byte)(mode == WallpaperEffectMode.Frosted
-                ? 0x90 + (int)(blur01 * 40)
-                : 0x50 + (int)(blur01 * 40));
+            var alpha = (byte)Math.Clamp((int)(0x38 + blur01 * 0x2C), 0x28, 0x80);
             return new SolidColorBrush(isDark
-                ? Color.FromArgb(a, 20, 24, 32)
-                : Color.FromArgb(a, 250, 250, 252));
+                ? Color.FromArgb(alpha, 20, 26, 38)
+                : Color.FromArgb(alpha, 236, 244, 255));
         }
+
+        var frostAlpha = (byte)Math.Clamp((int)(0x74 + blur01 * 0x3C), 0x60, 0xC8);
+        return new SolidColorBrush(isDark
+            ? Color.FromArgb(frostAlpha, 24, 28, 36)
+            : Color.FromArgb(frostAlpha, 245, 246, 249));
     }
 
     private static double ParseDouble(string? raw, double fallback)

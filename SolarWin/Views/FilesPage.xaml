@@ -7,6 +7,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:vm="using:SolarWin.ViewModels"
+    Loaded="FilesPage_OnLoaded"
     Unloaded="FilesPage_OnUnloaded"
     mc:Ignorable="d">
 
@@ -82,7 +83,12 @@
                     <StackPanel Orientation="Horizontal" Spacing="7">
                         <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{ThemeResource AccentFillColorDefaultBrush}" />
                         <TextBlock VerticalAlignment="Center" Opacity="0.68" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" />
-                        <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
+                        <ProgressRing
+                            x:Name="FilesBusyRing"
+                            x:Load="{x:Bind ViewModel.IsBusy, Mode=OneWay}"
+                            Width="16"
+                            Height="16"
+                            IsActive="True" />
                     </StackPanel>
                 </StackPanel>
                 <StackPanel Grid.Column="1" VerticalAlignment="Top" Orientation="Horizontal" Spacing="8">
@@ -145,7 +151,7 @@
                     <Button Click="ToggleRecycleBin_OnClick" Style="{StaticResource FilesToolButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon FontSize="14" Glyph="&#xE74D;" />
-                            <TextBlock Text="{x:Bind RecycleBinButtonText, Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind ViewModel.RecycleBinButtonText, Mode=OneWay}" />
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -166,9 +172,12 @@
                 ScrollViewer.VerticalScrollMode="Enabled"
                 SelectionChanged="FileGrid_OnSelectionChanged"
                 SelectionMode="Single">
+                <GridView.ItemContainerTransitions>
+                    <TransitionCollection />
+                </GridView.ItemContainerTransitions>
                 <GridView.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <ItemsWrapGrid Orientation="Horizontal" />
+                        <ItemsWrapGrid CacheLength="2.5" ItemHeight="196" ItemWidth="176" Orientation="Horizontal" />
                     </ItemsPanelTemplate>
                 </GridView.ItemsPanel>
                 <GridView.ItemContainerStyle>
@@ -197,6 +206,7 @@
                                     <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
                                         <FontIcon FontSize="42" Glyph="{x:Bind IconGlyph}" Opacity="{x:Bind IconOpacity}" />
                                         <controls:FastWin2DImage
+                                            x:Phase="1"
                                             Width="116"
                                             Height="106"
                                             CornerRadius="10"
@@ -214,8 +224,8 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Opacity="0.62" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind SizeText}" />
-                                    <TextBlock Grid.Column="1" Opacity="0.55" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind DateText}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Phase="1" Opacity="0.62" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind SizeText}" />
+                                    <TextBlock Grid.Column="1" x:Phase="1" Opacity="0.55" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind DateText}" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                             </Grid>
                         </Border>

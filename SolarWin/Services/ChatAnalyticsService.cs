@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using SolarWin.Models.Analytics;
 using SolarWin.Repositories;
 
@@ -130,7 +131,7 @@ public sealed class ChatAnalyticsService : IChatAnalyticsService
             foreach (var token in _tokenizer.Tokenize(text))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                counts[token] = counts.TryGetValue(token, out var count) ? count + 1 : 1;
+                CollectionsMarshal.GetValueRefOrAddDefault(counts, token, out _)++;
             }
         }
 

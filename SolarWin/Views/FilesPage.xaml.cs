@@ -17,58 +17,49 @@ public sealed partial class FilesPage : Page
     private readonly HashSet<FileItemViewModel> _visibleThumbnailItems = [];
     private readonly DysonFileImageLoader _imageLoader;
     private readonly VideoMediaCache _videoMediaCache;
+    private bool _thumbnailWindowDirty;
 
     public FilesViewModel ViewModel { get; }
 
-    public string RecycleBinButtonText => ViewModel.IsRecycleBinMode ? "退出回收站" : "回收站";
-
     public FilesPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<FilesViewModel>();
         _imageLoader = App.Services.GetRequiredService<DysonFileImageLoader>();
         _videoMediaCache = App.Services.GetRequiredService<VideoMediaCache>();
         InitializeComponent();
-        ViewModel.PropertyChanged += ViewModel_OnPropertyChanged;
-    }
-
-    private void ViewModel_OnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(FilesViewModel.IsRecycleBinMode))
-        {
-            Bindings.Update();
-        }
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (ViewModel.LoadCommand.CanExecute(null))
+        if (ViewModel.RefreshOnEntry.IsDue && !ViewModel.IsBusy && ViewModel.LoadCommand.CanExecute(null))
         {
-            _visibleThumbnailItems.Clear();
             ViewModel.LoadCommand.Execute(null);
         }
     }
 
-    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    private void FilesPage_OnLoaded(object sender, RoutedEventArgs e)
     {
         _visibleThumbnailItems.Clear();
-        ViewModel.CancelAllThumbnailRequests(resetThumbnails: false);
-        base.OnNavigatedFrom(e);
+        for (var i = 0; i < ViewModel.Files.Count; i++)
+        {
+            if (FileGrid.ContainerFromIndex(i) is not null) _visibleThumbnailItems.Add(ViewModel.Files[i]);
+        }
+        ScheduleThumbnailWindowUpdate();
     }
 
     private void FilesPage_OnUnloaded(object sender, RoutedEventArgs e)
     {
-        ViewModel.PropertyChanged -= ViewModel_OnPropertyChanged;
+        _thumbnailWindowDirty = false;
         _visibleThumbnailItems.Clear();
-        ViewModel.CancelAllThumbnailRequests(resetThumbnails: false);
-        ViewModel.Dispose();
+        ViewModel.CancelAllThumbnailRequests();
     }
 
     private void Refresh_OnClick(object sender, RoutedEventArgs e)
     {
         if (ViewModel.LoadCommand.CanExecute(null))
         {
-            _visibleThumbnailItems.Clear();
             ViewModel.LoadCommand.Execute(null);
         }
     }
@@ -386,21 +377,36 @@ public sealed partial class FilesPage : Page
 
     private void FileGrid_OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (args.Item is not FileItemViewModel item)
+        if (!IsLoaded || args.Item is not FileItemViewModel item)
         {
             return;
         }
 
         if (args.InRecycleQueue)
         {
-            _visibleThumbnailItems.Remove(item);
-            ViewModel.UpdateVisibleThumbnailWindow(_visibleThumbnailItems, ThumbnailPrefetchItemCount);
+            if (_visibleThumbnailItems.Remove(item))
+            {
+                ScheduleThumbnailWindowUpdate();
+            }
             return;
         }
 
-        _visibleThumbnailItems.RemoveWhere(candidate => !ViewModel.Files.Contains(candidate));
-        _visibleThumbnailItems.Add(item);
-        ViewModel.UpdateVisibleThumbnailWindow(_visibleThumbnailItems, ThumbnailPrefetchItemCount);
+        if (_visibleThumbnailItems.Add(item))
+        {
+            ScheduleThumbnailWindowUpdate();
+        }
+    }
+
+    private void ScheduleThumbnailWindowUpdate()
+    {
+        if (_thumbnailWindowDirty) return;
+        _thumbnailWindowDirty = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _thumbnailWindowDirty = false;
+            if (!IsLoaded) return;
+            ViewModel.UpdateVisibleThumbnailWindow(_visibleThumbnailItems, ThumbnailPrefetchItemCount);
+        });
     }
 
     private async void FileGrid_OnItemClick(object sender, ItemClickEventArgs e)

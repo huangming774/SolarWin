@@ -2,14 +2,23 @@
 <UserControl
     x:Class="SolarWin.Controls.ActivityHeatmapControl"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:canvas="using:Microsoft.Graphics.Canvas.UI.Xaml">
     <Grid>
         <ScrollViewer
             HorizontalScrollBarVisibility="Auto"
             HorizontalScrollMode="Enabled"
             VerticalScrollBarVisibility="Disabled"
             VerticalScrollMode="Disabled">
-            <Grid x:Name="HeatmapGrid" MinWidth="860" Padding="0,2,4,8" />
+            <canvas:CanvasControl
+                x:Name="HeatmapCanvas"
+                Width="862"
+                Height="274"
+                Margin="0,2,4,8"
+                Draw="HeatmapCanvas_OnDraw"
+                PointerExited="HeatmapCanvas_OnPointerExited"
+                PointerMoved="HeatmapCanvas_OnPointerMoved"
+                PointerPressed="HeatmapCanvas_OnPointerPressed" />
         </ScrollViewer>
         <Border
             x:Name="EmptyOverlay"

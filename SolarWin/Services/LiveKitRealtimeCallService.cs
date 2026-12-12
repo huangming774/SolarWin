@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using LiveKit.Proto;
 using LiveKit.Rtc;
@@ -7,7 +9,6 @@ using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using NAudio.Wave;
 using SolarWin.Models;
 using Windows.Devices.Enumeration;
@@ -60,6 +61,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     private bool _cameraEnabled;
     private bool _screenEnabled;
     private bool _sidetoneEnabled;
+    private byte[] _sidetoneScratch = [];
     private bool _disposed;
     private int _micDeviceIndex = -1; // default device
     private int _speakerDeviceIndex = -1;
@@ -95,7 +97,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
     public string ConnectionQualityText { get; private set; } = "未知";
 
-    public WriteableBitmap? LocalVideo { get; private set; }
+    public ImageSource? LocalVideo { get; private set; }
 
     public ImageSource? FocusedRemoteVideo { get; private set; }
 
@@ -648,17 +650,20 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         {
             try
             {
-                // Quiet sidetone to reduce feedback
-                var attenuated = new byte[e.BytesRecorded];
-                for (var i = 0; i < e.BytesRecorded; i += 2)
+                // Quiet sidetone to reduce feedback (zero-allocation + SIMD Vector<short>).
+                var byteCount = e.BytesRecorded & ~1;
+                if (byteCount > 0)
                 {
-                    var sample = (short)(e.Buffer[i] | (e.Buffer[i + 1] << 8));
-                    sample = (short)(sample / 6);
-                    attenuated[i] = (byte)(sample & 0xFF);
-                    attenuated[i + 1] = (byte)((sample >> 8) & 0xFF);
-                }
+                    if (_sidetoneScratch.Length < byteCount)
+                    {
+                        _sidetoneScratch = new byte[byteCount];
+                    }
 
-                _sidetoneBuffer.AddSamples(attenuated, 0, attenuated.Length);
+                    AttenuatePcm16Simd(
+                        e.Buffer.AsSpan(0, byteCount),
+                        _sidetoneScratch.AsSpan(0, byteCount));
+                    _sidetoneBuffer.AddSamples(_sidetoneScratch, 0, byteCount);
+                }
             }
             catch
             {
@@ -688,6 +693,33 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         catch
         {
             // drop frame
+        }
+    }
+
+    private static void AttenuatePcm16Simd(ReadOnlySpan<byte> sourceBytes, Span<byte> destinationBytes)
+    {
+        var source = MemoryMarshal.Cast<byte, short>(sourceBytes);
+        var destination = MemoryMarshal.Cast<byte, short>(destinationBytes);
+        var i = 0;
+        var vecWidth = Vector<short>.Count;
+
+        if (Vector.IsHardwareAccelerated && source.Length >= vecWidth)
+        {
+            // Fixed-point divide by 6: (sample * 5461) >> 15 ≈ sample / 6 (32768 / 6 = 5461.33)
+            var scale = new Vector<int>(5461);
+            for (; i <= source.Length - vecWidth; i += vecWidth)
+            {
+                var samples = new Vector<short>(source.Slice(i, vecWidth));
+                Vector.Widen(samples, out var low, out var high);
+                low = Vector.ShiftRightArithmetic(low * scale, 15);
+                high = Vector.ShiftRightArithmetic(high * scale, 15);
+                Vector.Narrow(low, high).CopyTo(destination.Slice(i, vecWidth));
+            }
+        }
+
+        for (; i < source.Length; i++)
+        {
+            destination[i] = (short)(source[i] / 6);
         }
     }
 
@@ -889,16 +921,8 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                     try
                     {
                         var tile = UpsertTile(key, "我", isLocal: true, screen: false);
-                        EnsureTileBitmap(tile, w, h);
-                        if (tile.Bitmap is not WriteableBitmap localBitmap)
-                        {
-                            return;
-                        }
-
-                        using var stream = localBitmap.PixelBuffer.AsStream();
-                        stream.Write(scratch, 0, needed);
-                        localBitmap.Invalidate();
-                        LocalVideo = localBitmap;
+                        PresentGpuFrame(tile, scratch, w, h);
+                        LocalVideo = tile.Bitmap;
                         RaiseVideo();
                     }
                     catch
@@ -1187,7 +1211,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                                     tile = UpsertTile(key, displayName, isLocal: false, screen: isScreen);
                                 }
 
-                                PresentRemoteFrame(tile, buf, w, h);
+                                PresentGpuFrame(tile, buf, w, h);
                                 if (tile.Bitmap is null) return;
 
                                 if (_focusedIdentity is null
@@ -1458,22 +1482,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         return screen ? $"remote:{identity}:screen" : $"remote:{identity}";
     }
 
-    private static void EnsureTileBitmap(CallVideoTile tile, int width, int height)
-    {
-        if (width <= 0 || height <= 0)
-        {
-            return;
-        }
-
-        if (tile.Bitmap is not WriteableBitmap bitmap
-            || bitmap.PixelWidth != width
-            || bitmap.PixelHeight != height)
-        {
-            tile.Bitmap = new WriteableBitmap(width, height);
-        }
-    }
-
-    private void PresentRemoteFrame(CallVideoTile tile, byte[] bgra, int width, int height)
+    private void PresentGpuFrame(CallVideoTile tile, byte[] bgra, int width, int height)
     {
         if (width <= 0 || height <= 0 || bgra.Length < width * height * 4)
         {

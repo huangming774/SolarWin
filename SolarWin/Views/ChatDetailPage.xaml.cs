@@ -27,6 +27,8 @@ public sealed partial class ChatDetailPage : Page
     private bool _windowActivationHooked;
     private bool _windowWasInactive;
     private bool _followNewMessages = true;
+    private bool _bottomScrollQueued;
+    private bool _forceBottomScroll;
     private MessageItemViewModel? _historyAnchor;
     private double _historyAnchorY;
     private CancellationTokenSource? _thumbnailLoadCts;
@@ -246,26 +248,18 @@ public sealed partial class ChatDetailPage : Page
             (float)bubble.ActualHeight,
             0f);
 
-        SpringVector3NaturalMotionAnimation scale = compositor.CreateSpringVector3Animation();
-        scale.InitialValue = new Vector3(0.72f, 0.72f, 1f);
-        scale.FinalValue = Vector3.One;
-        scale.DampingRatio = 0.72f;
-        scale.Period = TimeSpan.FromMilliseconds(180);
-
-        var restingOffset = visual.Offset;
-        SpringVector3NaturalMotionAnimation lift = compositor.CreateSpringVector3Animation();
-        lift.InitialValue = restingOffset + new Vector3(item.IsMine ? 18f : -18f, 10f, 0f);
-        lift.FinalValue = restingOffset;
-        lift.DampingRatio = 0.78f;
-        lift.Period = TimeSpan.FromMilliseconds(210);
+        // XAML owns Offset during scrolling and container recycling.
+        Vector3KeyFrameAnimation scale = compositor.CreateVector3KeyFrameAnimation();
+        scale.InsertKeyFrame(0f, new Vector3(0.97f, 0.97f, 1f));
+        scale.InsertKeyFrame(1f, Vector3.One);
+        scale.Duration = TimeSpan.FromMilliseconds(125);
 
         ScalarKeyFrameAnimation fade = compositor.CreateScalarKeyFrameAnimation();
-        fade.InsertKeyFrame(0f, 0f);
+        fade.InsertKeyFrame(0f, 0.75f);
         fade.InsertKeyFrame(1f, (float)item.BubbleOpacity);
         fade.Duration = TimeSpan.FromMilliseconds(110);
 
         visual.StartAnimation(nameof(visual.Scale), scale);
-        visual.StartAnimation(nameof(visual.Offset), lift);
         visual.StartAnimation(nameof(visual.Opacity), fade);
     }
 
@@ -761,22 +755,25 @@ public sealed partial class ChatDetailPage : Page
 
     private void MessageScrollViewer_OnViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
-        if (e.IsIntermediate || _messageScrollViewer is null)
+        if (_messageScrollViewer is null)
         {
             return;
         }
 
+        var distanceFromBottom =
+            _messageScrollViewer.ScrollableHeight - _messageScrollViewer.VerticalOffset;
+        _followNewMessages = distanceFromBottom <= 72 && !ViewModel.HasDetachedNewer;
+        if (e.IsIntermediate) return;
+
         // Top → load older history.
-        if (_messageScrollViewer.VerticalOffset <= 48 && ViewModel.LoadMoreCommand.CanExecute(null))
+        if (distanceFromBottom > 72 && _messageScrollViewer.VerticalOffset <= 48
+            && ViewModel.LoadMoreCommand.CanExecute(null))
         {
             ViewModel.LoadMoreCommand.Execute(null);
         }
 
         // Bottom → Phase 5 rehydrate detached newer tail from L2.
-        var distanceFromBottom =
-            _messageScrollViewer.ScrollableHeight - _messageScrollViewer.VerticalOffset;
-        _followNewMessages = distanceFromBottom <= 72 && !ViewModel.HasDetachedNewer;
-        ScrollToBottomButton.Visibility = distanceFromBottom > 260 || ViewModel.HasDetachedNewer
+        ScrollToBottomButton.Visibility = !_followNewMessages
             ? Visibility.Visible
             : Visibility.Collapsed;
         if (distanceFromBottom <= 72 && ViewModel.HasDetachedNewer)
@@ -786,9 +783,25 @@ public sealed partial class ChatDetailPage : Page
     }
 
     private void OnScrollToBottomRequested(object? sender, EventArgs e)
+        => QueueBottomScroll(force: true);
+
+    private void OnIncomingMessageScrollRequested(object? sender, EventArgs e)
+        => QueueBottomScroll(force: false);
+
+    private void QueueBottomScroll(bool force)
     {
-        DispatcherQueue.TryEnqueue(() =>
+        if (!force && (!_followNewMessages || ViewModel.HasDetachedNewer)) return;
+        _forceBottomScroll |= force;
+        if (_bottomScrollQueued) return;
+
+        // Collapse a burst into one request for the latest row. Recheck follow mode in
+        // case the reader started scrolling up while the dispatcher was busy.
+        _bottomScrollQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
+            _bottomScrollQueued = false;
+            var forced = _forceBottomScroll;
+            _forceBottomScroll = false;
+            if (!IsLoaded || (!forced && (!_followNewMessages || ViewModel.HasDetachedNewer))) return;
             TryHookScrollViewer();
 
             // Phase 5: restore trimmed newest side from SQLite before scrolling.
@@ -804,11 +817,6 @@ public sealed partial class ChatDetailPage : Page
 
             MessageList.ScrollIntoView(ViewModel.Messages[^1]);
         });
-    }
-
-    private void OnIncomingMessageScrollRequested(object? sender, EventArgs e)
-    {
-        if (_followNewMessages && !ViewModel.HasDetachedNewer) OnScrollToBottomRequested(sender, e);
     }
 
     private void OnOlderMessagesInserting(object? sender, EventArgs e)

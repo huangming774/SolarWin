@@ -1,25 +1,45 @@
 using System.Collections.Specialized;
+using System.Numerics;
 using System.Windows.Input;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
+using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SolarWin.Models.Analytics;
+using Windows.Foundation;
+using Windows.UI;
 
 namespace SolarWin.Controls;
 
+/// <summary>
+/// Single-layer Win2D GPU word cloud renderer (DirectWrite text layouts + GPU draw pass).
+/// Replaces ~100 XAML Button controls with one CanvasControl and direct bounding-box hit-testing.
+/// </summary>
 public sealed partial class WordCloudControl : UserControl
 {
     private readonly DispatcherTimer _resizeDebounce;
+    private readonly List<WordCloudItem> _items = [];
+    private readonly List<RenderedWord> _rendered = [];
     private INotifyCollectionChanged? _observableItems;
     private double _lastRequestedWidth;
     private double _lastRequestedHeight;
     private bool _isLoaded;
+    private bool _layoutsDirty = true;
+    private int _hoverIndex = -1;
 
     public WordCloudControl()
     {
         InitializeComponent();
         _resizeDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        ActualThemeChanged += (_, _) =>
+        {
+            _layoutsDirty = true;
+            CloudCanvas?.Invalidate();
+        };
         Loaded += Control_OnLoaded;
         Unloaded += Control_OnUnloaded;
     }
@@ -55,11 +75,11 @@ public sealed partial class WordCloudControl : UserControl
         var control = (WordCloudControl)d;
         control.DetachCollection();
         control.AttachCollection(e.NewValue as IEnumerable<WordCloudItem>);
-        control.RenderItems();
+        control.RefreshItems();
     }
 
     private void Items_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-        => RenderItems();
+        => RefreshItems();
 
     private void Root_OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -87,6 +107,7 @@ public sealed partial class WordCloudControl : UserControl
         _resizeDebounce.Tick -= ResizeDebounce_OnTick;
         _resizeDebounce.Tick += ResizeDebounce_OnTick;
         AttachCollection(ItemsSource);
+        RefreshItems();
     }
 
     private void Control_OnUnloaded(object sender, RoutedEventArgs e)
@@ -95,48 +116,166 @@ public sealed partial class WordCloudControl : UserControl
         _resizeDebounce.Stop();
         _resizeDebounce.Tick -= ResizeDebounce_OnTick;
         DetachCollection();
+        ClearHover();
+        DisposeRenderedLayouts();
     }
 
-    private void RenderItems()
+    private void RefreshItems()
     {
-        if (CloudCanvas is null) return;
-        CloudCanvas.Children.Clear();
-        foreach (var item in ItemsSource ?? [])
+        _items.Clear();
+        if (ItemsSource is not null)
         {
-            var button = new Button
-            {
-                Content = item.Word,
-                FontSize = item.FontSize,
-                FontWeight = item.FontSize >= 34 ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                Padding = new Thickness(2, 0, 2, 0),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                RenderTransform = new RotateTransform { Angle = item.Rotation },
-                Command = WordClickCommand,
-                CommandParameter = item,
-            };
-            try
-            {
-                if (Application.Current.Resources.TryGetValue(item.ColorKey, out var resource)
-                    && resource is Brush brush)
-                {
-                    button.Foreground = brush;
-                }
-                else
-                {
-                    button.Foreground = ResolveFallbackBrush(item.ColorKey);
-                }
-            }
-            catch
-            {
-                // default foreground remains theme-aware
-            }
-            ToolTipService.SetToolTip(button, $"{item.Word}：{item.Count} 次");
-            AutomationProperties.SetName(button, $"词语 {item.Word}，出现 {item.Count} 次");
-            Canvas.SetLeft(button, item.X);
-            Canvas.SetTop(button, item.Y);
-            CloudCanvas.Children.Add(button);
+            _items.AddRange(ItemsSource);
         }
+
+        _hoverIndex = -1;
+        _layoutsDirty = true;
+        CloudCanvas?.Invalidate();
+    }
+
+    private void EnsureRenderedLayouts(ICanvasResourceCreator resourceCreator)
+    {
+        if (!_layoutsDirty) return;
+        _layoutsDirty = false;
+        DisposeRenderedLayouts();
+
+        foreach (var item in _items)
+        {
+            if (string.IsNullOrWhiteSpace(item.Word)) continue;
+
+            using var format = new CanvasTextFormat
+            {
+                FontSize = (float)Math.Clamp(item.FontSize, 8, 96),
+                FontWeight = item.FontSize >= 34 ? FontWeights.SemiBold : FontWeights.Normal,
+                WordWrapping = CanvasWordWrapping.NoWrap,
+            };
+
+            var layout = new CanvasTextLayout(resourceCreator, item.Word, format, 4096f, 512f);
+            var textBounds = layout.LayoutBounds;
+            var w = Math.Max(4.0, textBounds.Width);
+            var h = Math.Max(4.0, textBounds.Height);
+            var rotated = Math.Abs(item.Rotation - 90.0) < 0.5;
+            var hitRect = rotated
+                ? new Rect(item.X, item.Y, h + 4, w + 4)
+                : new Rect(item.X, item.Y, w + 4, h + 4);
+
+            _rendered.Add(new RenderedWord(
+                item,
+                layout,
+                hitRect,
+                ResolveColor(item.ColorKey),
+                rotated,
+                (float)h));
+        }
+    }
+
+    private void CloudCanvas_OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
+    {
+        EnsureRenderedLayouts(sender);
+        var ds = args.DrawingSession;
+        var dark = ActualTheme == ElementTheme.Dark
+                   || (ActualTheme == ElementTheme.Default
+                       && Application.Current.RequestedTheme == ApplicationTheme.Dark);
+        var hoverBg = dark ? Color.FromArgb(44, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
+
+        for (var i = 0; i < _rendered.Count; i++)
+        {
+            var entry = _rendered[i];
+            if (i == _hoverIndex)
+            {
+                ds.FillRoundedRectangle(
+                    (float)(entry.Bounds.X - 3),
+                    (float)(entry.Bounds.Y - 2),
+                    (float)(entry.Bounds.Width + 6),
+                    (float)(entry.Bounds.Height + 4),
+                    6f,
+                    6f,
+                    hoverBg);
+            }
+
+            if (entry.IsRotated)
+            {
+                var prevTransform = ds.Transform;
+                // Rotate 90° clockwise around origin, then shift into the laid-out bounding box.
+                ds.Transform = Matrix3x2.CreateRotation(MathF.PI * 0.5f)
+                    * Matrix3x2.CreateTranslation((float)entry.Item.X + entry.TextHeight + 2f, (float)entry.Item.Y + 2f)
+                    * prevTransform;
+                ds.DrawTextLayout(entry.Layout, 0f, 0f, entry.Color);
+                ds.Transform = prevTransform;
+            }
+            else
+            {
+                ds.DrawTextLayout(entry.Layout, (float)entry.Item.X + 2f, (float)entry.Item.Y + 1f, entry.Color);
+            }
+        }
+    }
+
+    private void CloudCanvas_OnPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        var pos = e.GetCurrentPoint(CloudCanvas).Position;
+        var hit = HitTest(pos);
+        if (hit == _hoverIndex) return;
+
+        _hoverIndex = hit;
+        if (hit >= 0)
+        {
+            var item = _rendered[hit].Item;
+            ToolTipService.SetToolTip(CloudCanvas, $"{item.Word}：{item.Count} 次");
+        }
+        else
+        {
+            ToolTipService.SetToolTip(CloudCanvas, null);
+        }
+
+        CloudCanvas.Invalidate();
+    }
+
+    private void CloudCanvas_OnPointerExited(object sender, PointerRoutedEventArgs e)
+        => ClearHover();
+
+    private void CloudCanvas_OnPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var pos = e.GetCurrentPoint(CloudCanvas).Position;
+        var hit = HitTest(pos);
+        if (hit < 0) return;
+
+        var item = _rendered[hit].Item;
+        if (WordClickCommand is { } command && command.CanExecute(item))
+        {
+            command.Execute(item);
+        }
+    }
+
+    private int HitTest(Point point)
+    {
+        for (var i = _rendered.Count - 1; i >= 0; i--)
+        {
+            if (_rendered[i].Bounds.Contains(point))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private void ClearHover()
+    {
+        if (_hoverIndex < 0) return;
+
+        _hoverIndex = -1;
+        ToolTipService.SetToolTip(CloudCanvas, null);
+        CloudCanvas?.Invalidate();
+    }
+
+    private void DisposeRenderedLayouts()
+    {
+        foreach (var entry in _rendered)
+        {
+            entry.Layout.Dispose();
+        }
+
+        _rendered.Clear();
     }
 
     private void DetachCollection()
@@ -155,21 +294,41 @@ public sealed partial class WordCloudControl : UserControl
         observable.CollectionChanged += Items_CollectionChanged;
     }
 
-    private Brush ResolveFallbackBrush(string key)
+    private Color ResolveColor(string key)
     {
+        try
+        {
+            if (Application.Current.Resources.TryGetValue(key, out var resource)
+                && resource is SolidColorBrush brush)
+            {
+                return brush.Color;
+            }
+        }
+        catch
+        {
+            // fall back below
+        }
+
         var dark = ActualTheme == ElementTheme.Dark
                    || (ActualTheme == ElementTheme.Default
                        && Application.Current.RequestedTheme == ApplicationTheme.Dark);
-        var color = key switch
+        return key switch
         {
-            "SystemFillColorSuccessBrush" => dark ? Windows.UI.Color.FromArgb(255, 70, 210, 150) : Windows.UI.Color.FromArgb(255, 16, 130, 95),
-            "SystemFillColorCautionBrush" => dark ? Windows.UI.Color.FromArgb(255, 250, 190, 70) : Windows.UI.Color.FromArgb(255, 180, 105, 0),
-            "SystemFillColorCriticalBrush" => dark ? Windows.UI.Color.FromArgb(255, 255, 110, 105) : Windows.UI.Color.FromArgb(255, 190, 45, 45),
-            "AccentTextFillColorPrimaryBrush" => dark ? Windows.UI.Color.FromArgb(255, 105, 165, 255) : Windows.UI.Color.FromArgb(255, 38, 95, 205),
-            _ => dark ? Windows.UI.Color.FromArgb(255, 235, 235, 235) : Windows.UI.Color.FromArgb(255, 45, 45, 45),
+            "SystemFillColorSuccessBrush" => dark ? Color.FromArgb(255, 70, 210, 150) : Color.FromArgb(255, 16, 130, 95),
+            "SystemFillColorCautionBrush" => dark ? Color.FromArgb(250, 250, 190, 70) : Color.FromArgb(255, 180, 105, 0),
+            "SystemFillColorCriticalBrush" => dark ? Color.FromArgb(255, 255, 110, 105) : Color.FromArgb(255, 190, 45, 45),
+            "AccentTextFillColorPrimaryBrush" => dark ? Color.FromArgb(255, 105, 165, 255) : Color.FromArgb(255, 38, 95, 205),
+            _ => dark ? Color.FromArgb(255, 235, 235, 235) : Color.FromArgb(255, 45, 45, 45),
         };
-        return new SolidColorBrush(color);
     }
+
+    private readonly record struct RenderedWord(
+        WordCloudItem Item,
+        CanvasTextLayout Layout,
+        Rect Bounds,
+        Color Color,
+        bool IsRotated,
+        float TextHeight);
 }
 
 public sealed class WordCloudSizeChangedEventArgs(double width, double height) : EventArgs

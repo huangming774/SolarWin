@@ -15,6 +15,7 @@ public sealed partial class StellarProgramPage : Page
 
     public StellarProgramPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<StellarProgramViewModel>();
         InitializeComponent();
     }
@@ -22,7 +23,7 @@ public sealed partial class StellarProgramPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (ViewModel.LoadCommand.CanExecute(null))
+        if (ViewModel.RefreshOnEntry.IsDue && ViewModel.LoadCommand.CanExecute(null))
         {
             ViewModel.LoadCommand.Execute(null);
         }

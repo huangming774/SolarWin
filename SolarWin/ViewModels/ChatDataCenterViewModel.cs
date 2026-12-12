@@ -8,6 +8,7 @@ using Microsoft.UI.Dispatching;
 using SkiaSharp;
 using SolarWin.Collections;
 using SolarWin.Data;
+using SolarWin.Helpers;
 using SolarWin.Models.Analytics;
 using SolarWin.Services;
 
@@ -33,7 +34,7 @@ public partial class ChatDataCenterViewModel : ObservableObject
     private readonly CancellationTokenSource _lifetimeCts = new();
     private IReadOnlyList<WordFrequencyItem> _wordFrequencies = [];
     private int _refreshVersion;
-    private int _initialized;
+    private readonly NavigationRefresh _refreshOnEntry = new(TimeSpan.FromMinutes(2));
     private bool _disposed;
 
     public ChatDataCenterViewModel(
@@ -164,7 +165,7 @@ public partial class ChatDataCenterViewModel : ObservableObject
     [RelayCommand]
     private async Task InitializeAsync()
     {
-        if (Interlocked.Exchange(ref _initialized, 1) != 0) return;
+        if (_disposed || IsLoading || !_refreshOnEntry.IsDue) return;
         var token = _lifetimeCts.Token;
         CurrentUserId = ResolveCurrentUserId();
 
@@ -175,9 +176,10 @@ public partial class ChatDataCenterViewModel : ObservableObject
             token.ThrowIfCancellationRequested();
             await RunOnUiAsync(() =>
             {
+                var selected = SelectedConversation?.Id;
                 Conversations.ReplaceWith(
                     new[] { new ConversationOption(null, "全部会话", -1, IsAll: true) }.Concat(conversations));
-                SelectedConversation = Conversations[0];
+                SelectedConversation = Conversations.FirstOrDefault(item => item.Id == selected) ?? Conversations[0];
             }, token).ConfigureAwait(false);
             await RefreshCoreAsync().ConfigureAwait(false);
         }
@@ -244,13 +246,19 @@ public partial class ChatDataCenterViewModel : ObservableObject
         }
     }
 
+    // A cached tab may finish its current query. Its hidden word cloud needs no layout.
+    public void SuspendLayout()
+    {
+        try { Volatile.Read(ref _wordLayoutCts)?.Cancel(); }
+        catch (ObjectDisposedException) { /* A worker finished the layout concurrently. */ }
+    }
+
     public void Close()
     {
         if (_disposed) return;
         _disposed = true;
+        // The query and layout both link their cancellation tokens to this lifetime.
         _lifetimeCts.Cancel();
-        _refreshCts?.Cancel();
-        _wordLayoutCts?.Cancel();
     }
 
     private async Task RefreshCoreAsync()
@@ -310,6 +318,7 @@ public partial class ChatDataCenterViewModel : ObservableObject
                     .Where(static x => !string.IsNullOrWhiteSpace(x)).ToArray();
                 ErrorMessage = moduleErrors.Length == 0 ? null : string.Join("；", moduleErrors.Distinct());
                 HasData = HasHeatmapData || HasTrendData || HasHourlyData || HasWordCloudData;
+                if (moduleErrors.Length == 0 || HasData) _refreshOnEntry.MarkLoaded();
             }, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)

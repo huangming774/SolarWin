@@ -35,6 +35,8 @@ public partial class PostsViewModel : ObservableObject
     private bool _publisherResolved;
     private bool _allowFeedModeReload;
     private bool _postStickerPacksLoaded;
+    private readonly NavigationRefresh _emptyFeedRefresh = new(TimeSpan.FromSeconds(30));
+    internal bool NeedsInitialLoad => Items.Count == 0 && !IsBusy && _emptyFeedRefresh.IsDue;
 
     public PostsViewModel(
         ISolarApiClient api,
@@ -52,6 +54,7 @@ public partial class PostsViewModel : ObservableObject
             ++_accountVersion;
             ++_loadGeneration;
             CancelActiveLoad();
+            _emptyFeedRefresh.Invalidate();
             Items.Clear();
             PendingAttachments.Clear();
             PostStickerItems.Clear();
@@ -453,6 +456,7 @@ public partial class PostsViewModel : ObservableObject
             ErrorMessage = null;
             if (clearExisting)
             {
+                _emptyFeedRefresh.Invalidate();
                 Items.Clear();
                 StatusText = string.Empty;
             }
@@ -507,6 +511,7 @@ public partial class PostsViewModel : ObservableObject
             if (generation != _loadGeneration) return;
             Items.Clear();
             AppendPostsSafe(loaded);
+            if (Items.Count == 0) _emptyFeedRefresh.MarkLoaded();
             StatusText = FormatStatusText();
         }
         catch (OperationCanceledException)
