@@ -473,7 +473,7 @@ public sealed class InspectRelationshipResponse
     public List<SnAccount>? CloseFriends { get; set; }
 }
 
-/// <summary>GET /passport/friends/overview item.</summary>
+/// <summary>GET /stargate/friends/overview item.</summary>
 public sealed class FriendOverviewItem
 {
     [JsonPropertyName("account")]

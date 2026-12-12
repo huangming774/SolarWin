@@ -10,10 +10,7 @@ public sealed class MlsNativeIntegrationTests
     [Fact]
     public async Task TwoDevices_CanJoinExchangeMessagesAndReopenEncryptedState()
     {
-        if (RuntimeInformation.ProcessArchitecture != Architecture.X64 || !File.Exists(Path.Combine(AppContext.BaseDirectory, "SolarWin.Mls.Native.dll")))
-        {
-            return;
-        }
+        if (!NativeEngineAvailable()) return;
 
         var root = Path.Combine(Path.GetTempPath(), "solarwin-mls-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -66,5 +63,68 @@ public sealed class MlsNativeIntegrationTests
             CryptographicOperations.ZeroMemory(bobKey);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task MemberAddOutboxReopensWithCommittedEpochAndTheSamePayload()
+    {
+        if (!NativeEngineAvailable()) return;
+        var root = Path.Combine(Path.GetTempPath(), "solarwin-mls-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var alicePath = Path.Combine(root, "alice.db");
+        var bobPath = Path.Combine(root, "bob.db");
+        var aliceKey = RandomNumberGenerator.GetBytes(32);
+        var bobKey = RandomNumberGenerator.GetBytes(32);
+        var group = Encoding.UTF8.GetBytes("room:" + Guid.NewGuid().ToString("D"));
+        var targets = new Dictionary<string, List<string>> { ["bob"] = ["bob-device"] };
+        try
+        {
+            await using var bob = await MlsNativeEngine.OpenAsync(bobPath, bobKey);
+            var bobIdentity = await bob.GenerateIdentityAsync();
+            var bobPackage = await bob.CreateKeyPackageAsync(
+                bobIdentity.Signer, bobIdentity.PublicKey, Encoding.UTF8.GetBytes("bob-device"));
+
+            await using (var alice = await MlsNativeEngine.OpenAsync(alicePath, aliceKey))
+            {
+                var identity = await alice.GenerateIdentityAsync();
+                await alice.CreateGroupAsync(identity.Signer, identity.PublicKey, Encoding.UTF8.GetBytes("alice-device"), group);
+                await alice.AddMembersWithOutboxAsync(group, identity.Signer, [bobPackage], "op-1", targets);
+                // Simulate exit before any network dispatch or managed outbox write.
+            }
+
+            await using var reopened = await MlsNativeEngine.OpenAsync(alicePath, aliceKey);
+            var pending = Assert.Single(await reopened.GetMemberAddOutboxAsync(group));
+            Assert.Equal(1, pending.Epoch);
+            Assert.Equal(pending.Epoch, await reopened.GetEpochAsync(group));
+            Assert.Equal(Encoding.UTF8.GetString(group), pending.GroupId);
+            Assert.Equal("op-1", pending.OperationId);
+            Assert.Equal(targets["bob"], pending.Targets["bob"]);
+            Assert.NotEmpty(pending.Commit);
+            var fromStartup = Assert.Single(await reopened.GetMemberAddOutboxAsync(null));
+            Assert.Equal(pending.Commit, fromStartup.Commit);
+            Assert.Equal(pending.Welcome, fromStartup.Welcome);
+            await bob.JoinWelcomeAsync(bobIdentity.Signer, pending.Welcome, null);
+            Assert.Equal(pending.Epoch, await bob.GetEpochAsync(group));
+            await Assert.ThrowsAsync<MlsNativeException>(() => reopened.ClearMemberAddOutboxAsync(group, "wrong-op"));
+            await reopened.ClearMemberAddOutboxAsync(group, pending.OperationId);
+            Assert.Empty(await reopened.GetMemberAddOutboxAsync(null));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(aliceKey);
+            CryptographicOperations.ZeroMemory(bobKey);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static bool NativeEngineAvailable()
+    {
+        var available = RuntimeInformation.ProcessArchitecture == Architecture.X64
+            && File.Exists(Path.Combine(AppContext.BaseDirectory, "SolarWin.Mls.Native.dll"));
+        if (Environment.GetEnvironmentVariable("SOLARWIN_REQUIRE_NATIVE_MLS_TESTS") == "1")
+        {
+            Assert.True(available, "CI must run the MLS integration tests with the x64 native DLL.");
+        }
+        return available;
     }
 }

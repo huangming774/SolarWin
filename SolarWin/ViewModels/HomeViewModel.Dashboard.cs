@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml;
@@ -13,16 +12,19 @@ public partial class HomeViewModel
     private readonly DysonFileImageLoader _dashboardImageLoader;
     private readonly IChatDataCache _chatCache;
     private int? _unreadRooms;
+    private long? _recentChatSession;
+    private IReadOnlyDictionary<string, ChatSummaryResponse>? _recentChatSummary;
     private readonly List<PostItemViewModel> _featuredPosts = [];
     private CancellationTokenSource? _dashboardCancellation;
     private int _featuredIndex;
+    private bool _dashboardCheckInLoaded;
 
     public WeatherViewModel Weather { get; }
     public Visibility StatusVisibility(string? text) =>
         string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
-    public ObservableCollection<HomeFriendItem> OnlineFriends { get; } = [];
-    public ObservableCollection<ChatRoomListItem> RecentChats { get; } = [];
-    public ObservableCollection<NotificationItemViewModel> RecentNotifications { get; } = [];
+    public RangeObservableCollection<HomeFriendItem> OnlineFriends { get; } = [];
+    public RangeObservableCollection<ChatRoomListItem> RecentChats { get; } = [];
+    public RangeObservableCollection<NotificationItemViewModel> RecentNotifications { get; } = [];
 
     [ObservableProperty] public partial string ClockText { get; set; } = string.Empty;
     [ObservableProperty] public partial string DateText { get; set; } = string.Empty;
@@ -56,6 +58,29 @@ public partial class HomeViewModel
         using var cancellation = new CancellationTokenSource();
         _dashboardCancellation = cancellation;
         var token = cancellation.Token;
+        var session = _authSession.Version;
+
+        void CheckDashboard()
+        {
+            token.ThrowIfCancellationRequested();
+            _authSession.ThrowIfChanged(session);
+        }
+
+        async Task LoadCardAsync(Func<Task> load, Action onError)
+        {
+            try
+            {
+                CheckDashboard();
+                await load();
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested || session != _authSession.Version || _authSession.IsTransitioning) { }
+            catch (Exception)
+            {
+                if (!token.IsCancellationRequested && session == _authSession.Version && !_authSession.IsTransitioning)
+                    onError();
+            }
+        }
+
         try
         {
             // Each card fails locally, so one unavailable service never hides the dashboard.
@@ -63,41 +88,49 @@ public partial class HomeViewModel
                 LoadCardAsync(async () =>
                 {
                     var result = await _api.GetCheckInAsync(token);
-                    token.ThrowIfCancellationRequested();
+                    CheckDashboard();
                     ApplyDashboardCheckIn(result);
-                }, () => { CheckInTitle = "签到状态暂不可用"; CanCheckIn = true; }, token),
+                }, () =>
+                {
+                    if (_dashboardCheckInLoaded)
+                        InfoMessage = AppendInfo(InfoMessage, "签到状态刷新失败");
+                    else
+                    {
+                        CheckInTitle = "签到状态暂不可用";
+                        CanCheckIn = true;
+                    }
+                }),
                 LoadCardAsync(async () =>
                 {
                     var friends = await _api.GetFriendsOverviewAsync(token);
-                    token.ThrowIfCancellationRequested();
+                    CheckDashboard();
                     var online = friends.Where(f => f.Account != null && f.Status?.IsOnline == true).ToList();
-                    OnlineFriends.Clear();
-                    foreach (var friend in online.Take(8)) OnlineFriends.Add(new HomeFriendItem(friend.Account!));
+                    OnlineFriends.ReplaceAll(online.Take(8).Select(friend => new HomeFriendItem(friend.Account!)).ToArray());
                     OnlineCountText = online.Count.ToString();
                     FriendsStatus = online.Count == 0 ? "暂无在线好友" : string.Empty;
-                }, () => FriendsStatus = "好友状态暂不可用，点击右上角重试", token),
-                LoadCardAsync(() => LoadRecentChatsAsync(token),
-                    () => ChatsStatus = "最近聊天暂不可用，点击右上角重试", token),
+                }, () => FriendsStatus = "好友状态暂不可用，点击右上角重试"),
+                LoadCardAsync(() => LoadRecentChatsAsync(session, token),
+                    () => ChatsStatus = "最近聊天暂不可用，点击右上角重试"),
                 LoadCardAsync(async () =>
                 {
                     var notifications = await _api.GetNotificationsAsync(0, 3, token);
-                    token.ThrowIfCancellationRequested();
-                    RecentNotifications.Clear();
-                    foreach (var item in notifications)
-                        RecentNotifications.Add(new NotificationItemViewModel(item, _dashboardImageLoader));
+                    CheckDashboard();
+                    RecentNotifications.ReplaceAll(notifications.Select(item =>
+                        new NotificationItemViewModel(item, _dashboardImageLoader)).ToArray());
                     NotificationsStatus = notifications.Count == 0 ? "暂无新通知" : string.Empty;
-                }, () => NotificationsStatus = "通知暂不可用，点击右上角重试", token),
+                }, () => NotificationsStatus = "通知暂不可用，点击右上角重试"),
                 LoadCardAsync(async () =>
                 {
                     var posts = await _api.GetFeaturedPostsAsync(token);
-                    token.ThrowIfCancellationRequested();
+                    CheckDashboard();
+                    var items = posts.Take(12).Select(post => new PostItemViewModel(post)).ToArray();
                     _featuredPosts.Clear();
-                    _featuredPosts.AddRange(posts.Take(12).Select(p => new PostItemViewModel(p)));
+                    _featuredPosts.AddRange(items);
                     _featuredIndex = 0;
                     ShowFeaturedPost();
                     FeaturedStatus = posts.Count == 0 ? "暂无精选帖子" : string.Empty;
-                }, () => FeaturedStatus = "精选帖子暂不可用，点击右上角重试", token),
-                LoadCardAsync(Weather.RefreshIfStaleAsync, () => { }, token));
+                }, () => FeaturedStatus = "精选帖子暂不可用，点击右上角重试"),
+                LoadCardAsync(Weather.RefreshIfStaleAsync, () => { }));
         }
         finally
         {
@@ -105,39 +138,60 @@ public partial class HomeViewModel
         }
     }
 
-    private async Task LoadRecentChatsAsync(CancellationToken token)
+    private async Task LoadRecentChatsAsync(long session, CancellationToken token)
     {
         var accountId = _authService.CurrentAccount?.Id;
+        if (_recentChatSession != session)
+        {
+            _recentChatSession = session;
+            _recentChatSummary = null;
+            _unreadRooms = null;
+            RecentChats.Clear();
+        }
+
+        var writer = _chatCache.CaptureWriter();
         var roomsTask = TryLoadChatDataAsync(() => _api.GetChatRoomsAsync(token));
         var summaryTask = TryLoadChatDataAsync(() => _api.GetChatSummaryAsync(token));
-        var remoteRooms = await roomsTask;
-        var remoteSummary = await summaryTask;
+        if (RecentChats.Count == 0 && accountId is not null && _chatCache.BoundAccountId == accountId
+            && _chatCache.TryGetRooms(out var initialRooms))
+        {
+            token.ThrowIfCancellationRequested();
+            _authSession.ThrowIfChanged(session);
+            _chatCache.TryGetSummary(out var initialSummary);
+            SetRecentChats(initialRooms, initialSummary, accountId);
+            ChatsStatus = "正在显示本地缓存";
+        }
+        await Task.WhenAll(roomsTask, summaryTask);
         token.ThrowIfCancellationRequested();
+        _authSession.ThrowIfChanged(session);
         if (accountId != _authService.CurrentAccount?.Id) return;
 
-        _unreadRooms = remoteSummary?.Count(pair => pair.Value.UnreadCount > 0);
-        UpdateOverviewMeta();
-
+        var remoteRooms = await roomsTask;
+        var remoteSummary = await summaryTask;
         IReadOnlyList<SnChatRoom>? rooms = remoteRooms;
         IReadOnlyDictionary<string, ChatSummaryResponse>? summary = remoteSummary;
         if (accountId is not null && _chatCache.BoundAccountId == accountId)
         {
             if (rooms is null)
             {
-                if (!_chatCache.TryGetRooms(out var initialRooms) || initialRooms.Count == 0)
+                if (!_chatCache.TryGetRooms(out var cached) || cached.Count == 0)
                     await _chatCache.HydrateRoomsFromDiskAsync(token);
                 token.ThrowIfCancellationRequested();
+                _authSession.ThrowIfChanged(session);
                 if (_chatCache.BoundAccountId != accountId || _authService.CurrentAccount?.Id != accountId) return;
                 if (_chatCache.TryGetRooms(out var cachedRooms))
                     rooms = cachedRooms;
             }
-            else
-            {
-                await _chatCache.PersistRoomsFullAsync(rooms, remoteSummary, removeMissing: false);
-            }
-
             if (summary is null && _chatCache.TryGetSummary(out var cachedSummary))
                 summary = cachedSummary;
+        }
+
+        summary ??= _recentChatSummary;
+        if (summary is not null)
+        {
+            _recentChatSummary = summary;
+            _unreadRooms = summary.Count(pair => pair.Value.UnreadCount > 0);
+            UpdateOverviewMeta();
         }
 
         if (rooms is null)
@@ -146,18 +200,22 @@ public partial class HomeViewModel
             return;
         }
 
-        RecentChats.Clear();
-        foreach (var room in rooms.OrderByDescending(r =>
-                     summary?.GetValueOrDefault(r.Id.ToString("D"))?.LastMessage?.CreatedAt
-                     ?? r.UpdatedAt ?? r.CreatedAt).Take(5))
-        {
-            RecentChats.Add(new ChatRoomListItem(room, summary?.GetValueOrDefault(room.Id.ToString("D")),
-                _dashboardImageLoader, accountId));
-        }
-
+        SetRecentChats(rooms, summary, accountId);
         ChatsStatus = remoteRooms is null ? "正在显示本地缓存"
             : RecentChats.Count == 0 ? "还没有聊天，去好友页面开启对话吧"
             : remoteSummary is null ? "聊天摘要暂不可用" : string.Empty;
+
+        if (remoteRooms is not null && writer is not null && writer.AccountId == accountId)
+            await _chatCache.PersistRoomsFullAsync(remoteRooms, remoteSummary, removeMissing: false, expectedWriter: writer);
+    }
+
+    private void SetRecentChats(IReadOnlyList<SnChatRoom> rooms, IReadOnlyDictionary<string, ChatSummaryResponse>? summary, Guid? accountId)
+    {
+        RecentChats.ReplaceAll(rooms.OrderByDescending(room =>
+                summary?.GetValueOrDefault(room.Id.ToString("D"))?.LastMessage?.CreatedAt ?? room.UpdatedAt ?? room.CreatedAt)
+            .Take(5)
+            .Select(room => new ChatRoomListItem(room, summary?.GetValueOrDefault(room.Id.ToString("D")), _dashboardImageLoader, accountId))
+            .ToArray());
     }
 
     private static async Task<T?> TryLoadChatDataAsync<T>(Func<Task<T>> load) where T : class
@@ -167,15 +225,9 @@ public partial class HomeViewModel
         catch (System.Text.Json.JsonException) { return null; }
     }
 
-    private static async Task LoadCardAsync(Func<Task> load, Action onError, CancellationToken token)
-    {
-        try { await load(); }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception) { if (!token.IsCancellationRequested) onError(); }
-    }
-
     private void ApplyDashboardCheckIn(SnCheckInResult? result)
     {
+        _dashboardCheckInLoaded = true;
         CanCheckIn = result is null;
         CheckInTitle = result is null ? "尚未签到" : "今日已签到";
         CheckInDescription = result is null ? "通过签到获取您的运势提示和每日奖励。"

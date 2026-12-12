@@ -48,12 +48,28 @@ public partial class PostFeedViewModel : ObservableObject
     public partial string Subtitle { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    [NotifyPropertyChangedFor(nameof(EmptyVisibility))]
+    [NotifyPropertyChangedFor(nameof(LoadMoreVisibility))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageLoading))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageError))]
+    [NotifyPropertyChangedFor(nameof(ShowInlineError))]
+    [NotifyPropertyChangedFor(nameof(ShowToolbarBusy))]
+    [NotifyPropertyChangedFor(nameof(CanRefresh))]
+    [NotifyPropertyChangedFor(nameof(EndOfFeedVisibility))]
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LoadMoreVisibility))]
+    [NotifyPropertyChangedFor(nameof(EndOfFeedVisibility))]
     public partial bool IsLoadingMore { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    [NotifyPropertyChangedFor(nameof(EmptyVisibility))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageError))]
+    [NotifyPropertyChangedFor(nameof(ShowInlineError))]
     public partial string? ErrorMessage { get; set; }
 
     [ObservableProperty]
@@ -72,9 +88,21 @@ public partial class PostFeedViewModel : ObservableObject
 
     public bool IsEmpty => !IsBusy && !HasError && Items.Count == 0;
 
+    public bool ShowFullPageLoading => IsBusy && Items.Count == 0;
+
+    public bool ShowFullPageError => !IsBusy && HasError && Items.Count == 0;
+
+    public bool ShowInlineError => !IsBusy && HasError && Items.Count > 0;
+
+    public bool ShowToolbarBusy => IsBusy && Items.Count > 0;
+
+    public bool CanRefresh => !IsBusy;
+
     public Visibility EmptyVisibility => IsEmpty ? Visibility.Visible : Visibility.Collapsed;
 
-    public Visibility LoadMoreVisibility => _hasMore && !IsBusy ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility LoadMoreVisibility => _hasMore && !IsBusy && Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility EndOfFeedVisibility => !_hasMore && !IsBusy && !IsLoadingMore && Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public event EventHandler<PostItemViewModel>? OpenPost;
 
@@ -182,16 +210,14 @@ public partial class PostFeedViewModel : ObservableObject
         {
             IsBusy = true;
             ErrorMessage = null;
-            Items.Clear();
             _offset = 0;
             _hasMore = true;
-            OnPropertyChanged(nameof(IsEmpty));
-            OnPropertyChanged(nameof(EmptyVisibility));
-            OnPropertyChanged(nameof(LoadMoreVisibility));
+            NotifyFeedState();
             ct.ThrowIfCancellationRequested();
 
             var list = await FetchPageAsync(ct).ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
+            Items.Clear();
             foreach (var post in list)
             {
                 if (post.RepliedPostId is null && post.RepliedPost is null)
@@ -200,7 +226,7 @@ public partial class PostFeedViewModel : ObservableObject
                 }
             }
 
-            StatusText = $"{Items.Count} 条";
+            StatusText = Items.Count > 0 ? $"{Items.Count} 条" : string.Empty;
             await RefreshSubscribeStateAsync(ct).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -213,20 +239,115 @@ public partial class PostFeedViewModel : ObservableObject
                 return;
             }
 
-            ErrorMessage = ex.Message;
-            StatusText = "加载失败";
-            _toast.Error(ex.Message);
+            ErrorMessage = ex.ApiMessage ?? ex.Message;
+            if (Items.Count == 0)
+            {
+                StatusText = "加载失败";
+            }
+
+            _toast.Error(ErrorMessage);
         }
         finally
         {
             if (!ct.IsCancellationRequested)
             {
                 IsBusy = false;
-                OnPropertyChanged(nameof(IsEmpty));
-                OnPropertyChanged(nameof(EmptyVisibility));
-                OnPropertyChanged(nameof(LoadMoreVisibility));
+                NotifyFeedState();
             }
         }
+    }
+
+    public async Task ToggleLikeAsync(PostItemViewModel? item)
+    {
+        if (item is null || item.IsInteractionBusy || item.Id == Guid.Empty)
+        {
+            return;
+        }
+
+        try
+        {
+            item.IsInteractionBusy = true;
+            var reaction = await _api.ReactToPostAsync(
+                item.Id,
+                new PostReactionRequest
+                {
+                    Symbol = PostItemViewModel.DefaultLikeSymbol,
+                    Attitude = (int)PostReactionAttitude.Positive,
+                },
+                SessionToken).ConfigureAwait(true);
+
+            if (reaction is null)
+            {
+                item.IsLiked = false;
+                item.Upvotes = Math.Max(0, item.Upvotes - 1);
+            }
+            else
+            {
+                item.IsLiked = true;
+                item.Upvotes++;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (SolarApiException ex)
+        {
+            _toast.Error($"点赞失败：{ex.ApiMessage ?? ex.Message}");
+        }
+        finally
+        {
+            item.IsInteractionBusy = false;
+        }
+    }
+
+    public async Task ToggleBookmarkAsync(PostItemViewModel? item)
+    {
+        if (item is null || item.IsInteractionBusy || item.Id == Guid.Empty)
+        {
+            return;
+        }
+
+        try
+        {
+            item.IsInteractionBusy = true;
+            if (item.IsBookmarked)
+            {
+                await _api.UnbookmarkPostAsync(item.Id, SessionToken).ConfigureAwait(true);
+                item.IsBookmarked = false;
+                _toast.Success("已取消收藏");
+            }
+            else
+            {
+                await _api.BookmarkPostAsync(item.Id, SessionToken).ConfigureAwait(true);
+                item.IsBookmarked = true;
+                _toast.Success("已收藏");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (SolarApiException ex)
+        {
+            _toast.Error($"收藏失败：{ex.ApiMessage ?? ex.Message}");
+        }
+        finally
+        {
+            item.IsInteractionBusy = false;
+        }
+    }
+
+    private void NotifyFeedState()
+    {
+        OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(HasError));
+        OnPropertyChanged(nameof(EmptyVisibility));
+        OnPropertyChanged(nameof(LoadMoreVisibility));
+        OnPropertyChanged(nameof(EndOfFeedVisibility));
+        OnPropertyChanged(nameof(ShowFullPageLoading));
+        OnPropertyChanged(nameof(ShowFullPageError));
+        OnPropertyChanged(nameof(ShowInlineError));
+        OnPropertyChanged(nameof(ShowToolbarBusy));
+        OnPropertyChanged(nameof(CanRefresh));
     }
 
     [RelayCommand]
@@ -269,7 +390,7 @@ public partial class PostFeedViewModel : ObservableObject
             if (!ct.IsCancellationRequested)
             {
                 IsLoadingMore = false;
-                OnPropertyChanged(nameof(LoadMoreVisibility));
+                NotifyFeedState();
             }
         }
     }

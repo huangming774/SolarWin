@@ -1,61 +1,626 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<Page x:Name="RootPage"
+<Page
+    x:Name="RootPage"
     x:Class="SolarWin.Views.OrderPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:vm="using:SolarWin.ViewModels"
-    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-    <Grid>
+    xmlns:vm="using:SolarWin.ViewModels">
+
+    <Page.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <LinearGradientBrush x:Key="OrderHeroBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Offset="0" Color="#FF0B3B86" />
+                        <GradientStop Offset="0.58" Color="#FF134DA8" />
+                        <GradientStop Offset="1" Color="#FF1F63C8" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="OrderProductImageBgBrush" Color="#FFF4F6FA" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <LinearGradientBrush x:Key="OrderHeroBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Offset="0" Color="#FF0A2A5E" />
+                        <GradientStop Offset="0.58" Color="#FF103B7D" />
+                        <GradientStop Offset="1" Color="#FF194F9E" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="OrderProductImageBgBrush" Color="#FF262A32" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <LinearGradientBrush x:Key="OrderHeroBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Offset="0" Color="#FF0A2A5E" />
+                        <GradientStop Offset="0.58" Color="#FF103B7D" />
+                        <GradientStop Offset="1" Color="#FF194F9E" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="OrderProductImageBgBrush" Color="#FF262A32" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <Style x:Key="OrderCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="16" />
+            </Style>
+
+            <Style x:Key="OrderPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="Padding" Value="16,6" />
+                <Setter Property="CornerRadius" Value="10" />
+            </Style>
+
+            <Style x:Key="OrderSecondaryButtonStyle" TargetType="Button">
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="Padding" Value="14,6" />
+                <Setter Property="CornerRadius" Value="10" />
+            </Style>
+
+            <Style x:Key="OrderCartItemContainerStyle" TargetType="ListViewItem">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+            </Style>
+        </ResourceDictionary>
+    </Page.Resources>
+
+    <Grid
+        x:Name="LayoutRoot"
+        Padding="24,18,24,20"
+        RowSpacing="14"
+        SizeChanged="LayoutRoot_OnSizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid Padding="28,22" Background="#FF0B3B86" ColumnSpacing="16">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <StackPanel Spacing="4">
-                <TextBlock Foreground="White" FontSize="28" FontWeight="SemiBold" Text="瑞幸咖啡" />
-                <TextBlock Foreground="#DDE8F7FF" Text="选门店、挑咖啡，预览确认后创建真实自提订单" />
-            </StackPanel>
-            <ProgressRing Grid.Column="1" Width="28" Height="28" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
-        </Grid>
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="LayoutStates">
+                <VisualState x:Name="Wide" />
+                <VisualState x:Name="Narrow">
+                    <VisualState.Setters>
+                        <Setter Target="LayoutRoot.Padding" Value="14,12,14,14" />
+                        <Setter Target="HeroCard.Padding" Value="16,14" />
+                        <Setter Target="HeroActions.(Grid.Row)" Value="1" />
+                        <Setter Target="HeroActions.(Grid.Column)" Value="0" />
+                        <Setter Target="HeroActions.HorizontalAlignment" Value="Left" />
+                        <Setter Target="HeroActions.Margin" Value="0,12,0,0" />
+                        <Setter Target="EndpointBox.(Grid.Row)" Value="1" />
+                        <Setter Target="EndpointBox.(Grid.Column)" Value="0" />
+                        <Setter Target="EndpointBox.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="TokenBox.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="ShopKeywordBox.(Grid.Row)" Value="1" />
+                        <Setter Target="ShopKeywordBox.(Grid.Column)" Value="0" />
+                        <Setter Target="ShopKeywordBox.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="LocationBox.(Grid.ColumnSpan)" Value="3" />
+                        <Setter Target="SearchShopsButton.(Grid.Row)" Value="1" />
+                        <Setter Target="SearchShopsButton.(Grid.Column)" Value="2" />
+                        <Setter Target="CartCard.(Grid.Row)" Value="1" />
+                        <Setter Target="CartCard.(Grid.Column)" Value="0" />
+                        <Setter Target="CartCard.Margin" Value="0,14,0,0" />
+                        <Setter Target="CartCard.MaxHeight" Value="460" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
 
-        <Grid Grid.Row="1" Padding="28,22" ColumnSpacing="20">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="2*" MinWidth="480"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel Spacing="18">
-                    <Border Padding="18" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-                        <StackPanel Spacing="12">
-                            <TextBlock FontSize="17" FontWeight="SemiBold" Text="连接与门店" />
-                            <PasswordBox x:Name="TokenBox" Header="MCP 密钥" PlaceholderText="Bearer 后面的密钥" PasswordChanged="TokenBox_OnPasswordChanged" />
-                            <Button HorizontalAlignment="Left" Content="安全保存密钥" Command="{x:Bind ViewModel.SaveTokenCommand}" />
-                            <Grid ColumnSpacing="10"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBox Header="所在城市" Text="{x:Bind ViewModel.LocationText, Mode=TwoWay}" PlaceholderText="例如：北京、杭州；留空自动定位" />
-                                <TextBox Grid.Column="1" Header="门店名称（可选）" Text="{x:Bind ViewModel.ShopKeyword, Mode=TwoWay}" PlaceholderText="例如：南京西路" />
-                                <Button Grid.Column="2" VerticalAlignment="Bottom" Content="查找门店" Command="{x:Bind ViewModel.SearchShopsCommand}" />
-                            </Grid>
-                            <ComboBox Header="取餐门店" ItemsSource="{x:Bind ViewModel.Shops}" SelectedItem="{x:Bind ViewModel.SelectedShop, Mode=TwoWay}" DisplayMemberPath="DisplayText" PlaceholderText="请选择门店" />
+        <!-- Hero header -->
+        <Border
+            x:Name="HeroCard"
+            Padding="22,16"
+            Background="{ThemeResource OrderHeroBrush}"
+            CornerRadius="18">
+            <Grid ColumnSpacing="16">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Border
+                            Width="36"
+                            Height="36"
+                            Background="#24FFFFFF"
+                            CornerRadius="11">
+                            <Image
+                                Width="22"
+                                Height="22"
+                                Source="ms-appx:///Assets/java.png"
+                                Stretch="Uniform" />
+                        </Border>
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            FontSize="24"
+                            FontWeight="SemiBold"
+                            Foreground="White"
+                            Text="瑞幸咖啡" />
+                        <Border
+                            Padding="8,3"
+                            VerticalAlignment="Center"
+                            Background="#22FFFFFF"
+                            CornerRadius="8">
+                            <TextBlock
+                                FontSize="11"
+                                FontWeight="SemiBold"
+                                Foreground="#E6F2FF"
+                                Text="到店自提" />
+                        </Border>
+                    </StackPanel>
+
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse
+                            Width="7"
+                            Height="7"
+                            VerticalAlignment="Center"
+                            Fill="#FF7CE3B3" />
+                        <TextBlock
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            FontSize="13"
+                            Foreground="#E8F3FF"
+                            Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                            TextWrapping="WrapWholeWords" />
+                        <ProgressRing
+                            Grid.Column="2"
+                            Width="16"
+                            Height="16"
+                            VerticalAlignment="Center"
+                            Foreground="White"
+                            IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
+                    </Grid>
+                </StackPanel>
+
+                <StackPanel
+                    x:Name="HeroActions"
+                    Grid.Column="1"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <!-- Saved token badge -->
+                    <Border
+                        Padding="10,6"
+                        VerticalAlignment="Center"
+                        Background="#24FFFFFF"
+                        BorderBrush="#3DFFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Visibility="{x:Bind ViewModel.TokenSavedVisibility, Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="#FF5CE196" />
+                            <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="White" Text="已保存密钥" />
                         </StackPanel>
                     </Border>
 
-                    <Grid ColumnSpacing="10"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBox Header="想喝什么" Text="{x:Bind ViewModel.SearchText, Mode=TwoWay}" PlaceholderText="留空全量扫描当前门店咖啡菜单，也可输入生椰拿铁等关键词" />
-                        <Button Grid.Column="1" VerticalAlignment="Bottom" Style="{StaticResource AccentButtonStyle}" Content="查找咖啡" Command="{x:Bind ViewModel.SearchProductsCommand}" />
+                    <!-- Missing token badge -->
+                    <Border
+                        Padding="10,6"
+                        VerticalAlignment="Center"
+                        Background="#33FFB900"
+                        BorderBrush="#66FFD166"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Visibility="{x:Bind ViewModel.TokenMissingVisibility, Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="#FFFFD166" />
+                            <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="White" Text="未配置密钥" />
+                        </StackPanel>
+                    </Border>
+
+                    <Button
+                        MinHeight="36"
+                        Padding="12,6"
+                        Background="#24FFFFFF"
+                        BorderBrush="#42FFFFFF"
+                        Command="{x:Bind ViewModel.ToggleConfigCommand}"
+                        CornerRadius="10"
+                        Foreground="White"
+                        ToolTipService.ToolTip="展开或收起 MCP API 地址与密钥设置">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon FontSize="14" Glyph="&#xE8D7;" />
+                            <TextBlock Text="{x:Bind ViewModel.ConfigToggleLabel, Mode=OneWay}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Main Workspace -->
+        <Grid
+            x:Name="WorkspaceGrid"
+            Grid.Row="1"
+            ColumnSpacing="16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="CartColumn" Width="360" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Column: Config + Store/Menu Search + Products -->
+            <ScrollViewer
+                Grid.Row="0"
+                Grid.Column="0"
+                HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto">
+                <StackPanel Padding="0,0,4,12" Spacing="14">
+
+                    <!-- Collapsible API & Token Configuration Card -->
+                    <Border
+                        Padding="18"
+                        Style="{StaticResource OrderCardStyle}"
+                        Visibility="{x:Bind ViewModel.ConfigVisibility, Mode=OneWay}">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="9">
+                                    <Border
+                                        Width="32"
+                                        Height="32"
+                                        Background="{ThemeResource AccentFillColorSecondaryBrush}"
+                                        CornerRadius="9">
+                                        <FontIcon
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            FontSize="15"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            Glyph="&#xE8D7;" />
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock FontSize="15" FontWeight="SemiBold" Text="API 与密钥配置" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="使用 Windows DPAPI 本机加密保存，填过一次后切页或重启自动加载"
+                                            TextWrapping="WrapWholeWords" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <Border
+                                    Grid.Column="1"
+                                    Padding="9,4"
+                                    VerticalAlignment="Center"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    CornerRadius="8">
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind ViewModel.TokenStatusText, Mode=OneWay}" />
+                                </Border>
+                            </Grid>
+
+                            <Grid ColumnSpacing="12" RowSpacing="10">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.2*" />
+                                    <ColumnDefinition Width="1*" />
+                                </Grid.ColumnDefinitions>
+
+                                <PasswordBox
+                                    x:Name="TokenBox"
+                                    CornerRadius="10"
+                                    Header="瑞幸 MCP 密钥（Bearer Token）"
+                                    KeyDown="TokenBox_OnKeyDown"
+                                    PasswordChanged="TokenBox_OnPasswordChanged"
+                                    PasswordRevealMode="Peek"
+                                    PlaceholderText="粘贴 Bearer 后的密钥（带 Bearer 前缀会自动识别）" />
+
+                                <TextBox
+                                    x:Name="EndpointBox"
+                                    Grid.Column="1"
+                                    CornerRadius="10"
+                                    Header="MCP API 地址"
+                                    KeyDown="TokenBox_OnKeyDown"
+                                    PlaceholderText="https://gwmcp.lkcoffee.com/order/user/mcp"
+                                    Text="{x:Bind ViewModel.Endpoint, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            </Grid>
+
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    Command="{x:Bind ViewModel.SaveTokenCommand}"
+                                    Style="{StaticResource OrderPrimaryButtonStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon FontSize="13" Glyph="&#xE74E;" />
+                                        <TextBlock Text="保存配置" />
+                                    </StackPanel>
+                                </Button>
+                                <Button
+                                    Command="{x:Bind ViewModel.ResetEndpointCommand}"
+                                    Content="恢复默认地址"
+                                    Style="{StaticResource OrderSecondaryButtonStyle}"
+                                    Visibility="{x:Bind ViewModel.ResetEndpointVisibility, Mode=OneWay}" />
+                                <Button
+                                    Click="ClearToken_OnClick"
+                                    Content="清除已保存密钥"
+                                    Style="{StaticResource OrderSecondaryButtonStyle}"
+                                    Visibility="{x:Bind ViewModel.ClearTokenVisibility, Mode=OneWay}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Store & Coffee Search Card -->
+                    <Border Padding="18" Style="{StaticResource OrderCardStyle}">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon
+                                        FontSize="15"
+                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                        Glyph="&#xE707;" />
+                                    <TextBlock FontSize="15" FontWeight="SemiBold" Text="门店与菜单" />
+                                </StackPanel>
+                                <Border
+                                    Grid.Column="1"
+                                    Padding="9,3"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    CornerRadius="8"
+                                    Visibility="{x:Bind ViewModel.ShopsCountVisibility, Mode=OneWay}">
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind ViewModel.ShopsCountText, Mode=OneWay}" />
+                                </Border>
+                            </Grid>
+
+                            <!-- City + Shop keyword + Search shops -->
+                            <Grid ColumnSpacing="10" RowSpacing="10">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBox
+                                    x:Name="LocationBox"
+                                    CornerRadius="10"
+                                    Header="所在城市"
+                                    KeyDown="ShopSearch_OnKeyDown"
+                                    PlaceholderText="例如：北京、杭州；留空自动定位"
+                                    Text="{x:Bind ViewModel.LocationText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                                <TextBox
+                                    x:Name="ShopKeywordBox"
+                                    Grid.Column="1"
+                                    CornerRadius="10"
+                                    Header="门店名称（可选）"
+                                    KeyDown="ShopSearch_OnKeyDown"
+                                    PlaceholderText="例如：南京西路"
+                                    Text="{x:Bind ViewModel.ShopKeyword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                                <Button
+                                    x:Name="SearchShopsButton"
+                                    Grid.Column="2"
+                                    VerticalAlignment="Bottom"
+                                    Command="{x:Bind ViewModel.SearchShopsCommand}"
+                                    Style="{StaticResource OrderSecondaryButtonStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon FontSize="13" Glyph="&#xE707;" />
+                                        <TextBlock Text="查找门店" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+
+                            <!-- Full-width Shop Selector -->
+                            <ComboBox
+                                HorizontalAlignment="Stretch"
+                                CornerRadius="10"
+                                DisplayMemberPath="DisplayText"
+                                Header="取餐门店"
+                                ItemsSource="{x:Bind ViewModel.Shops}"
+                                PlaceholderText="请先查找并选择自提门店"
+                                SelectedItem="{x:Bind ViewModel.SelectedShop, Mode=TwoWay}" />
+
+                            <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <!-- Coffee search -->
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox
+                                    CornerRadius="10"
+                                    Header="想喝什么"
+                                    KeyDown="ProductSearch_OnKeyDown"
+                                    PlaceholderText="留空扫描当前门店全部咖啡，或输入生椰拿铁等关键词"
+                                    Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button
+                                    Grid.Column="1"
+                                    VerticalAlignment="Bottom"
+                                    Command="{x:Bind ViewModel.SearchProductsCommand}"
+                                    Style="{StaticResource OrderPrimaryButtonStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon FontSize="13" Glyph="&#xE721;" />
+                                        <TextBlock Text="查找咖啡" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Menu Header -->
+                    <Grid
+                        Margin="2,2,2,0"
+                        ColumnSpacing="10"
+                        Visibility="{x:Bind ViewModel.ProductsVisibility, Mode=OneWay}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock VerticalAlignment="Center" FontSize="15" FontWeight="SemiBold" Text="门店菜单" />
+                        <Border
+                            Grid.Column="1"
+                            Padding="8,2"
+                            VerticalAlignment="Center"
+                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                            CornerRadius="8"
+                            Visibility="{x:Bind ViewModel.ProductsCountVisibility, Mode=OneWay}">
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.ProductsCountText, Mode=OneWay}" />
+                        </Border>
+                        <TextBlock
+                            Grid.Column="2"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="点击商品图或「规格」可选杯型、冷热与糖度" />
                     </Grid>
 
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Products}">
-                        <ItemsRepeater.Layout><UniformGridLayout MinItemWidth="220" MinColumnSpacing="12" MinRowSpacing="12" /></ItemsRepeater.Layout>
+                    <!-- Empty Menu Guide -->
+                    <Border
+                        Padding="28,34"
+                        Style="{StaticResource OrderCardStyle}"
+                        Visibility="{x:Bind ViewModel.EmptyProductsVisibility, Mode=OneWay}">
+                        <StackPanel MaxWidth="460" HorizontalAlignment="Center" Spacing="12">
+                            <Border
+                                Width="56"
+                                Height="56"
+                                HorizontalAlignment="Center"
+                                Background="{ThemeResource AccentFillColorSecondaryBrush}"
+                                CornerRadius="16">
+                                <Image
+                                    Width="30"
+                                    Height="30"
+                                    Source="ms-appx:///Assets/java.png"
+                                    Stretch="Uniform" />
+                            </Border>
+                            <TextBlock
+                                HorizontalAlignment="Center"
+                                FontSize="17"
+                                FontWeight="SemiBold"
+                                Text="选好门店，开始挑一杯咖啡" />
+                            <TextBlock
+                                HorizontalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="先查找并确认自提门店，再点击「查找咖啡」加载门店菜单；密钥只需保存一次，切页或重启都会自动保留。"
+                                TextAlignment="Center"
+                                TextWrapping="WrapWholeWords" />
+                            <StackPanel
+                                Margin="0,4,0,0"
+                                HorizontalAlignment="Center"
+                                Orientation="Horizontal"
+                                Spacing="8">
+                                <Border Padding="10,5" Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="8">
+                                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" Text="1. 保存密钥" />
+                                </Border>
+                                <Border Padding="10,5" Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="8">
+                                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" Text="2. 选择门店" />
+                                </Border>
+                                <Border Padding="10,5" Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="8">
+                                    <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" Text="3. 挑咖啡预览下单" />
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Product Grid -->
+                    <ItemsRepeater
+                        ItemsSource="{x:Bind ViewModel.Products}"
+                        Visibility="{x:Bind ViewModel.ProductsVisibility, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <UniformGridLayout
+                                ItemsStretch="Fill"
+                                MinColumnSpacing="12"
+                                MinItemWidth="236"
+                                MinRowSpacing="12" />
+                        </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="vm:OrderProduct">
-                                <Border Margin="0,0,0,12" Padding="14" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+                                <Border
+                                    Padding="12"
+                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="14">
                                     <StackPanel Spacing="10">
-                                        <Button Padding="0" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch" Tag="{x:Bind}" Click="ProductImage_OnClick" ToolTipService.ToolTip="点击选择杯型、冷热、糖度等规格">
-                                            <Border Height="200" Padding="8" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="6">
+                                        <Button
+                                            Padding="0"
+                                            HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Stretch"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Click="ProductImage_OnClick"
+                                            CornerRadius="10"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="点击选择杯型、冷热、糖度等规格">
+                                            <Border
+                                                Height="170"
+                                                Padding="8"
+                                                Background="{ThemeResource OrderProductImageBgBrush}"
+                                                CornerRadius="10">
                                                 <Image Source="{x:Bind PictureSource, Mode=OneTime}" Stretch="Uniform" />
                                             </Border>
                                         </Button>
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Name}" TextWrapping="Wrap" />
-                                        <Grid><TextBlock VerticalAlignment="Center" Foreground="#FF0B60B7" FontSize="18" FontWeight="SemiBold" Text="{x:Bind PriceText, Mode=OneWay}"/><Button HorizontalAlignment="Right" Content="加入" Command="{Binding ElementName=RootPage, Path=ViewModel.AddToCartCommand}" CommandParameter="{x:Bind}" /></Grid>
+
+                                        <TextBlock
+                                            MinHeight="38"
+                                            FontSize="14"
+                                            FontWeight="SemiBold"
+                                            MaxLines="2"
+                                            Text="{x:Bind Name}"
+                                            TextTrimming="CharacterEllipsis"
+                                            TextWrapping="WrapWholeWords" />
+
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FontSize="15"
+                                                FontWeight="SemiBold"
+                                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                Text="{x:Bind PriceText, Mode=OneWay}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                                <Button
+                                                    Padding="8,4"
+                                                    Click="ProductImage_OnClick"
+                                                    Content="规格"
+                                                    CornerRadius="8"
+                                                    FontSize="12"
+                                                    Tag="{x:Bind}"
+                                                    ToolTipService.ToolTip="自定义杯型、冷热、糖度" />
+                                                <Button
+                                                    Padding="9,4"
+                                                    Command="{Binding ElementName=RootPage, Path=ViewModel.AddToCartCommand}"
+                                                    CommandParameter="{x:Bind}"
+                                                    Content="加入"
+                                                    CornerRadius="8"
+                                                    FontSize="12"
+                                                    Style="{StaticResource AccentButtonStyle}" />
+                                            </StackPanel>
+                                        </Grid>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>
@@ -64,35 +629,280 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <Border Grid.Column="1" Padding="18" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <StackPanel Spacing="5"><TextBlock FontSize="20" FontWeight="SemiBold" Text="购物车"/><TextBlock Opacity="0.7" Text="真实下单前必须先预览最终价格"/></StackPanel>
-                    <ListView Grid.Row="1" Margin="0,14" ItemsSource="{x:Bind ViewModel.Cart}">
-                        <ListView.ItemTemplate><DataTemplate x:DataType="vm:OrderProduct"><Grid Padding="0,8" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock FontWeight="SemiBold" Text="{x:Bind Name}"/><TextBlock FontSize="12" Opacity="0.7" Text="{x:Bind AttrSummary}" Visibility="{x:Bind HasAttrSummary}" TextWrapping="Wrap"/><StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0"><Button Content="−" Padding="10,2" Command="{Binding ElementName=RootPage, Path=ViewModel.DecreaseCartItemCommand}" CommandParameter="{x:Bind}"/><TextBlock VerticalAlignment="Center" Opacity="0.7" Text="{x:Bind AmountText, Mode=OneWay}"/><Button Content="+" Padding="10,2" Command="{Binding ElementName=RootPage, Path=ViewModel.IncreaseCartItemCommand}" CommandParameter="{x:Bind}"/><Button Content="删除" Padding="10,2" Command="{Binding ElementName=RootPage, Path=ViewModel.RemoveFromCartCommand}" CommandParameter="{x:Bind}"/></StackPanel></StackPanel><TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind PriceText, Mode=OneWay}"/></Grid></DataTemplate></ListView.ItemTemplate>
-                    </ListView>
-                    <StackPanel Grid.Row="2" Spacing="10">
-                        <TextBlock FontWeight="SemiBold" Text="{x:Bind ViewModel.CartTotalText, Mode=OneWay}" />
-                        <TextBlock Text="{x:Bind ViewModel.DisplayPaymentSummary, Mode=OneWay}" TextWrapping="Wrap" />
-                        <TextBlock Text="{x:Bind ViewModel.StatusText, Mode=OneWay}" TextWrapping="Wrap"/>
-                        <Button Content="预览最终价格" Command="{x:Bind ViewModel.PreviewCommand}"/>
-                        <Button Style="{StaticResource AccentButtonStyle}" Content="确认并创建真实订单" Click="CreateOrder_OnClick"/>
-                        <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.HasOrderId, Mode=OneWay}">
-                            <TextBox Header="订单号" Text="{x:Bind ViewModel.OrderId, Mode=TwoWay}" PlaceholderText="创建后自动填入；也可粘贴瑞幸订单号恢复查询" />
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <Button HorizontalAlignment="Stretch" Content="查询支付状态" Command="{x:Bind ViewModel.QueryOrderStatusCommand}" />
-                                <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="取消订单" Click="CancelOrder_OnClick" />
-                            </Grid>
-                        </StackPanel>
-                        <Border Padding="12" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Visibility="{x:Bind ViewModel.PayVisibility, Mode=OneWay}">
-                            <StackPanel HorizontalAlignment="Center" Spacing="10">
-                                <TextBlock FontWeight="SemiBold" Text="微信扫码支付" />
-                                <Image Width="230" Height="230" Source="{x:Bind ViewModel.PayImageSource, Mode=OneWay}" Stretch="Uniform" />
-                                <Button HorizontalAlignment="Stretch" Content="在浏览器中打开支付二维码" Click="OpenPayment_OnClick" Visibility="{x:Bind ViewModel.CanOpenPayInBrowser, Mode=OneWay}" />
-                                <TextBlock FontSize="12" Opacity="0.7" Text="支付完成后请点“查询支付状态”确认并查看取餐码" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
+            <!-- Right Column: Cart & Checkout -->
+            <Border
+                x:Name="CartCard"
+                Grid.Row="0"
+                Grid.Column="1"
+                Padding="18"
+                Style="{StaticResource OrderCardStyle}">
+                <Grid RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Cart Header -->
+                    <StackPanel Spacing="3">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                VerticalAlignment="Center"
+                                FontSize="16"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Glyph="&#xE7BF;" />
+                            <TextBlock
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                FontSize="17"
+                                FontWeight="SemiBold"
+                                Text="购物车" />
+                            <Border
+                                Grid.Column="2"
+                                Padding="9,3"
+                                VerticalAlignment="Center"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                CornerRadius="8">
+                                <TextBlock
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind ViewModel.CartCountText, Mode=OneWay}" />
+                            </Border>
+                        </Grid>
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="真实下单前请先预览最终价格" />
                     </StackPanel>
+
+                    <!-- Cart Items or Empty State -->
+                    <Grid Grid.Row="1">
+                        <StackPanel
+                            Padding="0,24"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="8"
+                            Visibility="{x:Bind ViewModel.EmptyCartVisibility, Mode=OneWay}">
+                            <Border
+                                Width="48"
+                                Height="48"
+                                HorizontalAlignment="Center"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                CornerRadius="14">
+                                <FontIcon
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    FontSize="20"
+                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                    Glyph="&#xE7BF;" />
+                            </Border>
+                            <TextBlock
+                                HorizontalAlignment="Center"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="购物车还是空的" />
+                            <TextBlock
+                                HorizontalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="点击左侧商品加入或选规格" />
+                        </StackPanel>
+
+                        <ListView
+                            ItemContainerStyle="{StaticResource OrderCartItemContainerStyle}"
+                            ItemsSource="{x:Bind ViewModel.Cart}"
+                            SelectionMode="None"
+                            Visibility="{x:Bind ViewModel.CartVisibility, Mode=OneWay}">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="vm:OrderProduct">
+                                    <Border
+                                        Margin="0,0,0,8"
+                                        Padding="11,9"
+                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        CornerRadius="10">
+                                        <StackPanel Spacing="6">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    FontWeight="SemiBold"
+                                                    Text="{x:Bind Name}"
+                                                    TextWrapping="WrapWholeWords" />
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Top"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                    Text="{x:Bind PriceText, Mode=OneWay}" />
+                                            </Grid>
+
+                                            <TextBlock
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind AttrSummary}"
+                                                TextWrapping="WrapWholeWords"
+                                                Visibility="{x:Bind HasAttrSummary}" />
+
+                                            <Grid>
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <Button
+                                                        MinWidth="28"
+                                                        Padding="8,2"
+                                                        Command="{Binding ElementName=RootPage, Path=ViewModel.DecreaseCartItemCommand}"
+                                                        CommandParameter="{x:Bind}"
+                                                        Content="−"
+                                                        CornerRadius="7" />
+                                                    <TextBlock
+                                                        MinWidth="22"
+                                                        VerticalAlignment="Center"
+                                                        FontWeight="SemiBold"
+                                                        Text="{x:Bind Amount, Mode=OneWay}"
+                                                        TextAlignment="Center" />
+                                                    <Button
+                                                        MinWidth="28"
+                                                        Padding="8,2"
+                                                        Command="{Binding ElementName=RootPage, Path=ViewModel.IncreaseCartItemCommand}"
+                                                        CommandParameter="{x:Bind}"
+                                                        Content="+"
+                                                        CornerRadius="7" />
+                                                </StackPanel>
+                                                <Button
+                                                    Padding="8,2"
+                                                    HorizontalAlignment="Right"
+                                                    Command="{Binding ElementName=RootPage, Path=ViewModel.RemoveFromCartCommand}"
+                                                    CommandParameter="{x:Bind}"
+                                                    Content="删除"
+                                                    CornerRadius="7"
+                                                    FontSize="12" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Grid>
+
+                    <!-- Checkout + Order Status + Payment QR -->
+                    <ScrollViewer
+                        Grid.Row="2"
+                        MaxHeight="480"
+                        HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="10">
+                            <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <!-- Price Summary -->
+                            <Border
+                                Padding="12,10"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                CornerRadius="10">
+                                <StackPanel Spacing="6">
+                                    <Grid>
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="商品估价" />
+                                        <TextBlock
+                                            HorizontalAlignment="Right"
+                                            FontSize="18"
+                                            FontWeight="SemiBold"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            Text="{x:Bind ViewModel.CartTotalAmountText, Mode=OneWay}" />
+                                    </Grid>
+                                    <TextBlock
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind ViewModel.DisplayPaymentSummary, Mode=OneWay}"
+                                        TextWrapping="WrapWholeWords"
+                                        Visibility="{x:Bind ViewModel.HasPaymentSummaryVisibility, Mode=OneWay}" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Primary Checkout Actions -->
+                            <StackPanel Spacing="8">
+                                <Button
+                                    HorizontalAlignment="Stretch"
+                                    Command="{x:Bind ViewModel.PreviewCommand}"
+                                    Content="预览最终价格"
+                                    Style="{StaticResource OrderSecondaryButtonStyle}" />
+                                <Button
+                                    HorizontalAlignment="Stretch"
+                                    MinHeight="40"
+                                    Click="CreateOrder_OnClick"
+                                    Content="确认并创建真实订单"
+                                    Style="{StaticResource OrderPrimaryButtonStyle}" />
+                            </StackPanel>
+
+                            <!-- Active Order Lookup & Cancel -->
+                            <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.HasOrderId, Mode=OneWay}">
+                                <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                <TextBox
+                                    CornerRadius="10"
+                                    Header="订单号"
+                                    PlaceholderText="创建后自动填入；也可粘贴瑞幸订单号查询"
+                                    Text="{x:Bind ViewModel.OrderId, Mode=TwoWay}" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button
+                                        HorizontalAlignment="Stretch"
+                                        Command="{x:Bind ViewModel.QueryOrderStatusCommand}"
+                                        Content="查询支付状态"
+                                        Style="{StaticResource OrderSecondaryButtonStyle}" />
+                                    <Button
+                                        Grid.Column="1"
+                                        HorizontalAlignment="Stretch"
+                                        Click="CancelOrder_OnClick"
+                                        Content="取消订单"
+                                        Style="{StaticResource OrderSecondaryButtonStyle}" />
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- Payment QR Code -->
+                            <Border
+                                Padding="14"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                CornerRadius="12"
+                                Visibility="{x:Bind ViewModel.PayVisibility, Mode=OneWay}">
+                                <StackPanel HorizontalAlignment="Center" Spacing="10">
+                                    <TextBlock HorizontalAlignment="Center" FontWeight="SemiBold" Text="微信扫码支付" />
+                                    <Border
+                                        Padding="8"
+                                        HorizontalAlignment="Center"
+                                        Background="White"
+                                        CornerRadius="10">
+                                        <Image
+                                            Width="210"
+                                            Height="210"
+                                            Source="{x:Bind ViewModel.PayImageSource, Mode=OneWay}"
+                                            Stretch="Uniform" />
+                                    </Border>
+                                    <Button
+                                        HorizontalAlignment="Stretch"
+                                        Click="OpenPayment_OnClick"
+                                        Content="在浏览器中打开支付二维码"
+                                        Style="{StaticResource OrderSecondaryButtonStyle}"
+                                        Visibility="{x:Bind ViewModel.CanOpenPayInBrowser, Mode=OneWay}" />
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="支付完成后请点击「查询支付状态」确认并查看取餐码"
+                                        TextAlignment="Center"
+                                        TextWrapping="WrapWholeWords" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
                 </Grid>
             </Border>
         </Grid>

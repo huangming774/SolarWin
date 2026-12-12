@@ -12,6 +12,8 @@ public sealed class GeoSearchResponse
 
 public sealed class GeoResult
 {
+    public bool IsFallbackLocation { get; set; }
+
     [JsonPropertyName("id")]
     public long Id { get; set; }
 
@@ -101,19 +103,19 @@ public sealed class CurrentWeatherBlock
     public string? Time { get; set; }
 
     [JsonPropertyName("temperature_2m")]
-    public double Temperature2m { get; set; }
+    public double? Temperature2m { get; set; }
 
     [JsonPropertyName("relative_humidity_2m")]
-    public int RelativeHumidity2m { get; set; }
+    public int? RelativeHumidity2m { get; set; }
 
     [JsonPropertyName("apparent_temperature")]
-    public double ApparentTemperature { get; set; }
+    public double? ApparentTemperature { get; set; }
 
     [JsonPropertyName("weather_code")]
-    public int WeatherCode { get; set; }
+    public int? WeatherCode { get; set; }
 
     [JsonPropertyName("wind_speed_10m")]
-    public double WindSpeed10m { get; set; }
+    public double? WindSpeed10m { get; set; }
 
     [JsonPropertyName("precipitation")]
     public double Precipitation { get; set; }

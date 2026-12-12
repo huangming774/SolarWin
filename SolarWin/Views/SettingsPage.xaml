@@ -6,197 +6,281 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:models="using:SolarWin.Models"
     xmlns:vm="using:SolarWin.ViewModels"
     mc:Ignorable="d">
 
     <Page.Resources>
-        <Style x:Key="SettingsCardStyle" TargetType="Border">
-            <Setter Property="Padding" Value="22" />
-            <Setter Property="CornerRadius" Value="14" />
-            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-        </Style>
-        <Style x:Key="SettingsTitleStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="18" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style x:Key="SettingsDescriptionStyle" TargetType="TextBlock">
-            <Setter Property="Opacity" Value="0.68" />
-            <Setter Property="TextWrapping" Value="WrapWholeWords" />
-        </Style>
-        <Style x:Key="SettingsIconStyle" TargetType="FontIcon">
-            <Setter Property="FontSize" Value="18" />
-            <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style x:Key="SettingsListItemStyle" TargetType="ListViewItem">
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-        </Style>
+        <ResourceDictionary>
+            <Style x:Key="SettingsCardStyle" TargetType="Border">
+                <Setter Property="Padding" Value="20,18" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+            </Style>
+            <Style x:Key="SettingsSectionTitleStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="16" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="SettingsIconStyle" TargetType="FontIcon">
+                <Setter Property="FontSize" Value="16" />
+                <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="SettingsDescriptionStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="WrapWholeWords" />
+            </Style>
+            <Style x:Key="SettingsDividerStyle" TargetType="Rectangle">
+                <Setter Property="Height" Value="1" />
+                <Setter Property="Fill" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            </Style>
+            <Style x:Key="SettingsCompactButtonStyle" TargetType="Button">
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="12,5" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+            <Style x:Key="SettingsPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="14,5" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+            <Style x:Key="SettingsBadgeBorderStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="8,3" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+        </ResourceDictionary>
     </Page.Resources>
 
-    <Grid>
-        <VisualStateManager.VisualStateGroups>
-            <VisualStateGroup>
-                <VisualState x:Name="WideLayout" />
-                <VisualState x:Name="NarrowLayout">
-                    <VisualState.StateTriggers>
-                        <AdaptiveTrigger MinWindowWidth="0" />
-                    </VisualState.StateTriggers>
-                    <VisualState.Setters>
-                        <Setter Target="RightColumn.Width" Value="0" />
-                        <Setter Target="SecondaryPanel.(Grid.Column)" Value="0" />
-                        <Setter Target="SecondaryPanel.(Grid.Row)" Value="1" />
-                        <Setter Target="SecondaryPanel.Margin" Value="0,18,0,0" />
-                        <Setter Target="SettingsContent.Padding" Value="20,12,20,36" />
-                    </VisualState.Setters>
-                </VisualState>
-                <VisualState x:Name="ExpandedLayout">
-                    <VisualState.StateTriggers>
-                        <AdaptiveTrigger MinWindowWidth="1250" />
-                    </VisualState.StateTriggers>
-                </VisualState>
-            </VisualStateGroup>
-        </VisualStateManager.VisualStateGroups>
+    <Grid x:Name="LayoutRoot">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-        <ScrollViewer
-            x:Name="SettingsContent"
-            HorizontalScrollBarVisibility="Disabled"
-            Padding="32,16,32,40"
-            VerticalScrollBarVisibility="Auto">
-            <StackPanel
-                MaxWidth="1120"
-                HorizontalAlignment="Center"
-                Spacing="22">
+        <!-- Header & Category SelectorBar -->
+        <Grid
+            x:Name="HeaderContainer"
+            MaxWidth="880"
+            Padding="24,16,24,10"
+            HorizontalAlignment="Stretch"
+            RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-                <!-- Page header -->
-                <Grid ColumnSpacing="14">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button
+                    Width="36"
+                    Height="36"
+                    Padding="0"
+                    AutomationProperties.Name="返回"
+                    Click="Back_OnClick"
+                    CornerRadius="8"
+                    ToolTipService.ToolTip="返回">
+                    <FontIcon FontSize="15" Glyph="&#xE72B;" />
+                </Button>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                    <TextBlock
+                        AutomationProperties.HeadingLevel="Level1"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        Text="设置" />
+                    <TextBlock
+                        Style="{StaticResource SettingsDescriptionStyle}"
+                        Text="外观、通知偏好、账户与本机存储管理" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                    <ProgressRing
+                        Width="16"
+                        Height="16"
+                        VerticalAlignment="Center"
+                        IsActive="{x:Bind ViewModel.IsCheckingUpdates, Mode=OneWay}" />
                     <Button
-                        Width="40"
-                        Height="40"
-                        Click="Back_OnClick"
-                        ToolTipService.ToolTip="返回">
-                        <FontIcon FontSize="16" Glyph="&#xE72B;" />
+                        Command="{x:Bind ViewModel.CheckForUpdatesCommand}"
+                        IsEnabled="{x:Bind ViewModel.CanCheckUpdates, Mode=OneWay}"
+                        Style="{StaticResource SettingsCompactButtonStyle}"
+                        ToolTipService.ToolTip="检查 GitHub 是否有新版本">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon FontSize="14" Glyph="&#xE895;" />
+                            <TextBlock Text="检查更新" />
+                        </StackPanel>
                     </Button>
-                    <StackPanel Grid.Column="1" Spacing="2">
-                        <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="设置" />
-                        <TextBlock
-                            Opacity="0.65"
-                            Text="管理外观、桌面行为、账户与本地数据" />
-                    </StackPanel>
-                </Grid>
+                </StackPanel>
+            </Grid>
 
-                <Grid x:Name="BodyGrid" ColumnSpacing="20" RowSpacing="18">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition x:Name="LeftColumn" Width="*" />
-                        <ColumnDefinition x:Name="RightColumn" Width="380" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
+            <Border
+                Grid.Row="1"
+                Padding="6,3"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="12">
+                <SelectorBar
+                    x:Name="SettingsSelectorBar"
+                    AutomationProperties.Name="设置分类"
+                    SelectionChanged="SettingsSelectorBar_OnSelectionChanged">
+                    <SelectorBarItem x:Name="GeneralTab" Text="外观与常规" Tag="0" />
+                    <SelectorBarItem x:Name="NotificationsTab" Text="通知偏好" Tag="1" />
+                    <SelectorBarItem x:Name="AccountDataTab" Text="账户与数据" Tag="2" />
+                    <SelectorBarItem x:Name="AdvancedTab" Text="高级与关于" Tag="3" />
+                </SelectorBar>
+            </Border>
+        </Grid>
 
-                    <!-- Appearance and desktop -->
-                    <StackPanel x:Name="PrimaryPanel" Spacing="18">
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel Spacing="18">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE790;" Style="{StaticResource SettingsIconStyle}" />
-                                    <TextBlock Style="{StaticResource SettingsTitleStyle}" Text="外观" />
-                                </StackPanel>
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="220" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Spacing="3">
-                                        <TextBlock FontWeight="SemiBold" Text="应用主题" />
-                                        <TextBlock Style="{StaticResource SettingsDescriptionStyle}">
-                                            <Run Text="当前：" />
-                                            <Run Text="{x:Bind ViewModel.ThemeLabel, Mode=OneWay}" />
-                                        </TextBlock>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                                        <ComboBox
-                                            MinWidth="140"
-                                            SelectedIndex="{x:Bind ViewModel.SelectedThemeIndex, Mode=TwoWay}">
-                                            <ComboBoxItem Content="跟随系统" />
-                                            <ComboBoxItem Content="浅色" />
-                                            <ComboBoxItem Content="深色" />
-                                        </ComboBox>
-                                        <Button
-                                            Command="{x:Bind ViewModel.ApplyThemeCommand}"
-                                            Content="应用"
-                                            Style="{StaticResource AccentButtonStyle}" />
-                                    </StackPanel>
-                                </Grid>
+        <!-- Category content panels -->
+        <Grid Grid.Row="1">
+            <!-- 0: Appearance & General -->
+            <ScrollViewer
+                x:Name="GeneralPanel"
+                HorizontalContentAlignment="Stretch"
+                HorizontalScrollBarVisibility="Disabled"
+                HorizontalScrollMode="Disabled"
+                VerticalScrollBarVisibility="Auto">
+                <Grid HorizontalAlignment="Stretch">
+                    <StackPanel
+                        x:Name="GeneralContent"
+                        MaxWidth="880"
+                        Padding="24,6,24,36"
+                        HorizontalAlignment="Stretch"
+                        Spacing="16">
+
+                    <!-- Theme card -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="14">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE790;" Style="{StaticResource SettingsIconStyle}" />
+                                <TextBlock Style="{StaticResource SettingsSectionTitleStyle}" Text="外观" />
                             </StackPanel>
-                        </Border>
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="应用主题" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="选择浅色、深色或自动跟随 Windows 系统主题" />
+                                </StackPanel>
+                                <ComboBox
+                                    Grid.Column="1"
+                                    MinWidth="136"
+                                    VerticalAlignment="Center"
+                                    SelectedIndex="{x:Bind ViewModel.SelectedThemeIndex, Mode=TwoWay}">
+                                    <ComboBoxItem Content="跟随系统" />
+                                    <ComboBoxItem Content="浅色" />
+                                    <ComboBoxItem Content="深色" />
+                                </ComboBox>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
 
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel Spacing="16">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <!-- Wallpaper card -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <FontIcon Glyph="&#xEB9F;" Style="{StaticResource SettingsIconStyle}" />
-                                    <TextBlock Style="{StaticResource SettingsTitleStyle}" Text="背景壁纸" />
+                                    <TextBlock Style="{StaticResource SettingsSectionTitleStyle}" Text="背景壁纸" />
                                 </StackPanel>
                                 <TextBlock
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
                                     Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="自定义应用背景，并调整透明度、模糊和材质效果。" />
-                                <Border
-                                    Height="190"
-                                    Background="{ThemeResource LayerFillColorDefaultBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="12">
-                                    <Grid>
-                                        <Image
-                                            Source="{x:Bind ViewModel.WallpaperPreview, Mode=OneWay}"
-                                            Stretch="UniformToFill" />
-                                        <Border
-                                            Margin="12"
-                                            Padding="10,6"
-                                            HorizontalAlignment="Left"
-                                            VerticalAlignment="Bottom"
-                                            Background="#A8000000"
-                                            CornerRadius="7">
-                                            <TextBlock
-                                                MaxWidth="430"
-                                                Foreground="White"
-                                                Text="{x:Bind ViewModel.WallpaperPathText, Mode=OneWay}"
-                                                TextTrimming="CharacterEllipsis" />
-                                        </Border>
-                                    </Grid>
-                                </Border>
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button
-                                            Command="{x:Bind ViewModel.PickWallpaperCommand}"
-                                            Content="选择图片"
-                                            Style="{StaticResource AccentButtonStyle}" />
-                                        <Button
-                                            Command="{x:Bind ViewModel.ClearWallpaperCommand}"
-                                            Content="清除" />
+                                    Text="{x:Bind ViewModel.WallpaperStatusText, Mode=OneWay}" />
+                            </Grid>
+
+                            <Border
+                                Height="164"
+                                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10">
+                                <Grid>
+                                    <Image
+                                        Source="{x:Bind ViewModel.WallpaperPreview, Mode=OneWay}"
+                                        Stretch="UniformToFill"
+                                        Visibility="{x:Bind ViewModel.WallpaperPreviewVisibility, Mode=OneWay}" />
+                                    <StackPanel
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Spacing="6"
+                                        Visibility="{x:Bind ViewModel.WallpaperPlaceholderVisibility, Mode=OneWay}">
+                                        <FontIcon
+                                            HorizontalAlignment="Center"
+                                            FontSize="26"
+                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                            Glyph="&#xEB9F;" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="使用默认应用背景" />
                                     </StackPanel>
-                                    <ToggleSwitch
-                                        Grid.Column="1"
-                                        Header="启用壁纸"
-                                        IsOn="{x:Bind ViewModel.WallpaperEnabled, Mode=TwoWay}" />
+                                    <Border
+                                        Margin="10"
+                                        Padding="10,5"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Bottom"
+                                        Background="#A8000000"
+                                        CornerRadius="6"
+                                        Visibility="{x:Bind ViewModel.WallpaperPreviewVisibility, Mode=OneWay}">
+                                        <TextBlock
+                                            MaxWidth="360"
+                                            FontSize="12"
+                                            Foreground="White"
+                                            Text="{x:Bind ViewModel.WallpaperFileNameText, Mode=OneWay}"
+                                            TextTrimming="CharacterEllipsis" />
+                                    </Border>
                                 </Grid>
-                                <Grid ColumnSpacing="18">
+                            </Border>
+
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                                    <Button
+                                        Command="{x:Bind ViewModel.PickWallpaperCommand}"
+                                        Content="选择图片"
+                                        Style="{StaticResource SettingsPrimaryButtonStyle}" />
+                                    <Button
+                                        Command="{x:Bind ViewModel.ClearWallpaperCommand}"
+                                        Content="恢复默认"
+                                        IsEnabled="{x:Bind ViewModel.CanClearWallpaper, Mode=OneWay}"
+                                        Style="{StaticResource SettingsCompactButtonStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    IsOn="{x:Bind ViewModel.WallpaperEnabled, Mode=TwoWay}"
+                                    OffContent="已关闭"
+                                    OnContent="已启用" />
+                            </Grid>
+
+                            <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.WallpaperControlsVisibility, Mode=OneWay}">
+                                <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+                                <Grid x:Name="WallpaperSlidersGrid" ColumnSpacing="18" RowSpacing="10">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition x:Name="WallpaperCol0" Width="*" />
+                                        <ColumnDefinition x:Name="WallpaperCol1" Width="*" />
                                     </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
                                     <Slider
                                         Header="透明度"
                                         Maximum="100"
@@ -204,6 +288,7 @@
                                         StepFrequency="1"
                                         Value="{x:Bind ViewModel.WallpaperOpacity, Mode=TwoWay}" />
                                     <Slider
+                                        x:Name="WallpaperBlurSlider"
                                         Grid.Column="1"
                                         Header="模糊强度"
                                         Maximum="100"
@@ -211,403 +296,852 @@
                                         StepFrequency="1"
                                         Value="{x:Bind ViewModel.WallpaperBlur, Mode=TwoWay}" />
                                 </Grid>
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <TextBlock VerticalAlignment="Center" Opacity="0.68" Text="材质" />
-                                    <ToggleButton
-                                        MinWidth="96"
-                                        Content="玻璃"
-                                        IsChecked="{x:Bind ViewModel.IsGlassEffect, Mode=TwoWay}" />
-                                    <ToggleButton
-                                        MinWidth="96"
-                                        Content="磨砂"
-                                        IsChecked="{x:Bind ViewModel.IsFrostedEffect, Mode=TwoWay}" />
-                                </StackPanel>
-                                <TextBlock
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="{x:Bind ViewModel.WallpaperStatusText, Mode=OneWay}" />
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel Spacing="16">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE7F4;" Style="{StaticResource SettingsIconStyle}" />
-                                    <TextBlock Style="{StaticResource SettingsTitleStyle}" Text="桌面、托盘与通知" />
-                                </StackPanel>
-                                <ToggleSwitch
-                                    Header="关闭窗口时最小化到托盘"
-                                    IsOn="{x:Bind ViewModel.CloseToTray, Mode=TwoWay}" />
-                                <ToggleSwitch
-                                    Header="最小化时隐藏到托盘"
-                                    IsOn="{x:Bind ViewModel.MinimizeToTray, Mode=TwoWay}" />
-                                <ToggleSwitch
-                                    Header="使用 Windows 系统通知"
-                                    IsOn="{x:Bind ViewModel.UseSystemNotifications, Mode=TwoWay}" />
-                                <ToggleSwitch
-                                    Header="在后台收到聊天消息时通知"
-                                    IsOn="{x:Bind ViewModel.ChatMessageNotifications, Mode=TwoWay}" />
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="190" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Spacing="3">
-                                        <TextBlock FontWeight="SemiBold" Text="缩略图并发数" />
-                                        <TextBlock
-                                            Style="{StaticResource SettingsDescriptionStyle}"
-                                            Text="控制文件缩略图同时下载和解码的数量，重启后生效。" />
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock FontWeight="SemiBold" Text="背景材质" />
+                                        <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="在壁纸上叠加通透或磨砂遮罩以保证文字清晰可读" />
                                     </StackPanel>
-                                    <NumberBox
+                                    <ComboBox
                                         Grid.Column="1"
-                                        Maximum="16"
-                                        Minimum="1"
-                                        SpinButtonPlacementMode="Compact"
-                                        Value="{x:Bind ViewModel.FileThumbnailMaxConcurrency, Mode=TwoWay}" />
+                                        MinWidth="128"
+                                        VerticalAlignment="Center"
+                                        SelectedIndex="{x:Bind ViewModel.WallpaperEffectIndex, Mode=TwoWay}">
+                                        <ComboBoxItem Content="纯图" />
+                                        <ComboBoxItem Content="通透玻璃" />
+                                        <ComboBoxItem Content="柔和磨砂" />
+                                    </ComboBox>
                                 </Grid>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Command="{x:Bind ViewModel.TestSystemNotificationCommand}" Content="测试通知" />
-                                    <Button Command="{x:Bind ViewModel.TestTrayCommand}" Content="测试托盘" />
-                                    <Button Command="{x:Bind ViewModel.MinimizeToTrayNowCommand}" Content="最小化到托盘" />
-                                </StackPanel>
-                                <TextBlock
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="{x:Bind ViewModel.TrayStatusText, Mode=OneWay}" />
                             </StackPanel>
-                        </Border>
+                        </StackPanel>
+                    </Border>
 
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel Spacing="14">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE950;" Style="{StaticResource SettingsIconStyle}" />
-                                    <TextBlock Style="{StaticResource SettingsTitleStyle}" Text="AI 软件接入（MCP）" />
+                    <!-- Desktop & system behavior -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="14">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE7F4;" Style="{StaticResource SettingsIconStyle}" />
+                                <TextBlock Style="{StaticResource SettingsSectionTitleStyle}" Text="桌面与系统" />
+                            </StackPanel>
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="关闭窗口时最小化到托盘" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="点击关闭按钮后继续在后台接收消息" />
                                 </StackPanel>
-                                <TextBlock
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="为其他 AI 客户端提供标准 MCP 接口。默认关闭，只监听本机地址，并要求访问令牌。" />
                                 <ToggleSwitch
-                                    Header="启用本机 MCP 服务"
-                                    IsOn="{x:Bind ViewModel.McpEnabled, Mode=TwoWay}" />
-                                <TextBox
-                                    Header="MCP 地址"
-                                    IsReadOnly="True"
-                                    Text="{x:Bind ViewModel.McpEndpoint, Mode=OneWay}" />
-                                <TextBox
-                                    Header="Bearer 访问令牌"
-                                    IsReadOnly="True"
-                                    Text="{x:Bind ViewModel.McpAccessToken, Mode=OneWay}" />
-                                <TextBlock
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="{x:Bind ViewModel.McpStatusText, Mode=OneWay}" />
-                            </StackPanel>
-                        </Border>
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    Margin="0,0,-12,0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    IsOn="{x:Bind ViewModel.CloseToTray, Mode=TwoWay}"
+                                    OffContent=""
+                                    OnContent="" />
+                            </Grid>
 
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel Spacing="12">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE7F4;" Style="{StaticResource SettingsIconStyle}" />
-                                    <TextBlock Style="{StaticResource SettingsTitleStyle}" Text="通知主题" />
-                                </StackPanel>
-                                <TextBlock
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="按主题控制通知是正常送达、仅保存，还是完全拒绝。" />
-                                <ListView
-                                    ItemContainerStyle="{StaticResource SettingsListItemStyle}"
-                                    ItemsSource="{x:Bind ViewModel.NotificationPreferences, Mode=OneWay}"
-                                    SelectionMode="None">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:NotificationPreferenceRowViewModel">
-                                            <Grid Padding="0,6" ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Spacing="2">
-                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Description}" />
-                                                    <TextBlock Opacity="0.58" Text="{x:Bind Topic}" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
-                                                    <ComboBox
-                                                        MinWidth="92"
-                                                        SelectedIndex="{x:Bind LevelIndex, Mode=TwoWay}">
-                                                        <ComboBoxItem Content="正常" />
-                                                        <ComboBoxItem Content="静默" />
-                                                        <ComboBoxItem Content="拒绝" />
-                                                    </ComboBox>
-                                                    <Button
-                                                        Command="{Binding ElementName=SettingsRoot, Path=ViewModel.SaveNotificationPreferenceCommand}"
-                                                        CommandParameter="{x:Bind}"
-                                                        Content="保存" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-                            </StackPanel>
-                        </Border>
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
 
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel Spacing="12">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE8F2;" Style="{StaticResource SettingsIconStyle}" />
-                                    <TextBlock Style="{StaticResource SettingsTitleStyle}" Text="帖子 Watch" />
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="最小化窗口时隐藏到托盘" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="最小化后从任务栏隐藏，可点击托盘图标恢复" />
                                 </StackPanel>
-                                <TextBlock
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="收藏、点赞或回复过的帖子可以分别控制后续互动提醒。" />
-                                <ListView
-                                    ItemContainerStyle="{StaticResource SettingsListItemStyle}"
-                                    ItemsSource="{x:Bind ViewModel.PostWatchPreferences, Mode=OneWay}"
-                                    SelectionMode="None">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:PostWatchPreferenceRowViewModel">
-                                            <StackPanel Padding="0,6" Spacing="5">
-                                                <TextBlock FontWeight="SemiBold" Text="{x:Bind DisplayName}" />
-                                                <StackPanel Orientation="Horizontal">
-                                                    <CheckBox Content="互动" IsChecked="{x:Bind NotifyReactions, Mode=TwoWay}" />
-                                                    <CheckBox Content="回复" IsChecked="{x:Bind NotifyReplies, Mode=TwoWay}" />
-                                                    <CheckBox Content="串联" IsChecked="{x:Bind NotifyChains, Mode=TwoWay}" />
-                                                    <CheckBox Content="转发" IsChecked="{x:Bind NotifyForwards, Mode=TwoWay}" />
-                                                    <CheckBox Content="编辑" IsChecked="{x:Bind NotifyEdits, Mode=TwoWay}" />
-                                                </StackPanel>
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
+                                <ToggleSwitch
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    Margin="0,0,-12,0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    IsOn="{x:Bind ViewModel.MinimizeToTray, Mode=TwoWay}"
+                                    OffContent=""
+                                    OnContent="" />
+                            </Grid>
+
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="启用 Windows 系统通知" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="通过 Windows 通知中心弹出新消息与互动提醒" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    Margin="0,0,-12,0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    IsOn="{x:Bind ViewModel.UseSystemNotifications, Mode=TwoWay}"
+                                    OffContent=""
+                                    OnContent="" />
+                            </Grid>
+
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="后台收到聊天消息时提醒" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="窗口未处于前台时推送新的聊天消息通知" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    Margin="0,0,-12,0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    IsOn="{x:Bind ViewModel.ChatMessageNotifications, Mode=TwoWay}"
+                                    OffContent=""
+                                    OnContent="" />
+                            </Grid>
+
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="外部链接协议关联（solian://）" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="{x:Bind ViewModel.ProtocolStatusText, Mode=OneWay}" />
+                                </StackPanel>
                                 <Button
-                                    HorizontalAlignment="Left"
-                                    Command="{x:Bind ViewModel.SavePostWatchPreferencesCommand}"
-                                    Content="保存帖子 Watch" />
-                            </StackPanel>
-                        </Border>
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Command="{x:Bind ViewModel.RegisterProtocolCommand}"
+                                    Content="注册协议"
+                                    Style="{StaticResource SettingsCompactButtonStyle}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
 
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel Spacing="12">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE91C;" Style="{StaticResource SettingsIconStyle}" />
-                                    <TextBlock Style="{StaticResource SettingsTitleStyle}" Text="推送订阅" />
-                                </StackPanel>
-                                <TextBlock
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="SOP 是 Solar Network 的桌面推送通道；删除后只保留应用内通知。" />
-                                <ListView
-                                    ItemContainerStyle="{StaticResource SettingsListItemStyle}"
-                                    ItemsSource="{x:Bind ViewModel.PushSubscriptions, Mode=OneWay}"
-                                    ScrollViewer.HorizontalScrollMode="Disabled"
-                                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                    SelectionMode="None">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:NotificationPushSubscriptionRowViewModel">
-                                            <Grid Padding="0,6" ColumnSpacing="8">
+            <!-- 1: Notifications -->
+            <ScrollViewer
+                x:Name="NotificationsPanel"
+                HorizontalContentAlignment="Stretch"
+                HorizontalScrollBarVisibility="Disabled"
+                HorizontalScrollMode="Disabled"
+                VerticalScrollBarVisibility="Auto"
+                Visibility="Collapsed">
+                <Grid HorizontalAlignment="Stretch">
+                    <StackPanel
+                        x:Name="NotificationsContent"
+                        MaxWidth="880"
+                        Padding="24,6,24,36"
+                        HorizontalAlignment="Stretch"
+                        Spacing="16">
+
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                            <TextBlock
+                                Style="{StaticResource SettingsDescriptionStyle}"
+                                Text="以下偏好与你的 Solar Network 账号云端同步；切换通知主题方式后会自动保存。" />
+                            <TextBlock
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.NotificationSettingsStatus, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.NotificationSettingsStatusVisibility, Mode=OneWay}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                            <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsLoadingNotificationSettings, Mode=OneWay}" />
+                            <Button
+                                Command="{x:Bind ViewModel.LoadNotificationSettingsCommand}"
+                                Content="同步"
+                                Style="{StaticResource SettingsCompactButtonStyle}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Notification topics -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xEA8F;" Style="{StaticResource SettingsIconStyle}" />
+                                <TextBlock Style="{StaticResource SettingsSectionTitleStyle}" Text="通知主题" />
+                            </StackPanel>
+                            <TextBlock
+                                Style="{StaticResource SettingsDescriptionStyle}"
+                                Text="按提醒类型选择正常送达、仅在通知中心静默保存，或完全屏蔽。" />
+
+                            <ItemsRepeater
+                                ItemsSource="{x:Bind ViewModel.NotificationPreferences, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.NotificationPreferencesVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="6" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:NotificationPreferenceRowViewModel">
+                                        <Border
+                                            Padding="12,8"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="8">
+                                            <Grid ColumnSpacing="12">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel Spacing="2">
+                                                <TextBlock
+                                                    VerticalAlignment="Center"
+                                                    FontWeight="SemiBold"
+                                                    Text="{x:Bind Description}" />
+                                                <ComboBox
+                                                    Grid.Column="1"
+                                                    MinWidth="104"
+                                                    SelectedIndex="{x:Bind LevelIndex, Mode=TwoWay}"
+                                                    SelectionChanged="NotificationLevel_OnSelectionChanged"
+                                                    Tag="{x:Bind}">
+                                                    <ComboBoxItem Content="正常" />
+                                                    <ComboBoxItem Content="静默" />
+                                                    <ComboBoxItem Content="屏蔽" />
+                                                </ComboBox>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
+                            <TextBlock
+                                Padding="0,8"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="暂无可配置的通知主题"
+                                Visibility="{x:Bind ViewModel.NotificationPreferencesEmptyVisibility, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Post interaction alerts -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8F2;" Style="{StaticResource SettingsIconStyle}" />
+                                    <TextBlock Style="{StaticResource SettingsSectionTitleStyle}" Text="帖子互动提醒" />
+                                </StackPanel>
+                                <Button
+                                    Grid.Column="1"
+                                    Command="{x:Bind ViewModel.SavePostWatchPreferencesCommand}"
+                                    Content="保存设置"
+                                    Style="{StaticResource SettingsPrimaryButtonStyle}"
+                                    Visibility="{x:Bind ViewModel.PostWatchPreferencesVisibility, Mode=OneWay}" />
+                            </Grid>
+                            <TextBlock
+                                Style="{StaticResource SettingsDescriptionStyle}"
+                                Text="对你收藏、点赞或回复过的帖子，分别控制需要接收哪些后续动态提醒。" />
+
+                            <ItemsRepeater
+                                ItemsSource="{x:Bind ViewModel.PostWatchPreferences, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.PostWatchPreferencesVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PostWatchPreferenceRowViewModel">
+                                        <Border
+                                            Padding="12,10"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="8">
+                                            <StackPanel Spacing="6">
+                                                <TextBlock FontWeight="SemiBold" Text="{x:Bind DisplayName}" />
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <CheckBox MinWidth="0" Content="互动" IsChecked="{x:Bind NotifyReactions, Mode=TwoWay}" />
+                                                    <CheckBox Grid.Column="1" MinWidth="0" Content="回复" IsChecked="{x:Bind NotifyReplies, Mode=TwoWay}" />
+                                                    <CheckBox Grid.Column="2" MinWidth="0" Content="串联" IsChecked="{x:Bind NotifyChains, Mode=TwoWay}" />
+                                                    <CheckBox Grid.Column="3" MinWidth="0" Content="转发" IsChecked="{x:Bind NotifyForwards, Mode=TwoWay}" />
+                                                    <CheckBox Grid.Column="4" MinWidth="0" Content="编辑" IsChecked="{x:Bind NotifyEdits, Mode=TwoWay}" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
+                            <TextBlock
+                                Padding="0,8"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="暂无帖子互动提醒配置"
+                                Visibility="{x:Bind ViewModel.PostWatchPreferencesEmptyVisibility, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Push subscriptions -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE91C;" Style="{StaticResource SettingsIconStyle}" />
+                                    <TextBlock Style="{StaticResource SettingsSectionTitleStyle}" Text="桌面实时推送" />
+                                </StackPanel>
+                                <Button
+                                    Grid.Column="1"
+                                    Command="{x:Bind ViewModel.RegisterSopPushCommand}"
+                                    Content="启用本机推送"
+                                    Style="{StaticResource SettingsPrimaryButtonStyle}" />
+                            </Grid>
+                            <TextBlock
+                                Style="{StaticResource SettingsDescriptionStyle}"
+                                Text="管理当前账号的桌面实时推送订阅；移除后仍可在应用内查看通知。" />
+
+                            <ItemsRepeater
+                                ItemsSource="{x:Bind ViewModel.PushSubscriptions, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.PushSubscriptionsVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="6" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:NotificationPushSubscriptionRowViewModel">
+                                        <Border
+                                            Padding="12,10"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="8">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Provider}" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock
-                                                        FontWeight="SemiBold"
-                                                        Text="{x:Bind Provider}"
-                                                        TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock
-                                                        Opacity="0.62"
+                                                        Style="{StaticResource SettingsDescriptionStyle}"
                                                         Text="{x:Bind Device}"
                                                         TextTrimming="CharacterEllipsis"
                                                         ToolTipService.ToolTip="{x:Bind Device}" />
                                                 </StackPanel>
+                                                <Border Grid.Column="1" Style="{StaticResource SettingsBadgeBorderStyle}">
+                                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="{x:Bind Status}" />
+                                                </Border>
                                                 <Button
-                                                    Grid.Column="1"
+                                                    Grid.Column="2"
                                                     VerticalAlignment="Center"
-                                                    Command="{Binding ElementName=SettingsRoot, Path=ViewModel.DeletePushSubscriptionCommand}"
-                                                    CommandParameter="{x:Bind}"
-                                                    Content="删除" />
+                                                    Click="DeletePushSubscription_OnClick"
+                                                    Content="移除"
+                                                    Style="{StaticResource SettingsCompactButtonStyle}"
+                                                    Tag="{x:Bind}" />
                                             </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button
-                                        Command="{x:Bind ViewModel.RegisterSopPushCommand}"
-                                        Content="注册 SOP 推送"
-                                        Style="{StaticResource AccentButtonStyle}" />
-                                    <Button Command="{x:Bind ViewModel.LoadNotificationSettingsCommand}" Content="刷新通知设置" />
-                                </StackPanel>
-                                <TextBlock
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="{x:Bind ViewModel.NotificationSettingsStatus, Mode=OneWay}" />
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
 
-                    <!-- Account, storage and advanced -->
+                            <TextBlock
+                                Padding="0,8"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="当前尚未注册任何推送设备"
+                                Visibility="{x:Bind ViewModel.PushSubscriptionsEmptyVisibility, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+
+            <!-- 2: Account & Data -->
+            <ScrollViewer
+                x:Name="AccountDataPanel"
+                HorizontalContentAlignment="Stretch"
+                HorizontalScrollBarVisibility="Disabled"
+                HorizontalScrollMode="Disabled"
+                VerticalScrollBarVisibility="Auto"
+                Visibility="Collapsed">
+                <Grid HorizontalAlignment="Stretch">
                     <StackPanel
-                        x:Name="SecondaryPanel"
-                        Grid.Column="1"
-                        Spacing="18">
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel Spacing="14">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
+                        x:Name="AccountDataContent"
+                        MaxWidth="880"
+                        Padding="24,6,24,36"
+                        HorizontalAlignment="Stretch"
+                        Spacing="16">
+
+                    <!-- Account & Security -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <FontIcon Glyph="&#xE77B;" Style="{StaticResource SettingsIconStyle}" />
-                                    <TextBlock Style="{StaticResource SettingsTitleStyle}" Text="账户与安全" />
+                                    <TextBlock Style="{StaticResource SettingsSectionTitleStyle}" Text="账户与安全" />
                                 </StackPanel>
-                                <Button
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Left"
-                                    Click="Security_OnClick">
-                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <FontIcon Glyph="&#xE72E;" />
-                                        <TextBlock Text="设备、会话、MFA 与密钥" />
+                                <Border Grid.Column="1" Style="{StaticResource SettingsBadgeBorderStyle}">
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="{x:Bind ViewModel.CurrentAccountSummary, Mode=OneWay}" />
+                                </Border>
+                            </Grid>
+
+                            <Button
+                                Padding="14,12"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                Click="Security_OnClick"
+                                CornerRadius="10">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE72E;" />
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock FontWeight="SemiBold" Text="安全中心" />
+                                        <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="管理登录设备、活跃会话、双重验证（MFA）与密钥" />
                                     </StackPanel>
+                                    <FontIcon
+                                        Grid.Column="2"
+                                        VerticalAlignment="Center"
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                        Glyph="&#xE76C;" />
+                                </Grid>
+                            </Button>
+
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="本机已保存的账户" />
+                                <Button
+                                    Grid.Column="1"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Command="{x:Bind ViewModel.RefreshAccountsCommand}"
+                                    CornerRadius="8"
+                                    ToolTipService.ToolTip="刷新账户列表">
+                                    <FontIcon FontSize="13" Glyph="&#xE72C;" />
                                 </Button>
-                                <TextBlock
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="已保存账户" />
-                                <ListView
-                                    IsItemClickEnabled="False"
-                                    ItemContainerStyle="{StaticResource SettingsListItemStyle}"
-                                    ItemsSource="{x:Bind ViewModel.SavedAccounts, Mode=OneWay}"
-                                    SelectionMode="None">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="models:SavedAccountProfile">
-                                            <Grid Padding="0,7" ColumnSpacing="8">
+                            </Grid>
+
+                            <ItemsRepeater
+                                ItemsSource="{x:Bind ViewModel.SavedAccounts, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.SavedAccountsVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SavedAccountRowViewModel">
+                                        <Border
+                                            Padding="12,10"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10">
+                                            <Grid ColumnSpacing="12">
                                                 <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel Spacing="2">
-                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind DisplayLabel}" />
-                                                    <TextBlock
-                                                        Opacity="0.6"
-                                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                                        Text="{x:Bind LastUsedAt}" />
+                                                <PersonPicture Width="36" Height="36" Initials="{x:Bind Initials}" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind DisplayLabel}" TextTrimming="CharacterEllipsis" />
+                                                        <Border Style="{StaticResource SettingsBadgeBorderStyle}" Visibility="{x:Bind CurrentBadgeVisibility}">
+                                                            <TextBlock
+                                                                FontSize="11"
+                                                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                                Text="当前" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="{x:Bind LastUsedText}" />
                                                 </StackPanel>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                                                    <Button Click="SwitchAccount_OnClick" Content="切换" Tag="{x:Bind}" />
-                                                    <Button Click="RemoveAccount_OnClick" Content="移除" Tag="{x:Bind}" />
+                                                <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6">
+                                                    <Button
+                                                        Click="SwitchAccount_OnClick"
+                                                        Content="切换"
+                                                        Style="{StaticResource SettingsPrimaryButtonStyle}"
+                                                        Tag="{x:Bind Profile}"
+                                                        Visibility="{x:Bind SwitchButtonVisibility}" />
+                                                    <Button
+                                                        Click="RemoveAccount_OnClick"
+                                                        Content="移除"
+                                                        Style="{StaticResource SettingsCompactButtonStyle}"
+                                                        Tag="{x:Bind Profile}" />
                                                 </StackPanel>
                                             </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-                                <Button
-                                    HorizontalAlignment="Left"
-                                    Command="{x:Bind ViewModel.RefreshAccountsCommand}"
-                                    Content="刷新账户列表" />
-                            </StackPanel>
-                        </Border>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
 
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel Spacing="14">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock
+                                Padding="0,6"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="本机暂无已保存的账户"
+                                Visibility="{x:Bind ViewModel.SavedAccountsEmptyVisibility, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Storage & Cache -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <FontIcon Glyph="&#xE7C3;" Style="{StaticResource SettingsIconStyle}" />
-                                    <TextBlock Style="{StaticResource SettingsTitleStyle}" Text="存储与缓存" />
+                                    <TextBlock Style="{StaticResource SettingsSectionTitleStyle}" Text="存储与缓存" />
                                 </StackPanel>
+                                <Button
+                                    Grid.Column="1"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    Command="{x:Bind ViewModel.RefreshCacheStatsCommand}"
+                                    CornerRadius="8"
+                                    ToolTipService.ToolTip="重新计算占用空间">
+                                    <FontIcon FontSize="13" Glyph="&#xE72C;" />
+                                </Button>
+                            </Grid>
+
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="离线数据缓存" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="用于加快页面加载的本机临时数据" />
+                                </StackPanel>
+                                <Border Grid.Column="1" Style="{StaticResource SettingsBadgeBorderStyle}">
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="{x:Bind ViewModel.CacheSizeText, Mode=OneWay}" />
+                                </Border>
+                                <Button
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    Command="{x:Bind ViewModel.ClearOfflineCacheCommand}"
+                                    Content="清理"
+                                    IsEnabled="{x:Bind ViewModel.CanClearCache, Mode=OneWay}"
+                                    Style="{StaticResource SettingsCompactButtonStyle}" />
+                            </Grid>
+
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="媒体与缩略图缓存" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="本机缓存的图片缩略图与视频片段" />
+                                </StackPanel>
+                                <Border Grid.Column="1" Style="{StaticResource SettingsBadgeBorderStyle}">
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="{x:Bind ViewModel.MediaCacheSizeText, Mode=OneWay}" />
+                                </Border>
+                                <Button
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    Command="{x:Bind ViewModel.ClearMediaCacheCommand}"
+                                    Content="清理"
+                                    IsEnabled="{x:Bind ViewModel.CanClearCache, Mode=OneWay}"
+                                    Style="{StaticResource SettingsCompactButtonStyle}" />
+                            </Grid>
+
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="本地聊天记录缓存" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="当前账号保存在本机的聊天记录，清除后重新打开会话会从云端同步" />
+                                </StackPanel>
+                                <Border Grid.Column="1" Style="{StaticResource SettingsBadgeBorderStyle}">
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="{x:Bind ViewModel.LocalChatDataSizeText, Mode=OneWay}" />
+                                </Border>
+                                <Button
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    Click="ClearLocalChat_OnClick"
+                                    Content="清除"
+                                    Style="{StaticResource SettingsCompactButtonStyle}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Sign out -->
+                    <Border
+                        Padding="20,16"
+                        Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                        BorderBrush="{ThemeResource SystemFillColorCriticalBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="退出当前账户" />
+                                <TextBlock
+                                    Style="{StaticResource SettingsDescriptionStyle}"
+                                    Text="退出后将返回登录页，不会删除本机保存的其他账户。" />
+                            </StackPanel>
+                            <Button
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Click="Logout_OnClick"
+                                Content="退出登录"
+                                Style="{StaticResource SettingsCompactButtonStyle}" />
+                        </Grid>
+                    </Border>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+
+            <!-- 3: Advanced & About -->
+            <ScrollViewer
+                x:Name="AdvancedPanel"
+                HorizontalContentAlignment="Stretch"
+                HorizontalScrollBarVisibility="Disabled"
+                HorizontalScrollMode="Disabled"
+                VerticalScrollBarVisibility="Auto"
+                Visibility="Collapsed">
+                <Grid HorizontalAlignment="Stretch">
+                    <StackPanel
+                        x:Name="AdvancedContent"
+                        MaxWidth="880"
+                        Padding="24,6,24,36"
+                        HorizontalAlignment="Stretch"
+                        Spacing="16">
+
+                    <!-- MCP Bridge -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE950;" Style="{StaticResource SettingsIconStyle}" />
+                                    <TextBlock Style="{StaticResource SettingsSectionTitleStyle}" Text="AI 客户端接入（MCP）" />
+                                </StackPanel>
+                                <Border Grid.Column="1" Style="{StaticResource SettingsBadgeBorderStyle}">
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="{x:Bind ViewModel.McpStatusText, Mode=OneWay}" />
+                                </Border>
+                            </Grid>
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="启用本机 MCP 服务" />
+                                    <TextBlock
+                                        Style="{StaticResource SettingsDescriptionStyle}"
+                                        Text="为本机 AI 客户端提供标准 MCP 接口。默认关闭，仅监听本机回环地址并校验访问令牌。" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    Margin="0,0,-12,0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    IsOn="{x:Bind ViewModel.McpEnabled, Mode=TwoWay}"
+                                    OffContent=""
+                                    OnContent="" />
+                            </Grid>
+
+                            <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.McpDetailsVisibility, Mode=OneWay}">
+                                <Rectangle Style="{StaticResource SettingsDividerStyle}" />
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="2">
-                                        <TextBlock FontWeight="SemiBold" Text="JSON 离线缓存" />
-                                        <TextBlock Opacity="0.65" Text="{x:Bind ViewModel.CacheSizeText, Mode=OneWay}" />
-                                    </StackPanel>
+                                    <TextBox
+                                        Header="服务地址"
+                                        IsReadOnly="True"
+                                        Text="{x:Bind ViewModel.McpEndpoint, Mode=OneWay}" />
                                     <Button
                                         Grid.Column="1"
-                                        Command="{x:Bind ViewModel.ClearOfflineCacheCommand}"
-                                        Content="清空" />
+                                        Width="36"
+                                        Height="36"
+                                        Padding="0"
+                                        VerticalAlignment="Bottom"
+                                        Click="CopyMcpEndpoint_OnClick"
+                                        CornerRadius="8"
+                                        ToolTipService.ToolTip="复制服务地址">
+                                        <FontIcon FontSize="14" Glyph="&#xE8C8;" />
+                                    </Button>
                                 </Grid>
-                                <Button
-                                    HorizontalAlignment="Left"
-                                    Command="{x:Bind ViewModel.RefreshCacheStatsCommand}"
-                                    Content="刷新统计" />
-                                <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                                <TextBlock FontWeight="SemiBold" Text="本地聊天数据库" />
-                                <TextBlock
-                                    FontFamily="Consolas"
-                                    FontSize="12"
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="{x:Bind ViewModel.LocalChatDbPathText, Mode=OneWay}" />
-                                <Button
-                                    HorizontalAlignment="Left"
-                                    Command="{x:Bind ViewModel.ClearLocalChatDataCommand}"
-                                    Content="清除本地聊天数据" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox
+                                        Header="Bearer 访问令牌"
+                                        IsReadOnly="True"
+                                        Text="{x:Bind ViewModel.McpAccessToken, Mode=OneWay}" />
+                                    <Button
+                                        Grid.Column="1"
+                                        Width="36"
+                                        Height="36"
+                                        Padding="0"
+                                        VerticalAlignment="Bottom"
+                                        Click="CopyMcpToken_OnClick"
+                                        CornerRadius="8"
+                                        ToolTipService.ToolTip="复制访问令牌">
+                                        <FontIcon FontSize="14" Glyph="&#xE8C8;" />
+                                    </Button>
+                                </Grid>
                             </StackPanel>
-                        </Border>
+                        </StackPanel>
+                    </Border>
 
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel Spacing="14">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE774;" Style="{StaticResource SettingsIconStyle}" />
-                                    <TextBlock Style="{StaticResource SettingsTitleStyle}" Text="链接与诊断" />
-                                </StackPanel>
-                                <TextBlock FontWeight="SemiBold" Text="solian:// 深度链接" />
-                                <TextBlock
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="{x:Bind ViewModel.ProtocolStatusText, Mode=OneWay}" />
-                                <Button
-                                    HorizontalAlignment="Left"
-                                    Command="{x:Bind ViewModel.RegisterProtocolCommand}"
-                                    Content="注册 solian:// 协议" />
-                                <TextBlock
-                                    FontFamily="Consolas"
-                                    FontSize="12"
-                                    Opacity="0.58"
-                                    Text="solian://user/demo&#x0a;solian://chat/{roomId}&#x0a;solian://settings"
-                                    TextWrapping="Wrap" />
-                                <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                                <TextBlock FontWeight="SemiBold" Text="SQLite 写入泵" />
-                                <TextBlock
-                                    FontFamily="Consolas"
-                                    FontSize="12"
-                                    Opacity="0.78"
-                                    Text="{x:Bind ViewModel.WritePumpStatsText, Mode=OneWay}"
-                                    TextWrapping="Wrap" />
-                                <Button
-                                    HorizontalAlignment="Left"
-                                    Command="{x:Bind ViewModel.RefreshWritePumpStatsCommand}"
-                                    Content="刷新写入指标" />
+                    <!-- About & Updates -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="14">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE946;" Style="{StaticResource SettingsIconStyle}" />
+                                <TextBlock Style="{StaticResource SettingsSectionTitleStyle}" Text="关于与更新" />
                             </StackPanel>
-                        </Border>
 
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel Spacing="12">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE946;" Style="{StaticResource SettingsIconStyle}" />
-                                    <TextBlock Style="{StaticResource SettingsTitleStyle}" Text="关于" />
-                                </StackPanel>
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
                                 <TextBlock FontWeight="SemiBold" Text="Solar Network Windows 客户端" />
-                                <TextBlock>
-                                    <Run Text="版本 " />
-                                    <Run Text="{x:Bind ViewModel.VersionText, Mode=OneWay}" />
-                                </TextBlock>
-                                <TextBlock Opacity="0.6" Text="api.solian.app" />
-                            </StackPanel>
-                        </Border>
+                                <Border Grid.Column="1" Style="{StaticResource SettingsBadgeBorderStyle}">
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}">
+                                        <Run Text="v" />
+                                        <Run Text="{x:Bind ViewModel.VersionText, Mode=OneWay}" />
+                                    </TextBlock>
+                                </Border>
+                            </Grid>
 
-                        <Border
-                            Padding="22"
-                            Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
-                            BorderBrush="{ThemeResource SystemFillColorCriticalBrush}"
-                            BorderThickness="1"
-                            CornerRadius="14">
-                            <StackPanel Spacing="12">
-                                <TextBlock FontSize="18" FontWeight="SemiBold" Text="退出账户" />
-                                <TextBlock
-                                    Style="{StaticResource SettingsDescriptionStyle}"
-                                    Text="退出当前账户，但不会删除其他已保存账户。" />
-                                <Button
-                                    HorizontalAlignment="Left"
-                                    Command="{x:Bind ViewModel.LogoutCommand}"
-                                    Content="退出登录" />
-                            </StackPanel>
-                        </Border>
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="软件更新" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="{x:Bind ViewModel.UpdateStatusText, Mode=OneWay}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                                    <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsCheckingUpdates, Mode=OneWay}" />
+                                    <Button
+                                        Command="{x:Bind ViewModel.CheckForUpdatesCommand}"
+                                        Content="检查更新"
+                                        IsEnabled="{x:Bind ViewModel.CanCheckUpdates, Mode=OneWay}"
+                                        Style="{StaticResource SettingsPrimaryButtonStyle}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="启动时自动检查 GitHub 更新" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="打开应用时在后台检查新版本并弹窗提醒" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    VerticalAlignment="Center"
+                                    IsOn="{x:Bind ViewModel.CheckUpdatesOnStartup, Mode=TwoWay}"
+                                    OffContent=""
+                                    OnContent="" />
+                            </Grid>
+
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="GitHub 仓库" />
+                                <HyperlinkButton
+                                    Grid.Column="1"
+                                    Padding="4,2"
+                                    Content="huangming774/SolarWin"
+                                    NavigateUri="{x:Bind ViewModel.RepositoryUri}" />
+                            </Grid>
+
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="服务地址" />
+                                <TextBlock Grid.Column="1" Text="api.solian.app" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
                     </StackPanel>
                 </Grid>
-
-                <TextBlock
-                    Margin="4,0"
-                    Opacity="0.78"
-                    Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                    TextWrapping="Wrap" />
-            </StackPanel>
-        </ScrollViewer>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

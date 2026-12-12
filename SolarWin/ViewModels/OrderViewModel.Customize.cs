@@ -24,6 +24,11 @@ public partial class OrderViewModel
 
         try
         {
+            if (!await EnsureConfigReadyForCallAsync(cancellationToken))
+            {
+                return null;
+            }
+
             var spec = await GetOrFetchSpecAsync(shop.DeptId, product.ProductId, cancellationToken);
             if (spec is null)
             {
@@ -41,6 +46,12 @@ public partial class OrderViewModel
             state.Apply(spec, product.SkuCode, product.Price);
             return state;
         }
+        catch (LuckinAuthException ex)
+        {
+            IsConfigExpanded = true;
+            StatusText = ex.Message;
+            return null;
+        }
         catch (Exception ex)
         {
             StatusText = $"读取商品规格失败：{ex.Message}";
@@ -55,6 +66,11 @@ public partial class OrderViewModel
 
         try
         {
+            if (!await EnsureConfigReadyForCallAsync(cancellationToken))
+            {
+                return false;
+            }
+
             state.IsSwitching = true;
             var response = await _mcp.CallAsync("switchProduct", new Dictionary<string, object?>
             {
@@ -71,6 +87,12 @@ public partial class OrderViewModel
 
             state.Apply(LuckinProductAttrs.Parse(response), state.SkuCode, state.Price);
             return true;
+        }
+        catch (LuckinAuthException ex)
+        {
+            IsConfigExpanded = true;
+            StatusText = ex.Message;
+            return false;
         }
         catch (Exception ex)
         {

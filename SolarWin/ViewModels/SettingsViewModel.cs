@@ -1,19 +1,39 @@
 using System.Collections.ObjectModel;
-using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using SolarWin.Data;
 using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
-using Windows.ApplicationModel;
 using Windows.Storage.Pickers;
 
 namespace SolarWin.ViewModels;
+
+public sealed class SavedAccountRowViewModel
+{
+    public SavedAccountRowViewModel(SavedAccountProfile profile, bool isCurrent)
+    {
+        Profile = profile;
+        IsCurrent = isCurrent;
+    }
+
+    public SavedAccountProfile Profile { get; }
+
+    public bool IsCurrent { get; }
+
+    public string DisplayLabel => Profile.DisplayLabel;
+
+    public string Initials => Profile.Initials;
+
+    public string LastUsedText => Profile.LastUsedText;
+
+    public Visibility CurrentBadgeVisibility => IsCurrent ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility SwitchButtonVisibility => IsCurrent ? Visibility.Collapsed : Visibility.Visible;
+}
 
 public partial class SettingsViewModel : ObservableObject
 {
@@ -23,15 +43,17 @@ public partial class SettingsViewModel : ObservableObject
     private readonly IAccountSessionService _sessions;
     private readonly IDeepLinkService _deepLinks;
     private readonly ISystemNotificationService _systemNotifications;
-    private readonly ITrayService _tray;
     private readonly IMcpBridgeService _mcp;
     private readonly IAccountDbContextFactory _accountDb;
     private readonly IChatWritePump _writePump;
     private readonly IChatDataCache _chatCache;
     private readonly DysonFileImageLoader _imageLoader;
     private readonly ISolarApiClient _api;
+    private readonly IGitHubUpdateService _updateService;
+    private bool _themeReady;
     private bool _wallpaperReady;
     private bool _mcpReady;
+    private int _cacheStatsVersion;
 
     public SettingsViewModel(
         IAuthService authService,
@@ -40,13 +62,13 @@ public partial class SettingsViewModel : ObservableObject
         IAccountSessionService sessions,
         IDeepLinkService deepLinks,
         ISystemNotificationService systemNotifications,
-        ITrayService tray,
         IMcpBridgeService mcp,
         IAccountDbContextFactory accountDb,
         IChatWritePump writePump,
         IChatDataCache chatCache,
         DysonFileImageLoader imageLoader,
-        ISolarApiClient api)
+        ISolarApiClient api,
+        IGitHubUpdateService updateService)
     {
         _authService = authService;
         _authSession = authSession;
@@ -54,14 +76,17 @@ public partial class SettingsViewModel : ObservableObject
         _sessions = sessions;
         _deepLinks = deepLinks;
         _systemNotifications = systemNotifications;
-        _tray = tray;
         _mcp = mcp;
         _accountDb = accountDb;
         _writePump = writePump;
         _chatCache = chatCache;
         _imageLoader = imageLoader;
         _api = api;
-        VersionText = ResolveVersion();
+        _updateService = updateService;
+
+        VersionText = _updateService.CurrentVersion;
+        CheckUpdatesOnStartup = AppSettings.CheckUpdatesOnStartup;
+        UpdateStatusText = FormatInitialUpdateStatus(_updateService.LastResult, VersionText);
         SelectedThemeIndex = ThemeHelper.GetSavedTheme() switch
         {
             ElementTheme.Light => 1,
@@ -73,34 +98,26 @@ public partial class SettingsViewModel : ObservableObject
         MinimizeToTray = AppSettings.MinimizeToTray;
         UseSystemNotifications = AppSettings.UseSystemNotifications;
         ChatMessageNotifications = AppSettings.ChatMessageNotifications;
-        FileThumbnailMaxConcurrency = AppSettings.FileThumbnailMaxConcurrency;
         McpEnabled = AppSettings.McpEnabled;
         McpEndpoint = _mcp.Endpoint;
         McpAccessToken = AppSettings.McpAccessToken;
         RefreshMcpStatus();
         LoadWallpaperState();
         RefreshAccounts();
-        RefreshCacheStats();
-        RefreshWritePumpStats();
-        RefreshTrayStatus();
+        _ = RefreshCacheStatsAsync();
+        _themeReady = true;
         _wallpaperReady = true;
         _mcpReady = true;
         _ = LoadNotificationSettingsAsync();
     }
 
-    public ObservableCollection<SavedAccountProfile> SavedAccounts { get; } = [];
+    public ObservableCollection<SavedAccountRowViewModel> SavedAccounts { get; } = [];
 
     public ObservableCollection<NotificationPreferenceRowViewModel> NotificationPreferences { get; } = [];
 
     public ObservableCollection<PostWatchPreferenceRowViewModel> PostWatchPreferences { get; } = [];
 
     public ObservableCollection<NotificationPushSubscriptionRowViewModel> PushSubscriptions { get; } = [];
-
-    [ObservableProperty]
-    public partial bool IsLoadingNotificationSettings { get; set; }
-
-    [ObservableProperty]
-    public partial string NotificationSettingsStatus { get; set; } = string.Empty;
 
     private static readonly (string Topic, string Description)[] NotificationTopics =
     [
@@ -116,16 +133,13 @@ public partial class SettingsViewModel : ObservableObject
     ];
 
     [ObservableProperty]
-    public partial string VersionText { get; set; } = "2.0.3";
+    public partial string VersionText { get; set; } = "2.0.4";
 
     [ObservableProperty]
     public partial string ThemeLabel { get; set; } = "跟随系统";
 
     [ObservableProperty]
     public partial int SelectedThemeIndex { get; set; }
-
-    [ObservableProperty]
-    public partial string? StatusMessage { get; set; }
 
     [ObservableProperty]
     public partial bool CloseToTray { get; set; }
@@ -140,100 +154,58 @@ public partial class SettingsViewModel : ObservableObject
     public partial bool ChatMessageNotifications { get; set; }
 
     [ObservableProperty]
-    public partial double FileThumbnailMaxConcurrency { get; set; } = 4;
-
-    [ObservableProperty]
-    public partial bool McpEnabled { get; set; }
-
-    [ObservableProperty]
-    public partial string McpEndpoint { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial string McpAccessToken { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial string McpStatusText { get; set; } = "MCP 服务未启用";
-
-    [ObservableProperty]
-    public partial string CacheSizeText { get; set; } = "—";
-
-    [ObservableProperty]
-    public partial string LocalChatDbPathText { get; set; } = "—";
-
-    [ObservableProperty]
-    public partial string WritePumpStatsText { get; set; } = "—";
-
-    [ObservableProperty]
     public partial string ProtocolStatusText { get; set; } =
-        AppSettings.ProtocolRegisteredOnce ? "solian:// 已尝试注册到当前用户" : "尚未注册协议";
-
-    [ObservableProperty]
-    public partial string TrayStatusText { get; set; } = string.Empty;
+        AppSettings.ProtocolRegisteredOnce ? "已关联 solian:// 链接协议" : "尚未关联 solian:// 链接协议";
 
     // —— Wallpaper ——
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(WallpaperStatusText))]
+    [NotifyPropertyChangedFor(nameof(WallpaperControlsVisibility))]
     public partial bool WallpaperEnabled { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(WallpaperStatusText))]
-    public partial string WallpaperPathText { get; set; } = "未选择图片";
+    [NotifyPropertyChangedFor(nameof(HasWallpaperImage))]
+    [NotifyPropertyChangedFor(nameof(CanClearWallpaper))]
+    [NotifyPropertyChangedFor(nameof(WallpaperPreviewVisibility))]
+    [NotifyPropertyChangedFor(nameof(WallpaperPlaceholderVisibility))]
+    [NotifyPropertyChangedFor(nameof(WallpaperControlsVisibility))]
+    public partial string WallpaperFileNameText { get; set; } = "尚未选择背景图片";
 
     [ObservableProperty]
-    /// <summary>GPU-backed wallpaper preview (CanvasImageSource) or null.</summary>
     public partial ImageSource? WallpaperPreview { get; set; }
 
     /// <summary>0–100.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WallpaperStatusText))]
     public partial double WallpaperOpacity { get; set; } = 100;
 
     /// <summary>0–100.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WallpaperStatusText))]
     public partial double WallpaperBlur { get; set; } = 40;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsGlassEffect))]
-    [NotifyPropertyChangedFor(nameof(IsFrostedEffect))]
+    [NotifyPropertyChangedFor(nameof(WallpaperStatusText))]
     public partial int WallpaperEffectIndex { get; set; } = 1;
 
-    public bool IsGlassEffect
-    {
-        get => WallpaperEffectIndex == 1;
-        set
-        {
-            if (value)
-            {
-                WallpaperEffectIndex = 1;
-            }
-            else if (WallpaperEffectIndex == 1)
-            {
-                WallpaperEffectIndex = 0;
-            }
-        }
-    }
+    public bool HasWallpaperImage => WallpaperHelper.HasImage;
 
-    public bool IsFrostedEffect
-    {
-        get => WallpaperEffectIndex == 2;
-        set
-        {
-            if (value)
-            {
-                WallpaperEffectIndex = 2;
-            }
-            else if (WallpaperEffectIndex == 2)
-            {
-                WallpaperEffectIndex = 0;
-            }
-        }
-    }
+    public bool CanClearWallpaper => HasWallpaperImage;
+
+    public Visibility WallpaperPreviewVisibility => HasWallpaperImage ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility WallpaperPlaceholderVisibility => HasWallpaperImage ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility WallpaperControlsVisibility =>
+        WallpaperEnabled && HasWallpaperImage ? Visibility.Visible : Visibility.Collapsed;
 
     public string WallpaperStatusText =>
         !WallpaperEnabled
-            ? "壁纸已关闭"
-            : WallpaperHelper.HasImage
-                ? $"已启用 · 透明 {WallpaperOpacity:0}% · 模糊 {WallpaperBlur:0}% · {EffectLabel}"
+            ? (HasWallpaperImage ? "已关闭自定义壁纸" : "使用默认应用背景")
+            : HasWallpaperImage
+                ? $"透明度 {WallpaperOpacity:0}% · 模糊 {WallpaperBlur:0}% · {EffectLabel}"
                 : "请先选择一张图片";
 
     private string EffectLabel => WallpaperEffectIndex switch
@@ -243,7 +215,117 @@ public partial class SettingsViewModel : ObservableObject
         _ => "纯图",
     };
 
+    // —— Notification settings ——
+
+    [ObservableProperty]
+    public partial bool IsLoadingNotificationSettings { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NotificationSettingsStatusVisibility))]
+    public partial string NotificationSettingsStatus { get; set; } = string.Empty;
+
+    public Visibility NotificationSettingsStatusVisibility =>
+        string.IsNullOrWhiteSpace(NotificationSettingsStatus) ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility NotificationPreferencesVisibility =>
+        NotificationPreferences.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility NotificationPreferencesEmptyVisibility =>
+        NotificationPreferences.Count == 0 && !IsLoadingNotificationSettings ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility PostWatchPreferencesVisibility =>
+        PostWatchPreferences.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility PostWatchPreferencesEmptyVisibility =>
+        PostWatchPreferences.Count == 0 && !IsLoadingNotificationSettings ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility PushSubscriptionsVisibility =>
+        PushSubscriptions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility PushSubscriptionsEmptyVisibility =>
+        PushSubscriptions.Count == 0 && !IsLoadingNotificationSettings ? Visibility.Visible : Visibility.Collapsed;
+
+    // —— Accounts ——
+
+    [ObservableProperty]
+    public partial string CurrentAccountSummary { get; set; } = "未登录";
+
+    public Visibility SavedAccountsVisibility =>
+        SavedAccounts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility SavedAccountsEmptyVisibility =>
+        SavedAccounts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    // —— Storage & Cache ——
+
+    [ObservableProperty]
+    public partial string CacheSizeText { get; set; } = "计算中…";
+
+    [ObservableProperty]
+    public partial string MediaCacheSizeText { get; set; } = "计算中…";
+
+    [ObservableProperty]
+    public partial string LocalChatDataSizeText { get; set; } = "计算中…";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanClearCache))]
+    public partial bool IsBusyCache { get; set; }
+
+    public bool CanClearCache => !IsBusyCache;
+
+    [ObservableProperty]
+    public partial bool IsBusyClearChat { get; set; }
+
+    private bool CanClearLocalChatData() => !IsBusyClearChat;
+
+    // —— MCP ——
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(McpDetailsVisibility))]
+    public partial bool McpEnabled { get; set; }
+
+    public Visibility McpDetailsVisibility => McpEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+    [ObservableProperty]
+    public partial string McpEndpoint { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string McpAccessToken { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string McpStatusText { get; set; } = "未启用";
+
+    // —— Updates ——
+
+    [ObservableProperty]
+    public partial bool CheckUpdatesOnStartup { get; set; } = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckUpdates))]
+    public partial bool IsCheckingUpdates { get; set; }
+
+    public bool CanCheckUpdates => !IsCheckingUpdates;
+
+    [ObservableProperty]
+    public partial string UpdateStatusText { get; set; } = "点击检查 GitHub 最新版本";
+
+    public Uri RepositoryUri => new(_updateService.RepositoryUrl);
+
     public event EventHandler? LoggedOut;
+
+    public event EventHandler<GitHubUpdateCheckResult>? UpdateAvailableFound;
+
+    partial void OnCheckUpdatesOnStartupChanged(bool value) => AppSettings.CheckUpdatesOnStartup = value;
+
+    partial void OnSelectedThemeIndexChanged(int value)
+    {
+        if (!_themeReady)
+        {
+            return;
+        }
+
+        ApplyTheme();
+    }
 
     partial void OnCloseToTrayChanged(bool value) => AppSettings.CloseToTray = value;
 
@@ -252,6 +334,8 @@ public partial class SettingsViewModel : ObservableObject
     partial void OnUseSystemNotificationsChanged(bool value) => AppSettings.UseSystemNotifications = value;
 
     partial void OnChatMessageNotificationsChanged(bool value) => AppSettings.ChatMessageNotifications = value;
+
+    partial void OnIsLoadingNotificationSettingsChanged(bool value) => NotifyNotificationCollectionVisibility();
 
     partial void OnMcpEnabledChanged(bool value)
     {
@@ -277,8 +361,7 @@ public partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StatusMessage = "MCP 服务切换失败：" + ex.Message;
-            _toast.Error(StatusMessage);
+            _toast.Error("MCP 服务切换失败：" + ex.Message);
         }
         finally
         {
@@ -290,18 +373,10 @@ public partial class SettingsViewModel : ObservableObject
     {
         McpEndpoint = _mcp.Endpoint;
         McpStatusText = _mcp.IsRunning
-            ? "MCP 服务运行中 · 仅允许本机令牌访问"
+            ? "运行中 · 仅允许本机令牌访问"
             : string.IsNullOrWhiteSpace(_mcp.LastError)
-                ? "MCP 服务已关闭，不占用监听端口"
-                : "MCP 启动失败：" + _mcp.LastError;
-    }
-
-    partial void OnFileThumbnailMaxConcurrencyChanged(double value)
-    {
-        if (!double.IsNaN(value))
-        {
-            AppSettings.FileThumbnailMaxConcurrency = (int)Math.Round(value);
-        }
+                ? "已关闭"
+                : "启动失败：" + _mcp.LastError;
     }
 
     partial void OnWallpaperEnabledChanged(bool value)
@@ -311,14 +386,14 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
 
-        WallpaperHelper.IsEnabled = value && WallpaperHelper.HasImage;
         if (value && !WallpaperHelper.HasImage)
         {
             WallpaperEnabled = false;
-            StatusMessage = "请先选择壁纸图片";
+            _toast.Warning("请先选择一张背景图片");
             return;
         }
 
+        WallpaperHelper.IsEnabled = value && WallpaperHelper.HasImage;
         PersistWallpaperAndApply();
     }
 
@@ -355,9 +430,6 @@ public partial class SettingsViewModel : ObservableObject
             2 => WallpaperEffectMode.Frosted,
             _ => WallpaperEffectMode.None,
         };
-        OnPropertyChanged(nameof(IsGlassEffect));
-        OnPropertyChanged(nameof(IsFrostedEffect));
-        OnPropertyChanged(nameof(WallpaperStatusText));
         PersistWallpaperAndApply();
     }
 
@@ -379,23 +451,22 @@ public partial class SettingsViewModel : ObservableObject
     {
         if (WallpaperHelper.HasImage)
         {
-            WallpaperPathText = WallpaperHelper.ImagePath!;
+            WallpaperFileNameText = Path.GetFileName(WallpaperHelper.ImagePath!) ?? "已选择背景图片";
             _ = RefreshWallpaperPreviewAsync();
         }
         else
         {
-            WallpaperPathText = "未选择图片";
+            WallpaperFileNameText = "尚未选择背景图片";
             WallpaperPreview = null;
         }
 
-        OnPropertyChanged(nameof(WallpaperStatusText));
+        NotifyWallpaperState();
     }
 
     private async Task RefreshWallpaperPreviewAsync()
     {
         try
         {
-            // GPU surface, long edge 480 — avoids full-res BitmapImage (~32MB for 4K).
             WallpaperPreview = await WallpaperHelper.CreatePreviewImageSourceAsync(480)
                 .ConfigureAwait(true);
         }
@@ -404,12 +475,22 @@ public partial class SettingsViewModel : ObservableObject
             WallpaperPreview = null;
         }
 
+        NotifyWallpaperState();
+    }
+
+    private void NotifyWallpaperState()
+    {
+        OnPropertyChanged(nameof(HasWallpaperImage));
+        OnPropertyChanged(nameof(CanClearWallpaper));
+        OnPropertyChanged(nameof(WallpaperPreviewVisibility));
+        OnPropertyChanged(nameof(WallpaperPlaceholderVisibility));
+        OnPropertyChanged(nameof(WallpaperControlsVisibility));
         OnPropertyChanged(nameof(WallpaperStatusText));
     }
 
     private void PersistWallpaperAndApply()
     {
-        OnPropertyChanged(nameof(WallpaperStatusText));
+        NotifyWallpaperState();
         WallpaperHelper.NotifyChanged();
         if (App.Window is MainWindow mw)
         {
@@ -472,13 +553,11 @@ public partial class SettingsViewModel : ObservableObject
             WallpaperEnabled = true;
             RefreshWallpaperPreview();
             PersistWallpaperAndApply();
-            StatusMessage = "壁纸已设置";
-            _toast.Success(StatusMessage);
+            _toast.Success("背景壁纸已更新");
         }
         catch (Exception ex)
         {
-            StatusMessage = "选择壁纸失败：" + ex.Message;
-            _toast.Error(StatusMessage);
+            _toast.Error("选择壁纸失败：" + ex.Message);
         }
     }
 
@@ -489,13 +568,9 @@ public partial class SettingsViewModel : ObservableObject
         WallpaperEnabled = false;
         RefreshWallpaperPreview();
         PersistWallpaperAndApply();
-        StatusMessage = "已清除壁纸";
-        _toast.Show(StatusMessage);
+        _toast.Show("已恢复默认背景");
     }
 
-
-
-    [RelayCommand]
     private void ApplyTheme()
     {
         var theme = SelectedThemeIndex switch
@@ -508,8 +583,7 @@ public partial class SettingsViewModel : ObservableObject
         ThemeHelper.SaveTheme(theme);
         ThemeHelper.ApplyToWindow(App.Window, theme);
         ThemeLabel = ThemeHelper.ToDisplayName(theme);
-        StatusMessage = $"主题已切换为：{ThemeLabel}";
-        _toast.Success(StatusMessage);
+        _toast.Success($"主题已切换为{ThemeLabel}");
     }
 
     [RelayCommand]
@@ -553,32 +627,45 @@ public partial class SettingsViewModel : ObservableObject
                 PushSubscriptions.Add(new NotificationPushSubscriptionRowViewModel(item));
             }
 
-            NotificationSettingsStatus = "通知设置已刷新";
+            NotificationSettingsStatus = string.Empty;
         }
         catch (Exception ex)
         {
-            NotificationSettingsStatus = "通知设置暂不可用：" + ex.Message;
+            NotificationSettingsStatus = "无法同步云端通知设置：" + ex.Message;
         }
         finally
         {
             IsLoadingNotificationSettings = false;
+            NotifyNotificationCollectionVisibility();
         }
     }
 
     [RelayCommand]
     private async Task SaveNotificationPreferenceAsync(NotificationPreferenceRowViewModel? row)
     {
-        if (row is null) return;
+        if (row is null || IsLoadingNotificationSettings)
+        {
+            return;
+        }
+
+        var nextLevel = Math.Clamp(row.LevelIndex, 0, 2);
+        if (nextLevel == row.LastSavedLevelIndex)
+        {
+            return;
+        }
+
         try
         {
             await _api.SetNotificationPreferenceAsync(
                 row.Topic,
-                (NotificationPreferenceLevel)Math.Clamp(row.LevelIndex, 0, 2)).ConfigureAwait(true);
-            NotificationSettingsStatus = $"已更新 {row.Description}";
+                (NotificationPreferenceLevel)nextLevel).ConfigureAwait(true);
+            row.LastSavedLevelIndex = nextLevel;
+            NotificationSettingsStatus = $"已保存“{row.Description}”提醒方式";
         }
         catch (SolarApiException ex)
         {
-            NotificationSettingsStatus = $"更新失败：{ex.ApiMessage ?? ex.Message}";
+            row.LevelIndex = row.LastSavedLevelIndex;
+            _toast.Error($"保存失败：{ex.ApiMessage ?? ex.Message}");
         }
     }
 
@@ -607,11 +694,12 @@ public partial class SettingsViewModel : ObservableObject
             }
 
             await _api.UpdatePostWatchPreferencesAsync(request).ConfigureAwait(true);
-            NotificationSettingsStatus = "帖子 Watch 设置已保存";
+            _toast.Success("帖子互动提醒设置已保存");
+            NotificationSettingsStatus = string.Empty;
         }
         catch (SolarApiException ex)
         {
-            NotificationSettingsStatus = $"帖子 Watch 保存失败：{ex.ApiMessage ?? ex.Message}";
+            _toast.Error($"保存失败：{ex.ApiMessage ?? ex.Message}");
         }
     }
 
@@ -622,38 +710,54 @@ public partial class SettingsViewModel : ObservableObject
         {
             await _api.RegisterSopNotificationSubscriptionAsync().ConfigureAwait(true);
             await LoadNotificationSettingsAsync().ConfigureAwait(true);
-            NotificationSettingsStatus = "SOP 推送订阅已注册";
+            _toast.Success("桌面实时推送已启用");
         }
         catch (SolarApiException ex)
         {
-            NotificationSettingsStatus = $"SOP 注册失败：{ex.ApiMessage ?? ex.Message}";
+            _toast.Error($"启用推送失败：{ex.ApiMessage ?? ex.Message}");
         }
     }
 
     [RelayCommand]
     private async Task DeletePushSubscriptionAsync(NotificationPushSubscriptionRowViewModel? row)
     {
-        if (row is null) return;
+        if (row is null)
+        {
+            return;
+        }
+
         try
         {
             await _api.DeleteNotificationPushSubscriptionAsync(row.Id).ConfigureAwait(true);
             PushSubscriptions.Remove(row);
-            NotificationSettingsStatus = "推送订阅已删除";
+            NotifyNotificationCollectionVisibility();
+            _toast.Success("已移除推送设备");
         }
         catch (SolarApiException ex)
         {
-            NotificationSettingsStatus = $"删除订阅失败：{ex.ApiMessage ?? ex.Message}";
+            _toast.Error($"移除失败：{ex.ApiMessage ?? ex.Message}");
         }
     }
 
     [RelayCommand]
     private void RefreshAccounts()
     {
+        var activeId = _authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId;
+        var current = _authService.CurrentAccount;
+        CurrentAccountSummary = current is not null
+            ? (!string.IsNullOrWhiteSpace(current.Nick) && !string.IsNullOrWhiteSpace(current.Name)
+                ? $"{current.Nick} (@{current.Name})"
+                : current.Nick ?? current.Name ?? "已登录")
+            : "当前未登录";
+
         SavedAccounts.Clear();
         foreach (var p in _sessions.GetProfiles())
         {
-            SavedAccounts.Add(p);
+            SavedAccounts.Add(new SavedAccountRowViewModel(p, activeId is { } id && p.AccountId == id));
         }
+
+        OnPropertyChanged(nameof(SavedAccountsVisibility));
+        OnPropertyChanged(nameof(SavedAccountsEmptyVisibility));
     }
 
     [RelayCommand]
@@ -666,26 +770,24 @@ public partial class SettingsViewModel : ObservableObject
 
         try
         {
-            StatusMessage = $"正在切换到 {profile.DisplayLabel}…";
             await _authService.SwitchAccountAsync(profile.AccountId).ConfigureAwait(true);
             if (_authService.IsAuthenticated)
             {
-                StatusMessage = $"已切换到 {profile.DisplayLabel}";
-                _toast.Success(StatusMessage);
+                _toast.Success($"已切换到 {profile.DisplayLabel}");
                 _systemNotifications.Show("账号已切换", profile.DisplayLabel);
                 RefreshAccounts();
+                await RefreshCacheStatsAsync();
+                _ = LoadNotificationSettingsAsync();
             }
             else
             {
-                StatusMessage = "切换失败：该账号没有本地 token，请重新登录。";
-                _toast.Error(StatusMessage);
+                _toast.Error("该账号登录凭证已失效，请重新登录");
                 LoggedOut?.Invoke(this, EventArgs.Empty);
             }
         }
         catch (Exception ex)
         {
-            StatusMessage = "切换失败：" + ex.Message;
-            _toast.Error(StatusMessage);
+            _toast.Error("切换账户失败：" + ex.Message);
         }
     }
 
@@ -701,8 +803,7 @@ public partial class SettingsViewModel : ObservableObject
         {
             await _sessions.RemoveAsync(profile.AccountId).ConfigureAwait(true);
             RefreshAccounts();
-            StatusMessage = $"已移除本地账号 {profile.DisplayLabel}";
-            _toast.Show(StatusMessage);
+            _toast.Show($"已移除本地账户 {profile.DisplayLabel}");
             if (_sessions.ActiveAccountId is null && !_authService.IsAuthenticated)
             {
                 LoggedOut?.Invoke(this, EventArgs.Empty);
@@ -719,69 +820,97 @@ public partial class SettingsViewModel : ObservableObject
     {
         _deepLinks.EnsureProtocolRegistered();
         AppSettings.ProtocolRegisteredOnce = true;
-        ProtocolStatusText = "solian:// 已写入当前用户注册表";
-        StatusMessage = ProtocolStatusText + "。可在浏览器或运行框测试 solian://settings";
-        _toast.Success("协议已注册");
+        ProtocolStatusText = "已关联 solian:// 链接协议";
+        _toast.Success("已注册 solian:// 链接协议");
     }
 
     [RelayCommand]
-    private void TestSystemNotification()
+    private async Task ClearOfflineCacheAsync()
     {
-        _systemNotifications.Show(
-            "Solar Network",
-            "这是一条 Windows 系统通知测试。",
-            launchArgs: "solian://settings");
-        StatusMessage = "已发送系统通知（若未显示，请检查系统通知权限）。";
-    }
-
-    [RelayCommand]
-    private void TestTray()
-    {
-        _tray.EnsureVisible();
-        RefreshTrayStatus();
-        if (_tray.IsInitialized)
+        if (IsBusyCache)
         {
-            _tray.ShowBalloon("Solar Network", "托盘图标已就绪。请看任务栏右下角应用图标。");
-            StatusMessage = "托盘已刷新。请查看任务栏右下角（可能在 ^ 隐藏图标里）。";
-            _toast.Success(StatusMessage);
+            return;
         }
-        else
-        {
-            StatusMessage = "托盘仍未初始化：" + (_tray.LastError ?? "未知错误");
-            _toast.Error(StatusMessage);
-        }
-    }
 
-    [RelayCommand]
-    private void MinimizeToTrayNow()
-    {
-        if (App.Window is MainWindow mw)
+        try
         {
-            mw.HideToTray();
-            StatusMessage = "已请求最小化到托盘。";
+            IsBusyCache = true;
+            var failed = await Task.Run(OfflineCache.ClearAll);
+            if (failed == 0)
+            {
+                _toast.Success("已清理离线数据缓存");
+            }
+            else
+            {
+                _toast.Warning($"已清理大部分缓存，有 {failed} 个文件正被占用");
+            }
+        }
+        catch (Exception ex)
+        {
+            _toast.Error($"清理缓存失败：{ex.Message}");
+        }
+        finally
+        {
+            IsBusyCache = false;
+            await RefreshCacheStatsAsync();
         }
     }
 
     [RelayCommand]
-    private void RefreshTrayStatus()
+    private async Task ClearMediaCacheAsync()
     {
-        TrayStatusText = _tray.IsInitialized
-            ? "托盘状态：已创建（任务栏右下角 .ico 图标）"
-            : "托盘状态：未创建" + (string.IsNullOrWhiteSpace(_tray.LastError) ? string.Empty : " — " + _tray.LastError);
+        if (IsBusyCache)
+        {
+            return;
+        }
+
+        try
+        {
+            IsBusyCache = true;
+            _imageLoader.Clear();
+            var failed = await Task.Run(() =>
+            {
+                var failedCount = 0;
+                var root = AppPaths.CacheDirectory;
+                foreach (var folder in new[] { "image-thumbnails", "video-thumbnails", "videos" })
+                {
+                    var dir = Path.Combine(root, folder);
+                    if (!Directory.Exists(dir))
+                    {
+                        continue;
+                    }
+
+                    foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                    {
+                        try { File.Delete(file); }
+                        catch (IOException) { failedCount++; }
+                        catch (UnauthorizedAccessException) { failedCount++; }
+                    }
+                }
+
+                return failedCount;
+            });
+
+            if (failed == 0)
+            {
+                _toast.Success("已清理媒体与缩略图缓存");
+            }
+            else
+            {
+                _toast.Warning($"已清理大部分媒体缓存，有 {failed} 个文件正被占用");
+            }
+        }
+        catch (Exception ex)
+        {
+            _toast.Error($"清理媒体缓存失败：{ex.Message}");
+        }
+        finally
+        {
+            IsBusyCache = false;
+            await RefreshCacheStatsAsync();
+        }
     }
 
-    [RelayCommand]
-    private void ClearOfflineCache()
-    {
-        OfflineCache.ClearAll();
-        RefreshCacheStats();
-        StatusMessage = "JSON 离线缓存已清空（不含聊天 SQLite）";
-        _toast.Success(StatusMessage);
-    }
-
-    /// <summary>
-    /// Phase 7: delete current account SQLite db (+ wal/shm), clear L1 message windows, re-migrate empty file.
-    /// </summary>
     [RelayCommand(CanExecute = nameof(CanClearLocalChatData))]
     private async Task ClearLocalChatDataAsync()
     {
@@ -790,8 +919,7 @@ public partial class SettingsViewModel : ObservableObject
                         ?? _accountDb.BoundAccountId;
         if (accountId is not { } id || id == Guid.Empty)
         {
-            StatusMessage = "未登录，无法清除本地聊天库";
-            _toast.Warning(StatusMessage);
+            _toast.Warning("当前未登录，无法清除本地聊天记录");
             return;
         }
 
@@ -804,30 +932,37 @@ public partial class SettingsViewModel : ObservableObject
             {
                 if (_authService.CurrentAccount?.Id != id || _accountDb.BoundAccountId != id)
                 {
-                    throw new InvalidOperationException("账号已变更，请在当前账号下重新操作。");
+                    throw new InvalidOperationException("当前登录账号已变更，请重试。");
                 }
 
                 await _writePump.CompleteAndDrainAsync().ConfigureAwait(true);
-                _chatCache.ClearMessageWindows();
-                _imageLoader.Clear();
-                _accountDb.ResetBoundDatabase();
-                _chatCache.BindAccount(id);
-                _writePump.EnsureRunning();
+                try
+                {
+                    _accountDb.ResetBoundDatabase();
+                    _chatCache.ClearMessageWindows();
+                    _imageLoader.Clear();
+                    await _accountDb.WaitUntilReadyAsync().ConfigureAwait(true);
+                }
+                finally
+                {
+                    if (_accountDb.BoundAccountId == id)
+                    {
+                        _chatCache.BindAccount(id);
+                        _writePump.EnsureRunning();
+                    }
+                }
             }
             finally
             {
                 _authSession.Mutex.Release();
             }
 
-            RefreshCacheStats();
-            RefreshWritePumpStats();
-            StatusMessage = "已清除当前账号本地聊天数据库";
-            _toast.Success(StatusMessage);
+            await RefreshCacheStatsAsync();
+            _toast.Success("已清除本地聊天记录缓存");
         }
         catch (Exception ex)
         {
-            StatusMessage = "清除本地聊天失败：" + ex.Message;
-            _toast.Error(StatusMessage);
+            _toast.Error("清除本地聊天记录失败：" + ex.Message);
         }
         finally
         {
@@ -836,52 +971,60 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
-    [ObservableProperty]
-    public partial bool IsBusyClearChat { get; set; }
-
-    private bool CanClearLocalChatData() => !IsBusyClearChat;
-
     [RelayCommand]
-    private void RefreshCacheStats()
+    private async Task RefreshCacheStatsAsync()
     {
-        var bytes = OfflineCache.EstimateSizeBytes();
-        CacheSizeText = bytes < 1024
-            ? $"{bytes} B"
-            : bytes < 1024 * 1024
-                ? $"{bytes / 1024.0:0.#} KB"
-                : $"{bytes / (1024.0 * 1024):0.##} MB";
-
+        var version = ++_cacheStatsVersion;
         var dbPath = _accountDb.BoundDatabasePath;
-        if (string.IsNullOrWhiteSpace(dbPath))
+        var stats = await Task.Run(() =>
         {
-            LocalChatDbPathText = "未绑定账号库";
-        }
-        else if (File.Exists(dbPath))
-        {
-            var len = new FileInfo(dbPath).Length;
-            var size = len < 1024 * 1024
-                ? $"{len / 1024.0:0.#} KB"
-                : $"{len / (1024.0 * 1024):0.##} MB";
-            LocalChatDbPathText = $"{dbPath}  ({size})";
-        }
-        else
-        {
-            LocalChatDbPathText = dbPath + "  (文件尚未创建)";
-        }
+            var root = AppPaths.CacheDirectory;
+            var json = Measure(() => OfflineCache.DirectorySize(root, "*.json"));
+            var media = Measure(() => new[] { "image-thumbnails", "video-thumbnails", "videos" }
+                .Sum(folder => OfflineCache.DirectorySize(Path.Combine(root, folder), "*", recursive: true)));
+            var dbSize = string.IsNullOrWhiteSpace(dbPath)
+                ? "未登录"
+                : Measure(() => new[] { dbPath, dbPath + "-wal", dbPath + "-shm" }.Sum(DatabaseFileSize));
+            return (json, media, dbSize);
+        });
+        if (version != _cacheStatsVersion) return;
+        CacheSizeText = stats.json;
+        MediaCacheSizeText = stats.media;
+        LocalChatDataSizeText = dbPath == _accountDb.BoundDatabasePath ? stats.dbSize : "请刷新";
     }
 
-    [RelayCommand]
-    private void RefreshWritePumpStats()
+    private static long DatabaseFileSize(string path)
     {
-        WritePumpStatsText =
-            $"队列深度 {_writePump.QueueDepth} · " +
-            $"入队 {_writePump.EnqueuedTotal} · " +
-            $"丢弃 {_writePump.DroppedTotal} · " +
-            $"批成功 {_writePump.BatchesSucceeded} · " +
-            $"批失败 {_writePump.BatchesFailed} · " +
-            $"清理失败 {_writePump.CleanupFailed} · " +
-            $"失败率 {_writePump.BatchFailureRate:P1} · " +
-            $"待同步修复 {_writePump.PendingSyncRepairs.Count}";
+        try { return new FileInfo(path).Length; }
+        catch (FileNotFoundException) { return 0; }
+        catch (DirectoryNotFoundException) { return 0; }
+    }
+
+    private static string Measure(Func<long> measure)
+    {
+        try
+        {
+            var bytes = measure();
+            return bytes switch
+            {
+                < 1024 => $"{bytes} B",
+                < 1024 * 1024 => $"{bytes / 1024d:0.#} KB",
+                < 1024 * 1024 * 1024 => $"{bytes / (1024d * 1024):0.##} MB",
+                _ => $"{bytes / (1024d * 1024 * 1024):0.##} GB",
+            };
+        }
+        catch (IOException) { return "无法读取"; }
+        catch (UnauthorizedAccessException) { return "无法读取"; }
+    }
+
+    private void NotifyNotificationCollectionVisibility()
+    {
+        OnPropertyChanged(nameof(NotificationPreferencesVisibility));
+        OnPropertyChanged(nameof(NotificationPreferencesEmptyVisibility));
+        OnPropertyChanged(nameof(PostWatchPreferencesVisibility));
+        OnPropertyChanged(nameof(PostWatchPreferencesEmptyVisibility));
+        OnPropertyChanged(nameof(PushSubscriptionsVisibility));
+        OnPropertyChanged(nameof(PushSubscriptionsEmptyVisibility));
     }
 
     [RelayCommand]
@@ -889,7 +1032,6 @@ public partial class SettingsViewModel : ObservableObject
     {
         try
         {
-            // ConfigureAwait(false): do not rely on WinUI SynchronizationContext (often missing).
             await _authService.LogoutAsync().ConfigureAwait(false);
         }
         catch
@@ -897,7 +1039,6 @@ public partial class SettingsViewModel : ObservableObject
             // Local sign-out still proceeds even if the network logout fails.
         }
 
-        // Stop realtime / tray chat listener while signed out.
         try
         {
             App.Services.GetService<IChatMessageNotifier>()?.Stop();
@@ -907,10 +1048,8 @@ public partial class SettingsViewModel : ObservableObject
             // ignore
         }
 
-        // Navigation + toast must run on the UI thread.
         void FinishOnUi()
         {
-            StatusMessage = "已退出登录";
             try
             {
                 _toast.Success("已退出登录");
@@ -920,8 +1059,6 @@ public partial class SettingsViewModel : ObservableObject
                 // ignore
             }
 
-            // Prefer direct root navigation (Settings lives inside Shell ContentFrame —
-            // Page.Frame would only navigate the inner frame and leave the shell visible).
             if (App.Window is MainWindow mainWindow)
             {
                 mainWindow.NavigateToLogin();
@@ -937,48 +1074,68 @@ public partial class SettingsViewModel : ObservableObject
         }
         else if (!dq.TryEnqueue(FinishOnUi))
         {
-            // Fallback if enqueue fails
             FinishOnUi();
         }
     }
 
-    private static string ResolveVersion()
+    [RelayCommand]
+    private async Task CheckForUpdatesAsync()
     {
-        try
+        if (IsCheckingUpdates)
         {
-            var info = Assembly.GetExecutingAssembly()
-                .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()
-                ?.InformationalVersion;
-            if (!string.IsNullOrWhiteSpace(info))
-            {
-                // Strip optional "+git" / metadata suffix
-                var plus = info.IndexOf('+');
-                return plus > 0 ? info[..plus] : info;
-            }
-        }
-        catch
-        {
-            // fall through
+            return;
         }
 
         try
         {
-            var v = Package.Current.Id.Version;
-            return v.Revision == 0
-                ? $"{v.Major}.{v.Minor}.{v.Build}"
-                : $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}";
-        }
-        catch
-        {
-            var av = Assembly.GetExecutingAssembly().GetName().Version;
-            if (av is null)
+            IsCheckingUpdates = true;
+            UpdateStatusText = "正在检查 GitHub 最新版本…";
+            var result = await _updateService.CheckForUpdatesAsync().ConfigureAwait(true);
+
+            if (!result.IsSuccess)
             {
-                return "2.0.3";
+                UpdateStatusText = result.ErrorMessage ?? "检查更新失败";
+                _toast.Error(UpdateStatusText);
+                return;
             }
 
-            return av.Revision == 0
-                ? $"{av.Major}.{av.Minor}.{av.Build}"
-                : av.ToString();
+            if (result.HasUpdate)
+            {
+                AppSettings.SkippedUpdateVersion = string.Empty;
+                UpdateStatusText = $"发现新版本 {result.LatestVersion}";
+                UpdateAvailableFound?.Invoke(this, result);
+            }
+            else
+            {
+                UpdateStatusText = $"当前已是最新版本（v{VersionText}）";
+                _toast.Success(UpdateStatusText);
+            }
         }
+        catch (Exception ex)
+        {
+            UpdateStatusText = "检查更新失败：" + ex.Message;
+            _toast.Error(UpdateStatusText);
+        }
+        finally
+        {
+            IsCheckingUpdates = false;
+        }
+    }
+
+    private static string FormatInitialUpdateStatus(GitHubUpdateCheckResult? last, string currentVersion)
+    {
+        if (last is null)
+        {
+            return "点击检查 GitHub 最新版本";
+        }
+
+        if (!last.IsSuccess)
+        {
+            return last.ErrorMessage ?? "上次检查更新失败";
+        }
+
+        return last.HasUpdate
+            ? $"发现新版本 {last.LatestVersion}"
+            : $"当前已是最新版本（v{currentVersion}）";
     }
 }

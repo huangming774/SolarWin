@@ -10,7 +10,8 @@ public interface IRoomLocalStore
     /// Active rooms ordered by Pinned DESC, LastActivity DESC (sole list index).
     /// </summary>
     Task<IReadOnlyList<ChatRoomEntity>> GetRoomsOrderedAsync(
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        Guid? expectedAccountId = null);
 
     Task<ChatRoomEntity?> GetRoomAsync(Guid roomId, CancellationToken cancellationToken = default);
 

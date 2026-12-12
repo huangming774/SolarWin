@@ -725,7 +725,11 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         {
             switch (batch[i])
             {
-                case UpdateRoomReadOp read when read.UnreadCountIsAbsolute && read.RoomId != Guid.Empty:
+                case MarkRoomsReadOp:
+                    roomReads.Clear();
+                    break;
+                case UpdateRoomReadOp read when read.UnreadCountIsAbsolute
+                    && read.RoomId != Guid.Empty && read.CommitResult is null:
                 {
                     var readKey = (read.AccountId, read.RoomId);
                     if (roomReads.TryGetValue(readKey, out var laterIndex)
@@ -746,6 +750,9 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 
                     break;
                 }
+                case UpdateRoomReadOp readWithReceipt:
+                    roomReads.Remove((readWithReceipt.AccountId, readWithReceipt.RoomId));
+                    break;
                 case DeleteRoomListOp deleteRoom when deleteRoom.RoomId != Guid.Empty:
                     roomReads.Remove((batch[i].AccountId, deleteRoom.RoomId));
                     if (!roomDeletes.Add(deleteRoom.RoomId))
@@ -892,6 +899,10 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 
                     case UpdateRoomReadOp readOp:
                         UpdateRoomRead(db, readOp);
+                        break;
+
+                    case MarkRoomsReadOp readAll:
+                        ApplyReadBoundaries(db, readAll);
                         break;
 
                     case UpdateRoomPreviewOp previewOp:
@@ -1215,6 +1226,9 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                 case UpdateRoomReadOp read when read.RoomId != Guid.Empty:
                     roomIds.Add(read.RoomId);
                     break;
+                case MarkRoomsReadOp readAll:
+                    foreach (var (roomId, _) in readAll.Rooms) roomIds.Add(roomId);
+                    break;
                 case UpdateRoomPreviewOp preview when preview.RoomId != Guid.Empty:
                     roomIds.Add(preview.RoomId);
                     break;
@@ -1349,6 +1363,26 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         }
 
         row.SyncedAt = DateTimeOffset.UtcNow;
+    }
+
+    private static void ApplyReadBoundaries(SolarWinDbContext db, MarkRoomsReadOp op)
+    {
+        var boundaries = op.Rooms.ToDictionary(room => room.RoomId, room => room.Sequence);
+        foreach (var row in db.Rooms.Local)
+        {
+            if (!boundaries.TryGetValue(row.RoomId, out var sequence))
+            {
+                continue;
+            }
+
+            row.LastReadSequence = Math.Max(row.LastReadSequence, sequence);
+            if ((row.LastMessageSequence ?? 0) <= sequence
+                && (row.LastMessageAt is not { } messageTime || messageTime <= op.RequestedAt))
+            {
+                row.UnreadCount = 0;
+            }
+            row.SyncedAt = DateTimeOffset.UtcNow;
+        }
     }
 
     private static void UpdateRoomPreviewIfNewer(
@@ -1820,6 +1854,9 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             case UpdateRoomReadOp read when read.RoomId != Guid.Empty:
                 yield return read.RoomId;
                 break;
+            case MarkRoomsReadOp:
+                yield return Guid.Empty;
+                break;
             case UpdateRoomPreviewOp preview when preview.RoomId != Guid.Empty:
                 yield return preview.RoomId;
                 break;
@@ -1845,6 +1882,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                 UpsertRoomOp => 1,
                 UpsertRoomsBatchOp rooms => rooms.Rooms.Count,
                 UpdateRoomReadOp => 1,
+                MarkRoomsReadOp readAll => readAll.Rooms.Count,
                 UpdateRoomPreviewOp => 1,
                 DeleteRoomListOp => 1,
                 DeleteRoomMessagesOp => 1,

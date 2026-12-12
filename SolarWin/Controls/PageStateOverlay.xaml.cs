@@ -1,3 +1,4 @@
+using System.Windows.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -28,6 +29,10 @@ public sealed partial class PageStateOverlay : UserControl
     public static readonly DependencyProperty ErrorMessageProperty =
         DependencyProperty.Register(nameof(ErrorMessage), typeof(string), typeof(PageStateOverlay),
             new PropertyMetadata("出错了", OnTextChanged));
+
+    public static readonly DependencyProperty RetryCommandProperty =
+        DependencyProperty.Register(nameof(RetryCommand), typeof(ICommand), typeof(PageStateOverlay),
+            new PropertyMetadata(null, OnRetryCommandChanged));
 
     public PageStateOverlay()
     {
@@ -71,6 +76,26 @@ public sealed partial class PageStateOverlay : UserControl
         set => SetValue(ErrorMessageProperty, value);
     }
 
+    public ICommand? RetryCommand
+    {
+        get => (ICommand?)GetValue(RetryCommandProperty);
+        set => SetValue(RetryCommandProperty, value);
+    }
+
+    private static void OnRetryCommandChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is PageStateOverlay overlay)
+        {
+            overlay.UpdateRetryButton();
+        }
+    }
+
+    private void UpdateRetryButton()
+    {
+        RetryButton.Command = RetryCommand;
+        RetryButton.Visibility = RetryCommand is not null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private static void OnStateChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is PageStateOverlay overlay)
@@ -106,5 +131,6 @@ public sealed partial class PageStateOverlay : UserControl
         LoadingText.Text = LoadingMessage;
         EmptyText.Text = EmptyMessage;
         ErrorText.Text = string.IsNullOrWhiteSpace(ErrorMessage) ? "出错了" : ErrorMessage;
+        UpdateRetryButton();
     }
 }

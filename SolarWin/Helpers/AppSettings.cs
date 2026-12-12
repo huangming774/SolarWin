@@ -12,6 +12,9 @@ public static class AppSettings
     private const string McpPortKey = "McpPort";
     private const string McpAccessTokenKey = "McpAccessToken";
     private const string LuckinMcpEndpointKey = "LuckinMcpEndpoint";
+    private const string LuckinLastCityKey = "LuckinLastCity";
+    private const string CheckUpdatesOnStartupKey = "CheckUpdatesOnStartup";
+    private const string SkippedUpdateVersionKey = "SkippedUpdateVersion";
 
     public static bool MinimizeToTray
     {
@@ -92,10 +95,42 @@ public static class AppSettings
         }
     }
 
+    public const string DefaultLuckinMcpEndpoint = "https://gwmcp.lkcoffee.com/order/user/mcp";
+
     public static string LuckinMcpEndpoint
     {
-        get => SettingsStore.GetString(LuckinMcpEndpointKey) ?? "https://gwmcp.lkcoffee.com/order/user/mcp";
-        set => SettingsStore.SetString(LuckinMcpEndpointKey, value?.Trim() ?? string.Empty);
+        get
+        {
+            var raw = SettingsStore.GetString(LuckinMcpEndpointKey);
+            return string.IsNullOrWhiteSpace(raw) ? DefaultLuckinMcpEndpoint : raw.Trim();
+        }
+        set
+        {
+            var trimmed = value?.Trim();
+            SettingsStore.SetString(
+                LuckinMcpEndpointKey,
+                string.IsNullOrWhiteSpace(trimmed) ? DefaultLuckinMcpEndpoint : trimmed);
+        }
+    }
+
+    public static string LuckinLastCity
+    {
+        get => SettingsStore.GetString(LuckinLastCityKey) ?? string.Empty;
+        set => SettingsStore.SetString(LuckinLastCityKey, value?.Trim() ?? string.Empty);
+    }
+
+    /// <summary>Whether to automatically check GitHub Releases for updates when the app opens (default on).</summary>
+    public static bool CheckUpdatesOnStartup
+    {
+        get => SettingsStore.GetString(CheckUpdatesOnStartupKey) is not "0";
+        set => SettingsStore.SetString(CheckUpdatesOnStartupKey, value ? "1" : "0");
+    }
+
+    /// <summary>Optional release tag skipped by the user for automatic startup prompts.</summary>
+    public static string SkippedUpdateVersion
+    {
+        get => SettingsStore.GetString(SkippedUpdateVersionKey) ?? string.Empty;
+        set => SettingsStore.SetString(SkippedUpdateVersionKey, value?.Trim() ?? string.Empty);
     }
 
     // —— OpenAI-compatible AI chat (user-configured endpoint; no baked-in defaults) ——

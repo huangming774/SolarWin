@@ -10,10 +10,13 @@ public sealed partial class NotificationPreferenceRowViewModel : ObservableObjec
         Topic = topic;
         Description = description;
         LevelIndex = (int)level;
+        LastSavedLevelIndex = (int)level;
     }
 
     public string Topic { get; }
     public string Description { get; }
+
+    public int LastSavedLevelIndex { get; set; }
 
     [ObservableProperty]
     public partial int LevelIndex { get; set; }

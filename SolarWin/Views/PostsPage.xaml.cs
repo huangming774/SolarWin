@@ -1,11 +1,16 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using SolarWin.Helpers;
 using SolarWin.Services;
 using SolarWin.ViewModels;
 using Windows.Storage.Pickers;
+using Windows.System;
+using Windows.UI.Core;
 using WinRT.Interop;
 
 namespace SolarWin.Views;
@@ -15,6 +20,8 @@ public sealed partial class PostsPage : Page
     private readonly IToastService _toast;
     private readonly DysonFileImageLoader _imageLoader;
     private CancellationTokenSource? _thumbnailLoadCts;
+    private ScrollViewer? _feedScrollViewer;
+    private bool _syncingSelectorBar;
 
     public PostsViewModel ViewModel { get; }
 
@@ -24,12 +31,16 @@ public sealed partial class PostsPage : Page
         _toast = App.Services.GetRequiredService<IToastService>();
         _imageLoader = App.Services.GetRequiredService<DysonFileImageLoader>();
         InitializeComponent();
+        SizeChanged += OnPageSizeChanged;
+        Unloaded += OnPageUnloaded;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
         ResetThumbnailLoads();
+        SyncFeedSelectorBar();
+        UpdateResponsiveLayout(ActualWidth);
         if (ViewModel.Items.Count == 0 && ViewModel.LoadCommand.CanExecute(null))
         {
             ViewModel.LoadCommand.Execute(null);
@@ -42,6 +53,145 @@ public sealed partial class PostsPage : Page
         base.OnNavigatedFrom(e);
     }
 
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs args)
+        => UpdateResponsiveLayout(args.NewSize.Width);
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs args)
+    {
+        DetachScrollViewer();
+        SizeChanged -= OnPageSizeChanged;
+        Unloaded -= OnPageUnloaded;
+    }
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        if (width <= 0)
+        {
+            return;
+        }
+
+        var compact = width < 680;
+        HeaderContainer.Padding = compact ? new Thickness(12, 12, 12, 8) : new Thickness(20, 16, 20, 8);
+        Grid.SetRow(PostSearchBox, compact ? 1 : 0);
+        Grid.SetColumn(PostSearchBox, compact ? 0 : 1);
+        Grid.SetColumnSpan(PostSearchBox, compact ? 2 : 1);
+        PostSearchBox.Width = compact ? double.NaN : 240;
+        PostSearchBox.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+    }
+
+    private void SyncFeedSelectorBar()
+    {
+        _syncingSelectorBar = true;
+        try
+        {
+            FeedSelectorBar.SelectedItem = ViewModel.FeedModeIndex switch
+            {
+                1 => PublicTab,
+                2 => BookmarksTab,
+                _ => TimelineTab,
+            };
+        }
+        finally
+        {
+            _syncingSelectorBar = false;
+        }
+    }
+
+    private void FeedSelectorBar_OnSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (_syncingSelectorBar || sender.SelectedItem is not SelectorBarItem item)
+        {
+            return;
+        }
+
+        var nextIndex = item.Tag switch
+        {
+            "1" => 1,
+            "2" => 2,
+            _ => 0,
+        };
+
+        if (ViewModel.FeedModeIndex != nextIndex)
+        {
+            ViewModel.FeedModeIndex = nextIndex;
+        }
+    }
+
+    private void PostSearchBox_OnQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        ViewModel.SearchQuery = args.QueryText ?? string.Empty;
+        if (ViewModel.SearchCommand.CanExecute(null))
+        {
+            ViewModel.SearchCommand.Execute(null);
+        }
+    }
+
+    private void PostSearchBox_OnTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput
+            && string.IsNullOrWhiteSpace(sender.Text)
+            && ViewModel.HasActiveSearch
+            && ViewModel.ClearSearchCommand.CanExecute(null))
+        {
+            ViewModel.ClearSearchCommand.Execute(null);
+        }
+    }
+
+    private void PostList_OnLoaded(object sender, RoutedEventArgs e)
+    {
+        DetachScrollViewer();
+        _feedScrollViewer = FindDescendant<ScrollViewer>(PostList);
+        if (_feedScrollViewer is not null)
+        {
+            _feedScrollViewer.ViewChanged += FeedScrollViewer_OnViewChanged;
+            UpdateBackToTopVisibility();
+        }
+    }
+
+    private void DetachScrollViewer()
+    {
+        if (_feedScrollViewer is not null)
+        {
+            _feedScrollViewer.ViewChanged -= FeedScrollViewer_OnViewChanged;
+            _feedScrollViewer = null;
+        }
+    }
+
+    private void FeedScrollViewer_OnViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+        => UpdateBackToTopVisibility();
+
+    private void UpdateBackToTopVisibility()
+    {
+        var show = (_feedScrollViewer?.VerticalOffset ?? 0) > 480;
+        BackToTopButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void BackToTop_OnClick(object sender, RoutedEventArgs e)
+    {
+        _feedScrollViewer?.ChangeView(null, 0, null);
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            var nested = FindDescendant<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
     private async void OpenComposer_OnClick(object sender, RoutedEventArgs e)
     {
         ComposerDialog.XamlRoot = XamlRoot;
@@ -51,6 +201,30 @@ public sealed partial class PostsPage : Page
     private void ComposerDialog_OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
     {
         ComposerTextBox.Focus(FocusState.Programmatic);
+    }
+
+    private async void ComposerTextBox_OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Enter)
+        {
+            return;
+        }
+
+        var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
+        if (!ctrl.HasFlag(CoreVirtualKeyStates.Down) || !ViewModel.CanPost)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (ViewModel.CreatePostCommand.CanExecute(null))
+        {
+            await ViewModel.CreatePostCommand.ExecuteAsync(null);
+            if (!ViewModel.HasComposerDraft)
+            {
+                ComposerDialog.Hide();
+            }
+        }
     }
 
     private async void ComposerDialog_OnPrimaryButtonClick(
@@ -67,8 +241,7 @@ public sealed partial class PostsPage : Page
         try
         {
             await ViewModel.CreatePostCommand.ExecuteAsync(null);
-            args.Cancel = !string.IsNullOrWhiteSpace(ViewModel.NewPostContent)
-                          || ViewModel.PendingAttachments.Count > 0;
+            args.Cancel = ViewModel.HasComposerDraft;
         }
         finally
         {
@@ -110,7 +283,6 @@ public sealed partial class PostsPage : Page
         picker.FileTypeFilter.Add(".bmp");
         picker.FileTypeFilter.Add(".heic");
 
-        // Multi-select for posts
         var files = await picker.PickMultipleFilesAsync();
         if (files is null || files.Count == 0)
         {
@@ -203,7 +375,7 @@ public sealed partial class PostsPage : Page
         ListViewBase sender,
         ContainerContentChangingEventArgs args)
     {
-        // GpuImage owns viewport enter/leave load & lease release; no ViewModel image window.
+        // FastWin2DImage owns viewport enter/leave load & lease release; no ViewModel image window.
     }
 
     private void PostList_OnItemClick(object sender, ItemClickEventArgs e)
@@ -211,6 +383,38 @@ public sealed partial class PostsPage : Page
         if (e.ClickedItem is PostItemViewModel item)
         {
             Frame?.Navigate(typeof(PostDetailPage), item);
+        }
+    }
+
+    private void PostDetails_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            Frame?.Navigate(typeof(PostDetailPage), item);
+        }
+    }
+
+    private void ReplyPost_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            Frame?.Navigate(typeof(PostDetailPage), new PostDetailRequest(item, FocusReply: true));
+        }
+    }
+
+    private async void LikePost_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            await ViewModel.ToggleLikeAsync(item).ConfigureAwait(true);
+        }
+    }
+
+    private async void BookmarkPost_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            await ViewModel.ToggleBookmarkAsync(item).ConfigureAwait(true);
         }
     }
 
@@ -238,6 +442,19 @@ public sealed partial class PostsPage : Page
         }
     }
 
+    private async void PostImageTile_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostImagePreviewItem tile })
+        {
+            await ImagePreviewHelper.ShowAsync(
+                XamlRoot,
+                imageUrl: tile.ThumbnailUrl,
+                title: tile.PreviewTitle,
+                fullResUrl: tile.FullUrl,
+                imageLoader: _imageLoader).ConfigureAwait(true);
+        }
+    }
+
     private async Task ShowPostImagePreviewAsync(PostItemViewModel item)
     {
         var thumbUrl = item.FirstImageUrl;
@@ -249,7 +466,6 @@ public sealed partial class PostsPage : Page
             return;
         }
 
-        // Lightbox still uses legacy BitmapImage API (ephemeral dialog, not feed cache).
         await ImagePreviewHelper.ShowAsync(
             XamlRoot,
             imageUrl: fullUrl ?? thumbUrl,

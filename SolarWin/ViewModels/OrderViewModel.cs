@@ -54,8 +54,12 @@ public sealed class OrderShop
 
 public partial class OrderViewModel : ObservableObject
 {
+    private const string DefaultUnconfiguredStatus = "请先在上方填写并保存瑞幸 MCP 密钥后开始点餐";
+    private const string DefaultReadyStatus = "已加载本机保存的密钥，可直接查找门店点餐";
+
     private readonly ILuckinMcpService _mcp;
     private readonly IWeatherService _weather;
+    private readonly IToastService? _toast;
     private JsonElement? _previewCouponCodeList;
     private string? _previewSignature;
     private double _previewInitialPrice;
@@ -68,18 +72,53 @@ public partial class OrderViewModel : ObservableObject
     private CancellationTokenSource? _opCts;
     private int _shopGeneration;
     private CancellationTokenSource? _menuCts;
+    private bool _initialized;
+    private string? _persistedToken;
     // 会话内 (deptId, productId) → 详情解析快照缓存，避免 FillPricesAsync 与 LoadCustomizeAsync
     // 对同参 queryProductDetailInfo 重复请求。缓存 Task（而非值）以便 ProductImage_OnClick
     // 绕过 RunAsync/IsBusy 门点开规格时合并并发的同参请求为一个网络往返。
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(int deptId, int productId), Task<LuckinProductSpec?>> _specCache = new();
 
-    public OrderViewModel(ILuckinMcpService mcp, IWeatherService weather, IAuthService auth)
+    public OrderViewModel(ILuckinMcpService mcp, IWeatherService weather, IAuthService auth, IToastService? toast = null)
     {
         _mcp = mcp;
         _weather = weather;
+        _toast = toast;
+        Endpoint = AppSettings.LuckinMcpEndpoint;
+        LocationText = AppSettings.LuckinLastCity;
+
+        Shops.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(ShopsCountText));
+            OnPropertyChanged(nameof(ShopsCountVisibility));
+        };
+        Products.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(ProductsCountText));
+            OnPropertyChanged(nameof(ProductsCountVisibility));
+            OnPropertyChanged(nameof(ProductsVisibility));
+            OnPropertyChanged(nameof(EmptyProductsVisibility));
+        };
+        Cart.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(CartCountText));
+            OnPropertyChanged(nameof(CartVisibility));
+            OnPropertyChanged(nameof(EmptyCartVisibility));
+        };
+
         auth.AuthenticationStateChanged += (_, _) =>
         {
-            if (!auth.IsAuthenticated) Reset();
+            if (!auth.IsAuthenticated)
+            {
+                if (App.DispatcherQueue is { } dq && !dq.HasThreadAccess)
+                {
+                    dq.TryEnqueue(Reset);
+                }
+                else
+                {
+                    Reset();
+                }
+            }
         };
     }
 
@@ -88,11 +127,30 @@ public partial class OrderViewModel : ObservableObject
     public ObservableCollection<OrderProduct> Cart { get; } = [];
 
     [ObservableProperty] public partial string Token { get; set; } = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCustomEndpoint))]
+    [NotifyPropertyChangedFor(nameof(ResetEndpointVisibility))]
+    [NotifyPropertyChangedFor(nameof(EndpointSummaryText))]
+    public partial string Endpoint { get; set; } = AppSettings.DefaultLuckinMcpEndpoint;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TokenStatusText))]
+    [NotifyPropertyChangedFor(nameof(ClearTokenVisibility))]
+    [NotifyPropertyChangedFor(nameof(TokenSavedVisibility))]
+    [NotifyPropertyChangedFor(nameof(TokenMissingVisibility))]
+    public partial bool HasSavedToken { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConfigVisibility))]
+    [NotifyPropertyChangedFor(nameof(ConfigToggleLabel))]
+    public partial bool IsConfigExpanded { get; set; } = true;
+
     [ObservableProperty] public partial string SearchText { get; set; } = "";
     [ObservableProperty] public partial string LocationText { get; set; } = "";
     [ObservableProperty] public partial string ShopKeyword { get; set; } = "";
     [ObservableProperty] public partial OrderShop? SelectedShop { get; set; }
-    [ObservableProperty] public partial string StatusText { get; set; } = "请输入密钥后开始点餐";
+    [ObservableProperty] public partial string StatusText { get; set; } = DefaultUnconfiguredStatus;
     [ObservableProperty] public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
@@ -100,29 +158,62 @@ public partial class OrderViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(PaySource))]
     [NotifyPropertyChangedFor(nameof(PayImageSource))]
     [NotifyPropertyChangedFor(nameof(CanOpenPayInBrowser))]
+    [NotifyPropertyChangedFor(nameof(EmptyCartVisibility))]
     public partial string? PayUrl { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PayVisibility))]
     [NotifyPropertyChangedFor(nameof(PayImageSource))]
+    [NotifyPropertyChangedFor(nameof(EmptyCartVisibility))]
     public partial BitmapImage? PayQrImage { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasOrderId))]
     [NotifyPropertyChangedFor(nameof(DisplayPaymentSummary))]
+    [NotifyPropertyChangedFor(nameof(HasPaymentSummaryVisibility))]
+    [NotifyPropertyChangedFor(nameof(EmptyCartVisibility))]
     public partial string OrderId { get; set; } = "";
     public bool HasOrderId => OrderId.Trim().Length > 0;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayPaymentSummary))]
+    [NotifyPropertyChangedFor(nameof(HasPaymentSummaryVisibility))]
     public partial string PaymentSummary { get; set; } = "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayPaymentSummary))]
+    [NotifyPropertyChangedFor(nameof(HasPaymentSummaryVisibility))]
     public partial string DraftPaymentSummary { get; set; } = "";
 
     public string DisplayPaymentSummary => HasOrderId
         ? PaymentSummary
         : string.IsNullOrWhiteSpace(DraftPaymentSummary) ? PaymentSummary : DraftPaymentSummary;
+
+    public Visibility HasPaymentSummaryVisibility => string.IsNullOrWhiteSpace(DisplayPaymentSummary)
+        ? Visibility.Collapsed
+        : Visibility.Visible;
+
+    public Visibility ConfigVisibility => IsConfigExpanded ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ClearTokenVisibility => HasSavedToken ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility TokenSavedVisibility => HasSavedToken ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility TokenMissingVisibility => HasSavedToken ? Visibility.Collapsed : Visibility.Visible;
+    public string TokenStatusText => HasSavedToken ? "已保存密钥" : "未配置密钥";
+    public string ConfigToggleLabel => IsConfigExpanded ? "收起配置" : "API 与密钥";
+    public bool IsCustomEndpoint => !string.Equals(Endpoint.Trim(), AppSettings.DefaultLuckinMcpEndpoint, StringComparison.OrdinalIgnoreCase);
+    public Visibility ResetEndpointVisibility => IsCustomEndpoint ? Visibility.Visible : Visibility.Collapsed;
+    public string EndpointSummaryText => $"MCP 接口：{Endpoint}";
+
+    public string ShopsCountText => Shops.Count == 0 ? string.Empty : $"共 {Shops.Count} 家";
+    public Visibility ShopsCountVisibility => Shops.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string ProductsCountText => Products.Count == 0 ? string.Empty : $"共 {Products.Count} 款";
+    public Visibility ProductsCountVisibility => Products.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ProductsVisibility => Products.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility EmptyProductsVisibility => Products.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string CartCountText => Cart.Count == 0 ? "空" : $"{Cart.Sum(x => x.Amount)} 杯";
+    public Visibility CartVisibility => Cart.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility EmptyCartVisibility => Cart.Count == 0 && !HasOrderId && PayImageSource is null
+        ? Visibility.Visible
+        : Visibility.Collapsed;
 
     public string? CurrentDraftSignature => BuildOrderSignature();
 
@@ -136,6 +227,7 @@ public partial class OrderViewModel : ObservableObject
     public bool CanOpenPayInBrowser => PaySource is not null;
     public double CartTotal => Cart.Sum(x => x.Price * x.Amount);
     public string CartTotalText => $"商品估价 ¥{CartTotal:0.00}";
+    public string CartTotalAmountText => $"¥{CartTotal:0.00}";
     public bool HasValidPreview => _previewSignature is not null
         && _previewSignature == BuildOrderSignature();
     public string ConfirmationText =>
@@ -150,6 +242,69 @@ public partial class OrderViewModel : ObservableObject
         OnCartChanged();
     }
 
+    /// <summary>
+    /// 进入点餐页时加载本机保存的密钥与 API 配置；首次加载后跨切页保留会话状态，不覆盖用户当前编辑。
+    /// </summary>
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (_initialized)
+            {
+                if (string.IsNullOrWhiteSpace(Token))
+                {
+                    var recovered = await _mcp.GetTokenAsync(cancellationToken);
+                    if (!string.IsNullOrWhiteSpace(recovered))
+                    {
+                        _persistedToken = recovered;
+                        Token = recovered;
+                        HasSavedToken = true;
+                    }
+                }
+                return;
+            }
+
+            Endpoint = AppSettings.LuckinMcpEndpoint;
+            if (string.IsNullOrWhiteSpace(LocationText))
+            {
+                LocationText = AppSettings.LuckinLastCity;
+            }
+
+            var savedToken = await _mcp.GetTokenAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(savedToken))
+            {
+                _persistedToken = savedToken;
+                Token = savedToken;
+                HasSavedToken = true;
+                IsConfigExpanded = false;
+                if (string.Equals(StatusText, DefaultUnconfiguredStatus, StringComparison.Ordinal))
+                {
+                    StatusText = DefaultReadyStatus;
+                }
+            }
+            else
+            {
+                _persistedToken = null;
+                HasSavedToken = false;
+                IsConfigExpanded = true;
+                if (string.Equals(StatusText, DefaultReadyStatus, StringComparison.Ordinal))
+                {
+                    StatusText = DefaultUnconfiguredStatus;
+                }
+            }
+
+            _initialized = true;
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore navigation cancellation.
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"读取本机密钥失败：{ex.Message}";
+        }
+    }
+
     /// <summary>登出 / 跨账号切换时调用：清空全部会话状态。
     /// 因为 OrderViewModel 是 Singleton，会话数据跨导航保留，必须显式清理避免下一账号看到上一会话的购物车/未支付订单入口。
     /// </summary>
@@ -160,22 +315,28 @@ public partial class OrderViewModel : ObservableObject
             _orderSessionGeneration++;
             _opCts?.Cancel();
             _menuCts?.Cancel();
+            _initialized = false;
+            _persistedToken = null;
             // 先清 SelectedShop 触发 OnSelectedShopChanged（CancelMenuLoad + 清 Products/Cart + 失效预览签名）
             SelectedShop = null;
             Shops.Clear();
             // SelectedShop 已是 null 时 OnSelectedShopChanged 不会再清 Shops（值未变不触发 setter），
             // 显式清掉防止残留；状态属性一并重置为初始引导文案。
             Token = "";
+            HasSavedToken = false;
+            IsConfigExpanded = true;
+            Endpoint = AppSettings.LuckinMcpEndpoint;
             SearchText = "";
             LocationText = "";
             ShopKeyword = "";
-            StatusText = "请输入密钥后开始点餐";
+            StatusText = DefaultUnconfiguredStatus;
             PayUrl = null;
             PayQrImage = null;
             OrderId = "";
             PaymentSummary = "";
             DraftPaymentSummary = "";
             OnPropertyChanged(nameof(DisplayPaymentSummary));
+            OnPropertyChanged(nameof(HasPaymentSummaryVisibility));
         }
         catch
         {
@@ -200,17 +361,140 @@ public partial class OrderViewModel : ObservableObject
         => generation != _shopGeneration;
 
     [RelayCommand]
+    private void ToggleConfig() => IsConfigExpanded = !IsConfigExpanded;
+
+    [RelayCommand]
+    private async Task ResetEndpointAsync()
+    {
+        Endpoint = AppSettings.DefaultLuckinMcpEndpoint;
+        AppSettings.LuckinMcpEndpoint = AppSettings.DefaultLuckinMcpEndpoint;
+        await _mcp.ResetClientAsync();
+        StatusText = "已恢复默认瑞幸 MCP API 地址";
+        _toast?.ShowInAppOnly("已恢复默认 API 地址", ToastKind.Info);
+    }
+
+    [RelayCommand]
+    private async Task ClearTokenAsync()
+    {
+        try
+        {
+            await _mcp.ClearTokenAsync();
+            _persistedToken = null;
+            Token = "";
+            HasSavedToken = false;
+            IsConfigExpanded = true;
+            StatusText = "已清除本机保存的密钥，请重新填写后再点餐";
+            _toast?.ShowInAppOnly("已清除本机保存的点餐密钥", ToastKind.Info);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"清除密钥失败：{ex.Message}";
+        }
+    }
+
+    [RelayCommand]
     private async Task SaveTokenAsync()
     {
         try
         {
-            await _mcp.SaveTokenAsync(Token);
-            StatusText = "密钥已保存，可以查找门店";
+            if (!LuckinTokenStore.TryNormalizeEndpoint(Endpoint, out var normalizedEndpoint, out var endpointError))
+            {
+                StatusText = endpointError ?? "MCP API 地址格式无效";
+                return;
+            }
+
+            var endpointChanged = !string.Equals(AppSettings.LuckinMcpEndpoint, normalizedEndpoint, StringComparison.Ordinal);
+            AppSettings.LuckinMcpEndpoint = normalizedEndpoint;
+            Endpoint = normalizedEndpoint;
+
+            var normalizedInput = LuckinTokenStore.NormalizeToken(Token);
+            if (!string.IsNullOrWhiteSpace(normalizedInput))
+            {
+                var validated = LuckinTokenStore.ValidateAndNormalizeToken(normalizedInput);
+                await _mcp.SaveTokenAsync(validated);
+                _persistedToken = validated;
+                Token = validated;
+                HasSavedToken = true;
+                IsConfigExpanded = false;
+                StatusText = "密钥与 API 配置已加密保存，切页或重启后自动生效";
+                _toast?.ShowInAppOnly("点餐密钥与 API 配置已保存", ToastKind.Success);
+                return;
+            }
+
+            if (HasSavedToken)
+            {
+                var existing = await _mcp.GetTokenAsync();
+                if (!string.IsNullOrWhiteSpace(existing))
+                {
+                    _persistedToken = existing;
+                    Token = existing;
+                    if (endpointChanged)
+                    {
+                        await _mcp.ResetClientAsync();
+                    }
+
+                    IsConfigExpanded = false;
+                    StatusText = "API 地址已保存，继续使用本机已保存的密钥";
+                    _toast?.ShowInAppOnly("点餐 API 地址已保存", ToastKind.Success);
+                    return;
+                }
+            }
+
+            HasSavedToken = false;
+            IsConfigExpanded = true;
+            StatusText = "请输入瑞幸 MCP 密钥";
         }
         catch (Exception ex)
         {
             StatusText = ex.Message;
         }
+    }
+
+    internal async Task<bool> EnsureConfigReadyForCallAsync(CancellationToken cancellationToken)
+    {
+        if (!LuckinTokenStore.TryNormalizeEndpoint(Endpoint, out var normalizedEndpoint, out var endpointError))
+        {
+            IsConfigExpanded = true;
+            StatusText = endpointError ?? "MCP API 地址格式无效";
+            return false;
+        }
+
+        if (!string.Equals(AppSettings.LuckinMcpEndpoint, normalizedEndpoint, StringComparison.Ordinal))
+        {
+            AppSettings.LuckinMcpEndpoint = normalizedEndpoint;
+            Endpoint = normalizedEndpoint;
+            await _mcp.ResetClientAsync(cancellationToken);
+        }
+
+        var normalizedInput = LuckinTokenStore.NormalizeToken(Token);
+        if (!string.IsNullOrWhiteSpace(normalizedInput))
+        {
+            var validated = LuckinTokenStore.ValidateAndNormalizeToken(normalizedInput);
+            if (!HasSavedToken || !string.Equals(validated, _persistedToken, StringComparison.Ordinal))
+            {
+                await _mcp.SaveTokenAsync(validated, cancellationToken);
+                _persistedToken = validated;
+                Token = validated;
+                HasSavedToken = true;
+                IsConfigExpanded = false;
+            }
+
+            return true;
+        }
+
+        var persisted = await _mcp.GetTokenAsync(cancellationToken);
+        if (!string.IsNullOrWhiteSpace(persisted))
+        {
+            _persistedToken = persisted;
+            Token = persisted;
+            HasSavedToken = true;
+            return true;
+        }
+
+        HasSavedToken = false;
+        IsConfigExpanded = true;
+        StatusText = "请先填写并保存瑞幸 MCP 密钥";
+        return false;
     }
 
     [RelayCommand]
@@ -219,7 +503,10 @@ public partial class OrderViewModel : ObservableObject
         var sessionGeneration = _orderSessionGeneration;
         await RunAsync(async ct =>
         {
+            if (!await EnsureConfigReadyForCallAsync(ct)) return;
             var cityName = LocationText.Trim();
+            AppSettings.LuckinLastCity = cityName;
+            StatusText = cityName.Length == 0 ? "正在自动定位并查找附近门店…" : $"正在查找「{cityName}」附近门店…";
             var location = cityName.Length == 0
                 ? await _weather.ResolveLocationFromIpAsync(ct)
                 : (await _weather.SearchChinaCitiesAsync(cityName, ct)).FirstOrDefault();
@@ -287,6 +574,7 @@ public partial class OrderViewModel : ObservableObject
         // 必须放宽应用层超时上限，否则正常扫描会被半路打断丢数据。
         await RunAsync(async ct =>
         {
+            if (!await EnsureConfigReadyForCallAsync(ct)) return;
             // 起菜单专用 CTS 并捕获代际计数：切店时 OnSelectedShopChanged 已 Cancel 旧 token。
             // 必须与 RunAsync 传入的 ct 链接，否则 RunAsync 的 120s 应用层超时对菜单加载完全失效
             // （服务端挂起时 IsBusy 永久锁死）。全量扫描合法耗时可能超 120s，调用方用更长超时。
@@ -446,7 +734,10 @@ public partial class OrderViewModel : ObservableObject
         InvalidatePreviewAndPayment();
         OnPropertyChanged(nameof(CartTotal));
         OnPropertyChanged(nameof(CartTotalText));
+        OnPropertyChanged(nameof(CartTotalAmountText));
+        OnPropertyChanged(nameof(CartCountText));
         OnPropertyChanged(nameof(DisplayPaymentSummary));
+        OnPropertyChanged(nameof(HasPaymentSummaryVisibility));
     }
 
     [RelayCommand]
@@ -460,6 +751,7 @@ public partial class OrderViewModel : ObservableObject
 
         await RunAsync(async ct =>
         {
+            if (!await EnsureConfigReadyForCallAsync(ct)) return;
             var previewGeneration = _draftGeneration;
             var previewSessionGeneration = _orderSessionGeneration;
             var previewSignature = BuildOrderSignature();
@@ -528,6 +820,7 @@ public partial class OrderViewModel : ObservableObject
 
         await RunAsync(async ct =>
         {
+            if (!await EnsureConfigReadyForCallAsync(ct)) return;
             var createGeneration = _draftGeneration;
             var createSessionGeneration = _orderSessionGeneration;
             var createSignature = BuildOrderSignature();
@@ -610,13 +903,17 @@ public partial class OrderViewModel : ObservableObject
                 DraftPaymentSummary = "";
                 OnPropertyChanged(nameof(CartTotal));
                 OnPropertyChanged(nameof(CartTotalText));
+                OnPropertyChanged(nameof(CartTotalAmountText));
+                OnPropertyChanged(nameof(CartCountText));
                 OnPropertyChanged(nameof(HasValidPreview));
                 OnPropertyChanged(nameof(ConfirmationText));
                 OnPropertyChanged(nameof(DisplayPaymentSummary));
+                OnPropertyChanged(nameof(HasPaymentSummaryVisibility));
             }
             else
             {
                 OnPropertyChanged(nameof(DisplayPaymentSummary));
+                OnPropertyChanged(nameof(HasPaymentSummaryVisibility));
             }
         });
     }
@@ -692,6 +989,7 @@ public partial class OrderViewModel : ObservableObject
         {
             OnPropertyChanged(nameof(CartTotal));
             OnPropertyChanged(nameof(CartTotalText));
+            OnPropertyChanged(nameof(CartTotalAmountText));
             return;
         }
 
@@ -722,6 +1020,7 @@ public partial class OrderViewModel : ObservableObject
         await Task.WhenAll(tasks);
         OnPropertyChanged(nameof(CartTotal));
         OnPropertyChanged(nameof(CartTotalText));
+        OnPropertyChanged(nameof(CartTotalAmountText));
     }
 
     /// <summary>同步购物车中同 sku / 同 productId 商品的价格。</summary>
@@ -879,6 +1178,7 @@ public partial class OrderViewModel : ObservableObject
 
         await RunAsync(async ct =>
         {
+            if (!await EnsureConfigReadyForCallAsync(ct)) return;
             var querySessionGeneration = _orderSessionGeneration;
             var response = await _mcp.CallAsync("queryOrderDetailInfo", new Dictionary<string, object?>
             {
@@ -928,6 +1228,7 @@ public partial class OrderViewModel : ObservableObject
 
         await RunAsync(async ct =>
         {
+            if (!await EnsureConfigReadyForCallAsync(ct)) return;
             await _mcp.CallAsync("cancelOrder", new Dictionary<string, object?>
             {
                 ["orderId"] = orderId
@@ -1020,6 +1321,14 @@ public partial class OrderViewModel : ObservableObject
                 // 统一视为“操作被打断”：无论是本 CTS 超时、还是菜单 CTS（与本 CTS 通过 CreateLinkedTokenSource
                 // 或裸关联取消）触发的下游 OCE，都向用户提示可重试，避免 TaskCanceledException 原文落进 StatusText。
                 StatusText = "操作已取消或超时，可重试";
+            }
+        }
+        catch (LuckinAuthException ex)
+        {
+            if (sessionGeneration == _orderSessionGeneration)
+            {
+                IsConfigExpanded = true;
+                StatusText = ex.Message;
             }
         }
         catch (Exception ex)

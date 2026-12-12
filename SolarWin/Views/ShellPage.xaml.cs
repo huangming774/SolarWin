@@ -7,9 +7,6 @@ using SolarWin.Models;
 using SolarWin.Services;
 using SolarWin.ViewModels;
 using Windows.UI.ViewManagement;
-#if SOLARWIN_GLASS
-using WinUI.Composition.Hlsl;
-#endif
 
 namespace SolarWin.Views;
 
@@ -18,40 +15,12 @@ public sealed partial class ShellPage : Page
 {
     private readonly IToastService _toast;
     private readonly IIncomingCallService _incomingCalls;
+    private readonly IGitHubUpdateService _updateService;
     private DispatcherTimer? _toastTimer;
     private DispatcherTimer? _badgeTimer;
+    private CancellationTokenSource? _updateCheckCts;
     private readonly UISettings _uiSettings = new();
     private readonly AccessibilitySettings _accessibilitySettings = new();
-    private XamlRoot? _glassXamlRoot;
-
-#if SOLARWIN_GLASS
-    private readonly LiquidGlassBrush _selectionGlass = new()
-    {
-        FallbackColor = Windows.UI.Color.FromArgb(255, 243, 243, 243),
-        BlurRadius = 6,
-        RefractionStrength = 42,
-        DispersionStrength = 1.2,
-        CornerRadius = 8,
-        BezelWidth = 12,
-        GlassThickness = 48,
-        RefractiveIndex = 1.55,
-        BorderThickness = 1.5,
-        HighlightStrength = 1.65,
-        HighlightSharpness = 3,
-        SpecularWidth = 1.6,
-        RefFresnelRange = 5,
-        RefFresnelHardness = 65,
-        RefFresnelFactor = 45,
-        GlareRange = 7,
-        GlareHardness = 60,
-        GlareFactor = 65,
-        GlareConvergence = 65,
-        GlareOppositeFactor = 25,
-        GlareAngle = -35,
-        InnerShadowStrength = 0.22,
-        Saturation = 1.2,
-    };
-#endif
 
     public MainViewModel ViewModel { get; }
 
@@ -60,12 +29,8 @@ public sealed partial class ShellPage : Page
         ViewModel = App.Services.GetRequiredService<MainViewModel>();
         _toast = App.Services.GetRequiredService<IToastService>();
         _incomingCalls = App.Services.GetRequiredService<IIncomingCallService>();
+        _updateService = App.Services.GetRequiredService<IGitHubUpdateService>();
         InitializeComponent();
-#if SOLARWIN_GLASS
-        NavView.Resources["NavigationViewItemBackgroundSelected"] = _selectionGlass;
-        NavView.Resources["NavigationViewItemBackgroundSelectedPointerOver"] = _selectionGlass;
-        NavView.Resources["NavigationViewItemBackgroundSelectedPressed"] = _selectionGlass;
-#endif
 
         ViewModel.LoggedOut += OnLoggedOut;
         _toast.MessageRaised += OnToastMessage;
@@ -118,16 +83,9 @@ public sealed partial class ShellPage : Page
         }
 
         ActualThemeChanged += OnActualThemeChanged;
-        _uiSettings.AdvancedEffectsEnabledChanged += OnAdvancedEffectsEnabledChanged;
         // AccessibilitySettings.HighContrastChanged requires a UWP CoreWindow.
         // UISettings color notifications also cover high contrast on desktop.
         _uiSettings.ColorValuesChanged += OnSystemColorsChanged;
-        _glassXamlRoot = XamlRoot;
-        if (_glassXamlRoot is not null)
-        {
-            _glassXamlRoot.Changed += OnGlassXamlRootChanged;
-        }
-        UpdateSelectionRasterizationScale();
 
         WallpaperHelper.Changed += OnWallpaperSettingsChanged;
 
@@ -145,6 +103,61 @@ public sealed partial class ShellPage : Page
         if (NavView.MenuItems.Count > 0 && NavView.SelectedItem is null)
         {
             NavView.SelectedItem = NavView.MenuItems[0];
+        }
+
+        StartStartupUpdateCheck();
+    }
+
+    private void StartStartupUpdateCheck()
+    {
+        if (!AppSettings.CheckUpdatesOnStartup || _updateService.HasPromptedThisSession)
+        {
+            return;
+        }
+
+        _updateCheckCts?.Cancel();
+        _updateCheckCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _updateCheckCts = cts;
+        _ = CheckForUpdatesOnStartupAsync(cts.Token);
+    }
+
+    private async Task CheckForUpdatesOnStartupAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Defer slightly so the shell and initial page finish rendering first.
+            await Task.Delay(TimeSpan.FromSeconds(2.5), cancellationToken).ConfigureAwait(false);
+            var result = await _updateService.CheckForUpdatesAsync(cancellationToken).ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested || !result.IsSuccess || !result.HasUpdate)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(result.LatestVersion)
+                && string.Equals(AppSettings.SkippedUpdateVersion, result.LatestVersion, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            _updateService.MarkPromptedThisSession();
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                if (!IsLoaded || XamlRoot is null || cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                await UpdateDialogHelper.ShowUpdateAvailableDialogAsync(XamlRoot, result, allowSkip: true);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Page unloaded or cancelled.
+        }
+        catch
+        {
+            // Startup update check is best-effort and never disrupts startup.
         }
     }
 
@@ -228,7 +241,7 @@ public sealed partial class ShellPage : Page
     }
 
     /// <summary>
-    /// Keep the pane ordinary and apply glass only through the selected-item resources.
+    /// Keep the left pane legible across Light, Dark, High Contrast, and custom wallpaper modes.
     /// </summary>
     private void ApplyNavChrome()
     {
@@ -239,28 +252,6 @@ public sealed partial class ShellPage : Page
 
         var isDark = ActualTheme == ElementTheme.Dark;
         var highContrast = _accessibilitySettings.HighContrast;
-#if SOLARWIN_GLASS
-        var glass = _selectionGlass;
-        glass.FallbackColor = highContrast
-            ? _uiSettings.UIElementColor(UIElementType.Highlight)
-            : isDark
-                ? Windows.UI.Color.FromArgb(255, 64, 68, 76)
-                : Windows.UI.Color.FromArgb(255, 220, 230, 242);
-        // A mostly solid pane has little detail to refract. Accent transmission
-        // and the optical rim keep the selected surface visible on that backdrop.
-        var accent = _uiSettings.GetColorValue(UIColorType.Accent);
-        var accentMix = isDark ? 0.75 : 0.45;
-        var whiteMix = 1.0 - accentMix;
-        glass.TintRed = whiteMix + accent.R / 255.0 * accentMix;
-        glass.TintGreen = whiteMix + accent.G / 255.0 * accentMix;
-        glass.TintBlue = whiteMix + accent.B / 255.0 * accentMix;
-        glass.TintOpacity = isDark ? 0.45 : 0.40;
-        // Positive EV previously clipped the light pane toward white, hiding selection.
-        glass.Exposure = isDark ? 0.40 : -0.18;
-        glass.IsEnabled = !highContrast && _uiSettings.AdvancedEffectsEnabled;
-        UpdateSelectionRasterizationScale();
-
-#endif
         var hasWallpaper = WallpaperHelper.IsEnabled && WallpaperHelper.HasImage;
         var paneColor = highContrast
             ? _uiSettings.GetColorValue(UIColorType.Background)
@@ -275,28 +266,10 @@ public sealed partial class ShellPage : Page
                 ?? new SolidColorBrush(paneColor);
     }
 
-    private void UpdateSelectionRasterizationScale()
-    {
-#if SOLARWIN_GLASS
-        var glass = _selectionGlass;
-        var scale = XamlRoot?.RasterizationScale ?? 1.0;
-        if (glass.RasterizationScale != scale)
-        {
-            glass.RasterizationScale = scale;
-        }
-#endif
-    }
-
     private void OnActualThemeChanged(FrameworkElement sender, object args) => ApplyNavChrome();
-
-    private void OnAdvancedEffectsEnabledChanged(UISettings sender, object args)
-        => DispatcherQueue.TryEnqueue(ApplyNavChrome);
 
     private void OnSystemColorsChanged(UISettings sender, object args)
         => DispatcherQueue.TryEnqueue(ApplyNavChrome);
-
-    private void OnGlassXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
-        => UpdateSelectionRasterizationScale();
 
     private void NavView_OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
     {
@@ -456,22 +429,16 @@ public sealed partial class ShellPage : Page
         _incomingCalls.Changed -= OnIncomingCallChanged;
         WallpaperHelper.Changed -= OnWallpaperSettingsChanged;
         ActualThemeChanged -= OnActualThemeChanged;
-        _uiSettings.AdvancedEffectsEnabledChanged -= OnAdvancedEffectsEnabledChanged;
         _uiSettings.ColorValuesChanged -= OnSystemColorsChanged;
-        if (_glassXamlRoot is not null)
-        {
-            _glassXamlRoot.Changed -= OnGlassXamlRootChanged;
-            _glassXamlRoot = null;
-        }
-#if SOLARWIN_GLASS
-        _selectionGlass.IsEnabled = false;
-#endif
         if (App.Window is MainWindow mainWindow)
         {
             mainWindow.TrayStateChanged -= OnTrayStateChanged;
         }
 
         ContentFrame.Navigated -= ContentFrame_OnNavigated;
+        _updateCheckCts?.Cancel();
+        _updateCheckCts?.Dispose();
+        _updateCheckCts = null;
         _badgeTimer?.Stop();
         _toastTimer?.Stop();
         Unloaded -= OnUnloaded;

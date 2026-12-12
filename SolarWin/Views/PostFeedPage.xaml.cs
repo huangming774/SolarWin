@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
 using SolarWin.ViewModels;
@@ -11,6 +12,8 @@ namespace SolarWin.Views;
 public sealed partial class PostFeedPage : Page
 {
     private readonly IToastService _toast;
+    private readonly DysonFileImageLoader _imageLoader;
+    private CancellationTokenSource? _thumbnailLoadCts;
 
     public PostFeedViewModel ViewModel { get; }
 
@@ -18,14 +21,18 @@ public sealed partial class PostFeedPage : Page
     {
         ViewModel = App.Services.GetRequiredService<PostFeedViewModel>();
         _toast = App.Services.GetRequiredService<IToastService>();
+        _imageLoader = App.Services.GetRequiredService<DysonFileImageLoader>();
         InitializeComponent();
         ViewModel.OpenPost += OnOpenPost;
+        SizeChanged += OnPageSizeChanged;
         Unloaded += OnUnloaded;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        ResetThumbnailLoads();
+        UpdateResponsiveLayout(ActualWidth);
         if (e.Parameter is PostFeedNavArgs args)
         {
             ViewModel.Initialize(args);
@@ -34,8 +41,23 @@ public sealed partial class PostFeedPage : Page
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        CancelThumbnailLoads();
         ViewModel.Cleanup();
         base.OnNavigatedFrom(e);
+    }
+
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs args)
+        => UpdateResponsiveLayout(args.NewSize.Width);
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        if (width <= 0)
+        {
+            return;
+        }
+
+        var compact = width < 640;
+        HeaderContainer.Padding = compact ? new Thickness(12, 12, 12, 8) : new Thickness(20, 16, 20, 8);
     }
 
     private void BackButton_OnClick(object sender, RoutedEventArgs e)
@@ -55,6 +77,123 @@ public sealed partial class PostFeedPage : Page
         if (e.ClickedItem is PostItemViewModel item)
         {
             ViewModel.OpenItemCommand.Execute(item);
+        }
+    }
+
+    private void PostDetails_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            Frame?.Navigate(typeof(PostDetailPage), item);
+        }
+    }
+
+    private void ReplyPost_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            Frame?.Navigate(typeof(PostDetailPage), new PostDetailRequest(item, FocusReply: true));
+        }
+    }
+
+    private async void LikePost_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            await ViewModel.ToggleLikeAsync(item).ConfigureAwait(true);
+        }
+    }
+
+    private async void BookmarkPost_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            await ViewModel.ToggleBookmarkAsync(item).ConfigureAwait(true);
+        }
+    }
+
+    private async void PostImage_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: PostItemViewModel item })
+        {
+            return;
+        }
+
+        var thumbUrl = item.FirstImageUrl;
+        var fullUrl = item.FullImageUrls.Count > 0 ? item.FullImageUrls[0] : thumbUrl;
+        if (string.IsNullOrWhiteSpace(thumbUrl) && string.IsNullOrWhiteSpace(fullUrl))
+        {
+            return;
+        }
+
+        await ImagePreviewHelper.ShowAsync(
+            XamlRoot,
+            imageUrl: fullUrl ?? thumbUrl,
+            title: "图片预览",
+            fullResUrl: fullUrl,
+            imageLoader: _imageLoader).ConfigureAwait(true);
+    }
+
+    private async void PostImageTile_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostImagePreviewItem tile })
+        {
+            await ImagePreviewHelper.ShowAsync(
+                XamlRoot,
+                imageUrl: tile.ThumbnailUrl,
+                title: tile.PreviewTitle,
+                fullResUrl: tile.FullUrl,
+                imageLoader: _imageLoader).ConfigureAwait(true);
+        }
+    }
+
+    private async void PostVideo_OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: PostItemViewModel item } element
+            || !item.HasVideo
+            || !string.IsNullOrWhiteSpace(item.VideoThumbnailPath)
+            || string.IsNullOrWhiteSpace(item.VideoSourceKey)) return;
+
+        var pageToken = _thumbnailLoadCts?.Token ?? new CancellationToken(canceled: true);
+        using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(pageToken);
+        void CancelRequest(object sender, RoutedEventArgs args) => requestCancellation.Cancel();
+        element.Unloaded += CancelRequest;
+        try
+        {
+            var cache = App.Services.GetRequiredService<VideoMediaCache>();
+            var thumbnailPath = await cache.GetThumbnailAsync(
+                item.VideoSourceKey, item.VideoName, item.VideoMimeType, 640, 360, requestCancellation.Token).ConfigureAwait(true);
+            if (!requestCancellation.IsCancellationRequested
+                && element.XamlRoot is not null
+                && !string.IsNullOrWhiteSpace(thumbnailPath))
+            {
+                item.VideoThumbnailPath = thumbnailPath;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when the page is left.
+        }
+        catch
+        {
+            // Thumbnail is optional; the play overlay remains available.
+        }
+        finally
+        {
+            element.Unloaded -= CancelRequest;
+        }
+    }
+
+    private async void PostVideo_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: PostItemViewModel item }
+            || string.IsNullOrWhiteSpace(item.VideoSourceKey)) return;
+
+        var cache = App.Services.GetRequiredService<VideoMediaCache>();
+        if (!await VideoPreviewHelper.ShowAsync(
+                XamlRoot, item.VideoSourceKey, item.VideoName, item.VideoMimeType, cache).ConfigureAwait(true))
+        {
+            _toast.Error("视频暂时无法播放");
         }
     }
 
@@ -78,8 +217,24 @@ public sealed partial class PostFeedPage : Page
         Frame?.Navigate(typeof(PostDetailPage), item);
     }
 
+    private void ResetThumbnailLoads()
+    {
+        CancelThumbnailLoads();
+        _thumbnailLoadCts = new CancellationTokenSource();
+    }
+
+    private void CancelThumbnailLoads()
+    {
+        var cancellation = Interlocked.Exchange(ref _thumbnailLoadCts, null);
+        if (cancellation is null) return;
+        cancellation.Cancel();
+        cancellation.Dispose();
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        CancelThumbnailLoads();
+        SizeChanged -= OnPageSizeChanged;
         Unloaded -= OnUnloaded;
         ViewModel.OpenPost -= OnOpenPost;
         ViewModel.Cleanup();

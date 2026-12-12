@@ -11,355 +11,728 @@
 
     <Page.Resources>
         <ResourceDictionary>
-            <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Light">
-                    <LinearGradientBrush x:Key="PostsHeroBrush" StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Offset="0" Color="#FFF4E8" />
-                        <GradientStop Offset="0.5" Color="#F5F7ED" />
-                        <GradientStop Offset="1" Color="#E9F5F2" />
-                    </LinearGradientBrush>
-                    <SolidColorBrush x:Key="PostsSoftBrush" Color="#F7F9F6" />
-                    <SolidColorBrush x:Key="PostsAccentSoftBrush" Color="#FFEBD5" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Dark">
-                    <LinearGradientBrush x:Key="PostsHeroBrush" StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Offset="0" Color="#493325" />
-                        <GradientStop Offset="0.5" Color="#30352C" />
-                        <GradientStop Offset="1" Color="#203A36" />
-                    </LinearGradientBrush>
-                    <SolidColorBrush x:Key="PostsSoftBrush" Color="#202320" />
-                    <SolidColorBrush x:Key="PostsAccentSoftBrush" Color="#493523" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Default">
-                    <LinearGradientBrush x:Key="PostsHeroBrush" StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Offset="0" Color="#493325" />
-                        <GradientStop Offset="0.5" Color="#30352C" />
-                        <GradientStop Offset="1" Color="#203A36" />
-                    </LinearGradientBrush>
-                    <SolidColorBrush x:Key="PostsSoftBrush" Color="#202320" />
-                    <SolidColorBrush x:Key="PostsAccentSoftBrush" Color="#493523" />
-                </ResourceDictionary>
-            </ResourceDictionary.ThemeDictionaries>
             <Style x:Key="PostsButtonStyle" TargetType="Button">
-                <Setter Property="MinHeight" Value="38" />
-                <Setter Property="Padding" Value="14,8" />
-                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="Padding" Value="12,6" />
+                <Setter Property="CornerRadius" Value="8" />
             </Style>
             <Style x:Key="PostsPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
-                <Setter Property="MinHeight" Value="42" />
-                <Setter Property="Padding" Value="17,9" />
-                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="Padding" Value="14,7" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+            <Style x:Key="PostCardActionButtonStyle" TargetType="Button">
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="10,5" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+            <Style x:Key="PostAuthorNameButtonStyle" TargetType="Button">
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="0,1" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="HorizontalAlignment" Value="Left" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+            </Style>
+            <Style x:Key="PostMetadataStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
             </Style>
         </ResourceDictionary>
     </Page.Resources>
 
-    <Grid x:Name="LayoutRoot" Padding="20" RowSpacing="12">
+    <Grid x:Name="LayoutRoot">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border
-            Padding="22,18"
-            Background="{ThemeResource PostsHeroBrush}"
-            CornerRadius="20">
-            <Grid ColumnSpacing="16">
+        <!-- Centered header & controls above an edge-to-edge scrolling feed -->
+        <Grid
+            x:Name="HeaderContainer"
+            MaxWidth="780"
+            Padding="20,16,20,8"
+            RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Spacing="6">
-                    <StackPanel Orientation="Horizontal" Spacing="11">
-                        <Border Width="38" Height="38" Background="{ThemeResource PostsAccentSoftBrush}" CornerRadius="12">
-                            <FontIcon HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" Glyph="&#xE8F2;" />
-                        </Border>
-                        <TextBlock VerticalAlignment="Center" FontSize="27" FontWeight="SemiBold" Text="帖子" />
-                        <Border Padding="8,3" VerticalAlignment="Center" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="10">
-                            <TextBlock FontSize="10" FontWeight="SemiBold" Opacity="0.68" Text="COMMUNITY" />
-                        </Border>
-                    </StackPanel>
-                    <TextBlock Opacity="0.66" Text="发现社区里的新鲜想法，也分享此刻属于你的故事。" />
-                    <StackPanel Orientation="Horizontal" Spacing="7">
-                        <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{ThemeResource AccentFillColorDefaultBrush}" />
-                        <TextBlock VerticalAlignment="Center" Opacity="0.65" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ViewModel.StatusText, Mode=OneWay}" />
-                        <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
-                    </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        AutomationProperties.HeadingLevel="Level1"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        Text="帖子" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Style="{StaticResource PostMetadataStyle}"
+                        Text="{x:Bind ViewModel.StatusText, Mode=OneWay}" />
+                    <ProgressRing
+                        Width="16"
+                        Height="16"
+                        VerticalAlignment="Center"
+                        IsActive="{x:Bind ViewModel.ShowToolbarBusy, Mode=OneWay}" />
                 </StackPanel>
-                <Button
-                    Grid.Column="1"
-                    VerticalAlignment="Top"
-                    Click="OpenComposer_OnClick"
-                    Style="{StaticResource PostsPrimaryButtonStyle}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon FontSize="14" Glyph="&#xE70F;" />
-                        <TextBlock Text="发布帖子" />
-                    </StackPanel>
-                </Button>
-            </Grid>
-        </Border>
 
-        <Border
-            Grid.Row="1"
-            Padding="12"
-            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-            BorderThickness="1"
-            CornerRadius="16">
-            <Grid ColumnSpacing="10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center" Orientation="Horizontal" Spacing="9">
-                    <FontIcon FontSize="15" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8A5;" />
-                    <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="浏览信息流" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button
+                        Width="36"
+                        Height="36"
+                        Padding="0"
+                        AutomationProperties.Name="刷新信息流"
+                        Command="{x:Bind ViewModel.LoadCommand}"
+                        IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}"
+                        Style="{StaticResource PostsButtonStyle}"
+                        ToolTipService.ToolTip="刷新信息流">
+                        <FontIcon FontSize="15" Glyph="&#xE72C;" />
+                    </Button>
+                    <Button
+                        Click="OpenComposer_OnClick"
+                        Style="{StaticResource PostsPrimaryButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon FontSize="14" Glyph="&#xE70F;" />
+                            <TextBlock Text="发布帖子" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
-                <ComboBox Grid.Column="1" MinWidth="150" SelectedIndex="{x:Bind ViewModel.FeedModeIndex, Mode=TwoWay}">
-                    <ComboBoxItem Content="我的时间线" />
-                    <ComboBoxItem Content="公共帖子" />
-                </ComboBox>
-                <Button
-                    Grid.Column="2"
-                    Command="{x:Bind ViewModel.LoadCommand}"
-                    Style="{StaticResource PostsButtonStyle}"
-                    ToolTipService.ToolTip="刷新信息流">
-                    <FontIcon FontSize="15" Glyph="&#xE72C;" />
-                </Button>
             </Grid>
-        </Border>
 
-        <Grid Grid.Row="2">
+            <Border
+                Grid.Row="1"
+                Padding="8,4"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="12">
+                <Grid x:Name="ToolbarRow" ColumnSpacing="12" RowSpacing="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <SelectorBar
+                        x:Name="FeedSelectorBar"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="信息流分类"
+                        SelectionChanged="FeedSelectorBar_OnSelectionChanged">
+                        <SelectorBarItem x:Name="TimelineTab" Text="时间线" Tag="0" />
+                        <SelectorBarItem x:Name="PublicTab" Text="公共广场" Tag="1" />
+                        <SelectorBarItem x:Name="BookmarksTab" Text="我的收藏" Tag="2" />
+                    </SelectorBar>
+
+                    <AutoSuggestBox
+                        x:Name="PostSearchBox"
+                        Grid.Column="1"
+                        Width="240"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="搜索帖子"
+                        PlaceholderText="搜索帖子…"
+                        QueryIcon="Find"
+                        QuerySubmitted="PostSearchBox_OnQuerySubmitted"
+                        Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        TextChanged="PostSearchBox_OnTextChanged" />
+                </Grid>
+            </Border>
+
+            <Border
+                Grid.Row="2"
+                Padding="12,8"
+                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Visibility="{x:Bind ViewModel.SearchBannerVisibility, Mode=OneWay}">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon
+                        VerticalAlignment="Center"
+                        FontSize="13"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Glyph="&#xE721;" />
+                    <TextBlock
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind ViewModel.ActiveSearchSummary, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis" />
+                    <Button
+                        Grid.Column="2"
+                        MinHeight="28"
+                        Padding="10,4"
+                        Command="{x:Bind ViewModel.ClearSearchCommand}"
+                        Content="清除搜索"
+                        CornerRadius="6" />
+                </Grid>
+            </Border>
+
+            <InfoBar
+                Grid.Row="3"
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.ShowInlineError, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                Severity="Warning"
+                Title="刷新失败">
+                <InfoBar.ActionButton>
+                    <Button Command="{x:Bind ViewModel.LoadCommand}" Content="重试" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+        </Grid>
+
+        <!-- Edge-to-edge ListView so scrollbar sits at window edge & wheel works everywhere -->
+        <Grid Grid.Row="1">
             <ListView
                 x:Name="PostList"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.Name="帖子列表"
                 Background="Transparent"
                 ContainerContentChanging="PostList_OnContainerContentChanging"
                 IsItemClickEnabled="True"
                 ItemClick="PostList_OnItemClick"
                 ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
+                Loaded="PostList_OnLoaded"
                 SelectionMode="None">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
+                        <Setter Property="HorizontalAlignment" Value="Stretch" />
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="MaxWidth" Value="780" />
                         <Setter Property="Padding" Value="0" />
-                        <Setter Property="Margin" Value="0,0,0,10" />
+                        <Setter Property="Margin" Value="20,0,20,12" />
+                        <Setter Property="CornerRadius" Value="12" />
                     </Style>
                 </ListView.ItemContainerStyle>
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="vm:PostItemViewModel">
                         <Border
-                            Padding="16"
+                            Padding="16,14,16,10"
                             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1"
-                            CornerRadius="16">
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-
-                                <Button
-                                    Padding="0"
-                                    Background="Transparent"
-                                    BorderThickness="0"
-                                    Click="AuthorAvatar_OnClick"
-                                    Tag="{x:Bind}"
-                                    ToolTipService.ToolTip="查看主页">
-                                    <Grid Width="40" Height="40">
-                                        <PersonPicture
-                                            Width="40"
-                                            Height="40"
-                                            Initials="{x:Bind Initials}" />
-                                        <!-- FastWin2DImage: GPU CanvasBitmap + viewport lease release -->
-                                        <controls:FastWin2DImage
-                                            Width="40"
-                                            Height="40"
-                                            CornerRadius="20"
-                                            DecodeWidth="96"
-                                            Source="{x:Bind AvatarUrl}"
-                                            Stretch="UniformToFill" />
-                                    </Grid>
-                                </Button>
-
-                                <StackPanel Grid.Column="1" Spacing="4">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <HyperlinkButton
-                                            Padding="0"
-                                            Click="AuthorName_OnClick"
-                                            Content="{x:Bind AuthorName}"
-                                            FontWeight="SemiBold"
-                                            Tag="{x:Bind}"
-                                            ToolTipService.ToolTip="查看主页" />
-                                        <TextBlock
-                                            VerticalAlignment="Bottom"
-                                            Opacity="0.55"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind AuthorHandle}" />
-                                        <TextBlock
-                                            VerticalAlignment="Bottom"
-                                            Opacity="0.55"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind TimeText}" />
-                                    </StackPanel>
-
-                                    <TextBlock
-                                        FontWeight="SemiBold"
-                                        Text="{x:Bind Title}"
-                                        TextWrapping="Wrap"
-                                        Visibility="{x:Bind TitleVisibility}" />
-
-                                    <TextBlock Text="{x:Bind ContentText}" TextWrapping="Wrap" />
-
-                                    <Border
-                                        Padding="8"
-                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Visibility="{x:Bind ForwardedVisibility}">
-                                        <TextBlock
-                                            Opacity="0.8"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind ForwardedText}"
-                                            TextWrapping="Wrap" />
-                                    </Border>
-
-                                    <Grid HorizontalAlignment="Left" Visibility="{x:Bind ImagesVisibility}">
-                                        <Button
-                                            Padding="0"
-                                            Background="Transparent"
-                                            BorderThickness="0"
-                                            Click="PostImage_OnClick"
-                                            Tag="{x:Bind}"
-                                            ToolTipService.ToolTip="点击放大">
-                                            <controls:FastWin2DImage
-                                                MaxWidth="480"
-                                                MaxHeight="320"
-                                                HorizontalAlignment="Left"
-                                                CornerRadius="8"
-                                                DecodeWidth="640"
-                                                Source="{x:Bind FirstImageUrl}"
-                                                Stretch="Uniform" />
-                                        </Button>
-                                        <Border
-                                            Margin="0,0,8,8"
-                                            Padding="6,2"
-                                            HorizontalAlignment="Right"
-                                            VerticalAlignment="Bottom"
-                                            IsHitTestVisible="False"
-                                            Background="{ThemeResource SmokeFillColorDefaultBrush}"
-                                            CornerRadius="4"
-                                            Visibility="{x:Bind ExtraImagesVisibility}">
-                                            <TextBlock
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                Text="{x:Bind ExtraImagesText}" />
-                                        </Border>
-                                    </Grid>
-
+                            CornerRadius="12">
+                            <StackPanel Spacing="10">
+                                <!-- Author row -->
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <Button
-                                        MaxWidth="560"
                                         Padding="0"
-                                        HorizontalAlignment="Left"
                                         Background="Transparent"
                                         BorderThickness="0"
-                                        Click="PostVideo_OnClick"
-                                        Loaded="PostVideo_OnLoaded"
+                                        CornerRadius="20"
+                                        Click="AuthorAvatar_OnClick"
                                         Tag="{x:Bind}"
-                                        Visibility="{x:Bind VideoVisibility}"
-                                        ToolTipService.ToolTip="播放视频">
-                                        <Border
-                                            Width="480"
-                                            Height="270"
-                                            Background="Black"
-                                            CornerRadius="10">
-                                            <Grid>
+                                        AutomationProperties.Name="{x:Bind AuthorName}"
+                                        ToolTipService.ToolTip="查看主页">
+                                        <Grid Width="40" Height="40">
+                                            <PersonPicture
+                                                Width="40"
+                                                Height="40"
+                                                Initials="{x:Bind Initials}" />
+                                            <controls:FastWin2DImage
+                                                Width="40"
+                                                Height="40"
+                                                CornerRadius="20"
+                                                DecodeWidth="96"
+                                                ShowPlaceholder="False"
+                                                Source="{x:Bind AvatarUrl}"
+                                                Stretch="UniformToFill" />
+                                        </Grid>
+                                    </Button>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <Button
+                                            Click="AuthorName_OnClick"
+                                            Style="{StaticResource PostAuthorNameButtonStyle}"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="查看主页">
+                                            <TextBlock
+                                                FontWeight="SemiBold"
+                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                Text="{x:Bind AuthorName}"
+                                                TextTrimming="CharacterEllipsis" />
+                                        </Button>
+                                        <TextBlock
+                                            Style="{StaticResource PostMetadataStyle}"
+                                            Text="{x:Bind AuthorHandle}"
+                                            Visibility="{x:Bind AuthorHandleVisibility}" />
+                                    </StackPanel>
+                                    <TextBlock
+                                        Grid.Column="2"
+                                        MaxWidth="120"
+                                        VerticalAlignment="Top"
+                                        Style="{StaticResource PostMetadataStyle}"
+                                        Text="{x:Bind TimeText}" />
+                                </Grid>
+
+                                <!-- Title -->
+                                <TextBlock
+                                    FontSize="17"
+                                    FontWeight="SemiBold"
+                                    MaxLines="2"
+                                    Text="{x:Bind Title}"
+                                    TextTrimming="CharacterEllipsis"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind TitleVisibility}" />
+
+                                <!-- Body (collapsed when empty/whitespace) -->
+                                <TextBlock
+                                    FontSize="14.5"
+                                    LineHeight="22"
+                                    MaxLines="7"
+                                    Text="{x:Bind ContentText}"
+                                    TextTrimming="CharacterEllipsis"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind ContentVisibility}" />
+
+                                <!-- Quoted / Forwarded post -->
+                                <Border
+                                    Padding="12,10"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                    BorderThickness="3,0,0,0"
+                                    CornerRadius="8"
+                                    Visibility="{x:Bind ForwardedVisibility}">
+                                    <StackPanel Spacing="4">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon
+                                                VerticalAlignment="Center"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Glyph="&#xE8EB;" />
+                                            <TextBlock
+                                                Style="{StaticResource PostMetadataStyle}"
+                                                Text="转发自" />
+                                            <TextBlock
+                                                FontWeight="SemiBold"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind ForwardedAuthor}"
+                                                TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            LineHeight="20"
+                                            MaxLines="4"
+                                            Text="{x:Bind ForwardedContent}"
+                                            TextTrimming="CharacterEllipsis"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Single image preview -->
+                                <Button
+                                    Padding="0"
+                                    HorizontalAlignment="Left"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    CornerRadius="10"
+                                    Click="PostImage_OnClick"
+                                    Tag="{x:Bind}"
+                                    ToolTipService.ToolTip="点击放大"
+                                    Visibility="{x:Bind SingleImageVisibility}">
+                                    <Border
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10">
+                                        <controls:FastWin2DImage
+                                            MaxWidth="640"
+                                            MaxHeight="360"
+                                            HorizontalAlignment="Left"
+                                            CornerRadius="9"
+                                            DecodeWidth="640"
+                                            Source="{x:Bind FirstImageUrl}"
+                                            Stretch="Uniform" />
+                                    </Border>
+                                </Button>
+
+                                <!-- Multi-image grid (2-4 tiles with +N overflow) -->
+                                <ItemsRepeater
+                                    MaxWidth="640"
+                                    HorizontalAlignment="Stretch"
+                                    ItemsSource="{x:Bind PreviewImages}"
+                                    Visibility="{x:Bind MultiImageVisibility}">
+                                    <ItemsRepeater.Layout>
+                                        <UniformGridLayout
+                                            ItemsStretch="Fill"
+                                            MaximumRowsOrColumns="2"
+                                            MinColumnSpacing="6"
+                                            MinItemHeight="172"
+                                            MinItemWidth="150"
+                                            MinRowSpacing="6" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:PostImagePreviewItem">
+                                            <Button
+                                                Padding="0"
+                                                HorizontalAlignment="Stretch"
+                                                VerticalAlignment="Stretch"
+                                                HorizontalContentAlignment="Stretch"
+                                                VerticalContentAlignment="Stretch"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                CornerRadius="10"
+                                                Click="PostImageTile_OnClick"
+                                                Tag="{x:Bind}"
+                                                ToolTipService.ToolTip="{x:Bind PreviewTitle}">
+                                                <Border
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="10">
+                                                    <Grid Height="172">
+                                                        <controls:FastWin2DImage
+                                                            Height="172"
+                                                            CornerRadius="9"
+                                                            DecodeWidth="480"
+                                                            Source="{x:Bind ThumbnailUrl}"
+                                                            Stretch="UniformToFill" />
+                                                        <Border
+                                                            Background="#96000000"
+                                                            CornerRadius="9"
+                                                            IsHitTestVisible="False"
+                                                            Visibility="{x:Bind OverflowVisibility}">
+                                                            <TextBlock
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="22"
+                                                                FontWeight="SemiBold"
+                                                                Foreground="White"
+                                                                Text="{x:Bind OverflowText}" />
+                                                        </Border>
+                                                    </Grid>
+                                                </Border>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+
+                                <!-- Video attachment -->
+                                <Button
+                                    MaxWidth="640"
+                                    Padding="0"
+                                    HorizontalAlignment="Left"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    CornerRadius="10"
+                                    Click="PostVideo_OnClick"
+                                    Loaded="PostVideo_OnLoaded"
+                                    Tag="{x:Bind}"
+                                    Visibility="{x:Bind VideoVisibility}"
+                                    AutomationProperties.Name="播放视频"
+                                    ToolTipService.ToolTip="播放视频">
+                                    <Border
+                                        Background="Black"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10">
+                                        <Grid>
+                                            <Viewbox StretchDirection="DownOnly">
                                                 <controls:FastWin2DImage
+                                                    Width="640"
+                                                    Height="360"
+                                                    CornerRadius="9"
                                                     DecodeWidth="640"
                                                     EnableFadeIn="True"
                                                     ShowPlaceholder="False"
                                                     Source="{x:Bind VideoThumbnailPath, Mode=OneWay}"
                                                     Stretch="UniformToFill" />
-                                                <Border
-                                                    Width="54"
-                                                    Height="54"
+                                            </Viewbox>
+                                            <Border
+                                                Width="54"
+                                                Height="54"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                Background="#B8000000"
+                                                CornerRadius="27">
+                                                <FontIcon
                                                     HorizontalAlignment="Center"
                                                     VerticalAlignment="Center"
-                                                    Background="#B0000000"
-                                                    CornerRadius="27">
-                                                    <FontIcon
-                                                        HorizontalAlignment="Center"
-                                                        VerticalAlignment="Center"
-                                                        FontSize="24"
-                                                        Foreground="White"
-                                                        Glyph="&#xE768;" />
-                                                </Border>
-                                                <TextBlock
-                                                    Margin="10"
-                                                    VerticalAlignment="Bottom"
+                                                    FontSize="22"
                                                     Foreground="White"
+                                                    Glyph="&#xE768;" />
+                                            </Border>
+                                            <Border
+                                                Margin="10"
+                                                Padding="8,4"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Bottom"
+                                                Background="#BA111419"
+                                                CornerRadius="6">
+                                                <TextBlock
+                                                    Foreground="White"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
                                                     Text="{x:Bind VideoName}"
                                                     TextTrimming="CharacterEllipsis" />
-                                            </Grid>
-                                        </Border>
-                                    </Button>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                </Button>
 
-                                    <TextBlock
-                                        Opacity="0.55"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Text="{x:Bind StatsText, Mode=OneWay}" />
-                                </StackPanel>
-                            </Grid>
+                                <!-- Action bar -->
+                                <Grid
+                                    Padding="0,8,0,0"
+                                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                    BorderThickness="0,1,0,0"
+                                    ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Orientation="Horizontal" Spacing="2">
+                                        <Button
+                                            AutomationProperties.Name="{x:Bind LikeLabel, Mode=OneWay}"
+                                            Click="LikePost_OnClick"
+                                            IsEnabled="{x:Bind CanInteract, Mode=OneWay}"
+                                            Style="{StaticResource PostCardActionButtonStyle}"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="点赞">
+                                            <Grid>
+                                                <StackPanel
+                                                    Orientation="Horizontal"
+                                                    Spacing="6"
+                                                    Visibility="{x:Bind UnlikedVisibility, Mode=OneWay}">
+                                                    <FontIcon
+                                                        FontSize="14"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Glyph="&#xE8E1;" />
+                                                    <TextBlock
+                                                        Style="{StaticResource PostMetadataStyle}"
+                                                        Text="{x:Bind LikeCountText, Mode=OneWay}" />
+                                                </StackPanel>
+                                                <StackPanel
+                                                    Orientation="Horizontal"
+                                                    Spacing="6"
+                                                    Visibility="{x:Bind LikedVisibility, Mode=OneWay}">
+                                                    <FontIcon
+                                                        FontSize="14"
+                                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                        Glyph="&#xE8E1;" />
+                                                    <TextBlock
+                                                        FontWeight="SemiBold"
+                                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Text="{x:Bind LikeCountText, Mode=OneWay}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Button>
+
+                                        <Button
+                                            AutomationProperties.Name="{x:Bind ReplyLabel, Mode=OneWay}"
+                                            Click="ReplyPost_OnClick"
+                                            Style="{StaticResource PostCardActionButtonStyle}"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="回复">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon
+                                                    FontSize="14"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Glyph="&#xE8BD;" />
+                                                <TextBlock
+                                                    Style="{StaticResource PostMetadataStyle}"
+                                                    Text="{x:Bind ReplyCountText, Mode=OneWay}" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button
+                                            AutomationProperties.Name="{x:Bind BoostLabel, Mode=OneWay}"
+                                            Click="PostDetails_OnClick"
+                                            Style="{StaticResource PostCardActionButtonStyle}"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="转发与详情">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon
+                                                    FontSize="14"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Glyph="&#xE8EB;" />
+                                                <TextBlock
+                                                    Style="{StaticResource PostMetadataStyle}"
+                                                    Text="{x:Bind BoostCountText, Mode=OneWay}" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button
+                                            AutomationProperties.Name="{x:Bind BookmarkLabel, Mode=OneWay}"
+                                            Click="BookmarkPost_OnClick"
+                                            IsEnabled="{x:Bind CanInteract, Mode=OneWay}"
+                                            Style="{StaticResource PostCardActionButtonStyle}"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="收藏">
+                                            <Grid>
+                                                <StackPanel
+                                                    Orientation="Horizontal"
+                                                    Spacing="6"
+                                                    Visibility="{x:Bind UnbookmarkedVisibility, Mode=OneWay}">
+                                                    <FontIcon
+                                                        FontSize="14"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Glyph="&#xE734;" />
+                                                    <TextBlock
+                                                        Style="{StaticResource PostMetadataStyle}"
+                                                        Text="收藏" />
+                                                </StackPanel>
+                                                <StackPanel
+                                                    Orientation="Horizontal"
+                                                    Spacing="6"
+                                                    Visibility="{x:Bind BookmarkedVisibility, Mode=OneWay}">
+                                                    <FontIcon
+                                                        FontSize="14"
+                                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                        Glyph="&#xE735;" />
+                                                    <TextBlock
+                                                        FontWeight="SemiBold"
+                                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                                        Text="已收藏" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Button>
+                                    </StackPanel>
+
+                                    <Button
+                                        Grid.Column="1"
+                                        Click="PostDetails_OnClick"
+                                        Style="{StaticResource PostCardActionButtonStyle}"
+                                        Tag="{x:Bind}"
+                                        ToolTipService.ToolTip="查看帖子详情">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <TextBlock
+                                                Style="{StaticResource PostMetadataStyle}"
+                                                Text="详情" />
+                                            <FontIcon
+                                                VerticalAlignment="Center"
+                                                FontSize="10"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Glyph="&#xE76C;" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
                         </Border>
                     </DataTemplate>
                 </ListView.ItemTemplate>
                 <ListView.Footer>
                     <StackPanel
-                        Padding="12"
-                        HorizontalAlignment="Center"
-                        Orientation="Horizontal"
-                        Spacing="8"
-                        Visibility="{x:Bind ViewModel.LoadMoreVisibility, Mode=OneWay}">
-                        <Button
-                            Command="{x:Bind ViewModel.LoadMoreCommand}"
-                            Content="加载更多" />
-                        <ProgressRing
-                            Width="20"
-                            Height="20"
-                            IsActive="{x:Bind ViewModel.IsLoadingMore, Mode=OneWay}" />
+                        MaxWidth="780"
+                        Padding="20,8,20,28"
+                        HorizontalAlignment="Stretch"
+                        Spacing="8">
+                        <StackPanel
+                            HorizontalAlignment="Center"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            Visibility="{x:Bind ViewModel.LoadMoreVisibility, Mode=OneWay}">
+                            <Button
+                                Command="{x:Bind ViewModel.LoadMoreCommand}"
+                                Content="加载更多"
+                                Style="{StaticResource PostsButtonStyle}" />
+                            <ProgressRing
+                                Width="18"
+                                Height="18"
+                                IsActive="{x:Bind ViewModel.IsLoadingMore, Mode=OneWay}" />
+                        </StackPanel>
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            Style="{StaticResource PostMetadataStyle}"
+                            Text="已加载全部帖子"
+                            Visibility="{x:Bind ViewModel.EndOfFeedVisibility, Mode=OneWay}" />
                     </StackPanel>
                 </ListView.Footer>
             </ListView>
 
             <controls:PageStateOverlay
-                EmptyMessage="还没有帖子,来发第一条吧"
+                EmptyMessage="{x:Bind ViewModel.EmptyMessage, Mode=OneWay}"
                 ErrorMessage="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
-                HasError="{x:Bind ViewModel.HasError, Mode=OneWay}"
+                HasError="{x:Bind ViewModel.ShowFullPageError, Mode=OneWay}"
                 IsEmpty="{x:Bind ViewModel.IsEmpty, Mode=OneWay}"
-                IsLoading="{x:Bind ViewModel.IsBusy, Mode=OneWay}"
-                LoadingMessage="正在加载帖子…" />
+                IsLoading="{x:Bind ViewModel.ShowFullPageLoading, Mode=OneWay}"
+                LoadingMessage="正在加载帖子…"
+                RetryCommand="{x:Bind ViewModel.LoadCommand}" />
+
+            <Button
+                x:Name="BackToTopButton"
+                Margin="0,0,28,24"
+                Padding="12,8"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                AutomationProperties.Name="回到顶部"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                Click="BackToTop_OnClick"
+                CornerRadius="18"
+                ToolTipService.ToolTip="回到顶部"
+                Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon FontSize="13" Glyph="&#xE74A;" />
+                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="顶部" />
+                </StackPanel>
+            </Button>
         </Grid>
 
+        <!-- Post Composer Dialog -->
         <ContentDialog
             x:Name="ComposerDialog"
-            Grid.RowSpan="3"
+            Grid.RowSpan="2"
             CloseButtonText="取消"
             DefaultButton="Primary"
             IsPrimaryButtonEnabled="{x:Bind ViewModel.CanPost, Mode=OneWay}"
-            PrimaryButtonClick="ComposerDialog_OnPrimaryButtonClick"
             Opened="ComposerDialog_OnOpened"
+            PrimaryButtonClick="ComposerDialog_OnPrimaryButtonClick"
             PrimaryButtonText="发布">
             <ContentDialog.Title>
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Border Width="32" Height="32" Background="{ThemeResource PostsAccentSoftBrush}" CornerRadius="10">
-                        <FontIcon HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="15" Glyph="&#xE70F;" />
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Width="32" Height="32" Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="8">
+                        <FontIcon
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            FontSize="15"
+                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                            Glyph="&#xE70F;" />
                     </Border>
-                    <TextBlock VerticalAlignment="Center" FontSize="20" FontWeight="SemiBold" Text="发布新帖子" />
-                </StackPanel>
+                    <TextBlock
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        FontSize="19"
+                        FontWeight="SemiBold"
+                        Text="发布新帖子" />
+                    <TextBlock
+                        Grid.Column="2"
+                        VerticalAlignment="Center"
+                        Style="{StaticResource PostMetadataStyle}"
+                        Text="{x:Bind ViewModel.ComposerCounterText, Mode=OneWay}" />
+                </Grid>
             </ContentDialog.Title>
-            <Grid Width="620" MaxWidth="620" RowSpacing="14">
+            <Grid MinWidth="460" MaxWidth="620" RowSpacing="10">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -367,81 +740,128 @@
                 </Grid.RowDefinitions>
 
                 <TextBox
+                    x:Name="ComposerTitleBox"
+                    CornerRadius="8"
+                    IsEnabled="{x:Bind ViewModel.IsComposerEnabled, Mode=OneWay}"
+                    PlaceholderText="标题（可选）"
+                    Text="{x:Bind ViewModel.NewPostTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                <TextBox
                     x:Name="ComposerTextBox"
+                    Grid.Row="1"
                     MinHeight="150"
                     MaxHeight="260"
                     AcceptsReturn="True"
-                    CornerRadius="12"
+                    CornerRadius="10"
                     IsEnabled="{x:Bind ViewModel.IsComposerEnabled, Mode=OneWay}"
-                    PlaceholderText="分享此刻的想法…"
+                    PlaceholderText="分享此刻的想法…（Ctrl + Enter 快速发布）"
+                    PreviewKeyDown="ComposerTextBox_OnPreviewKeyDown"
                     ScrollViewer.VerticalScrollBarVisibility="Auto"
                     Text="{x:Bind ViewModel.NewPostContent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                     TextWrapping="Wrap" />
 
-                <ScrollViewer
-                    Grid.Row="1"
-                    HorizontalScrollBarVisibility="Auto"
-                    HorizontalScrollMode="Enabled"
-                    VerticalScrollBarVisibility="Disabled"
-                    VerticalScrollMode="Disabled"
+                <StackPanel
+                    Grid.Row="2"
+                    Spacing="6"
                     Visibility="{x:Bind ViewModel.PendingAttachmentsVisibility, Mode=OneWay}">
-                    <ItemsControl ItemsSource="{x:Bind ViewModel.PendingAttachments, Mode=OneWay}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <ItemsStackPanel Orientation="Horizontal" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:PendingPostAttachment">
-                                <Border
-                                    Width="112"
-                                    Height="112"
-                                    Margin="0,0,10,0"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="12">
-                                    <Grid>
-                                        <controls:FastWin2DImage
-                                            DecodeWidth="320"
-                                            EnableFadeIn="True"
-                                            ShowPlaceholder="True"
-                                            Source="{x:Bind PreviewSource}"
-                                            Stretch="{x:Bind PreviewStretch}"
-                                            Visibility="{x:Bind ImageVisibility}" />
-                                        <Grid Background="{ThemeResource PostsSoftBrush}" Visibility="{x:Bind VideoVisibility}">
-                                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
-                                                <FontIcon FontSize="28" Glyph="&#xE714;" />
-                                                <TextBlock FontSize="11" Text="视频" />
-                                            </StackPanel>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            Style="{StaticResource PostMetadataStyle}"
+                            Text="{x:Bind ViewModel.PendingAttachmentSummary, Mode=OneWay}" />
+                        <Button
+                            Grid.Column="1"
+                            MinHeight="28"
+                            Padding="10,4"
+                            Command="{x:Bind ViewModel.ClearPendingAttachmentsCommand}"
+                            Content="清空附件"
+                            CornerRadius="6" />
+                    </Grid>
+                    <ScrollViewer
+                        HorizontalScrollBarVisibility="Auto"
+                        HorizontalScrollMode="Enabled"
+                        VerticalScrollBarVisibility="Disabled"
+                        VerticalScrollMode="Disabled">
+                        <ItemsControl ItemsSource="{x:Bind ViewModel.PendingAttachments, Mode=OneWay}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <ItemsStackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PendingPostAttachment">
+                                    <Border
+                                        Width="104"
+                                        Height="104"
+                                        Margin="0,0,8,0"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10">
+                                        <Grid>
+                                            <controls:FastWin2DImage
+                                                CornerRadius="9"
+                                                DecodeWidth="320"
+                                                EnableFadeIn="True"
+                                                PauseWhenOffscreen="False"
+                                                ShowPlaceholder="True"
+                                                Source="{x:Bind PreviewSource}"
+                                                Stretch="{x:Bind PreviewStretch}"
+                                                Visibility="{x:Bind ImageVisibility}" />
+                                            <Grid
+                                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                Visibility="{x:Bind VideoVisibility}">
+                                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
+                                                    <FontIcon FontSize="26" Glyph="&#xE714;" />
+                                                    <TextBlock FontSize="11" Text="视频" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <Border
+                                                Padding="5,3"
+                                                VerticalAlignment="Bottom"
+                                                Background="#A6000000"
+                                                CornerRadius="0,0,9,9">
+                                                <TextBlock
+                                                    FontSize="10"
+                                                    Foreground="White"
+                                                    Text="{x:Bind FileName}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </Border>
+                                            <Button
+                                                Width="24"
+                                                Height="24"
+                                                Margin="4"
+                                                Padding="0"
+                                                HorizontalAlignment="Right"
+                                                VerticalAlignment="Top"
+                                                AutomationProperties.Name="移除附件"
+                                                Background="#CC000000"
+                                                BorderThickness="0"
+                                                Click="RemovePending_OnClick"
+                                                CornerRadius="12"
+                                                Foreground="White"
+                                                Tag="{x:Bind}">
+                                                <FontIcon FontSize="10" Foreground="White" Glyph="&#xE711;" />
+                                            </Button>
                                         </Grid>
-                                        <Border Padding="5,3" VerticalAlignment="Bottom" Background="#A6000000" CornerRadius="0,0,11,11">
-                                            <TextBlock FontSize="10" Foreground="White" Text="{x:Bind FileName}" TextTrimming="CharacterEllipsis" />
-                                        </Border>
-                                        <Button
-                                            Margin="5"
-                                            Padding="6,2"
-                                            HorizontalAlignment="Right"
-                                            VerticalAlignment="Top"
-                                            Background="#CC000000"
-                                            Click="RemovePending_OnClick"
-                                            Content="×"
-                                            Foreground="White"
-                                            Tag="{x:Bind}" />
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </StackPanel>
 
                 <ProgressBar
-                    Grid.Row="2"
+                    Grid.Row="3"
                     Maximum="1"
                     Minimum="0"
                     Value="{x:Bind ViewModel.UploadProgress, Mode=OneWay}"
                     Visibility="{x:Bind ViewModel.UploadProgressVisibility, Mode=OneWay}" />
 
-                <Grid Grid.Row="3" ColumnSpacing="8">
+                <Grid Grid.Row="4" ColumnSpacing="6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -453,7 +873,7 @@
                         Click="PickImage_OnClick"
                         IsEnabled="{x:Bind ViewModel.CanAddAttachments, Mode=OneWay}"
                         Style="{StaticResource PostsButtonStyle}">
-                        <StackPanel Orientation="Horizontal" Spacing="7">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon FontSize="14" Glyph="&#xEB9F;" />
                             <TextBlock Text="照片" />
                         </StackPanel>
@@ -463,7 +883,7 @@
                         Click="PickVideo_OnClick"
                         IsEnabled="{x:Bind ViewModel.CanAddAttachments, Mode=OneWay}"
                         Style="{StaticResource PostsButtonStyle}">
-                        <StackPanel Orientation="Horizontal" Spacing="7">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon FontSize="14" Glyph="&#xE714;" />
                             <TextBlock Text="视频" />
                         </StackPanel>
@@ -529,6 +949,7 @@
                                                     <controls:FastWin2DImage
                                                         DecodeWidth="160"
                                                         EnableFadeIn="True"
+                                                        PauseWhenOffscreen="False"
                                                         ShowPlaceholder="True"
                                                         Source="{x:Bind ImageFileId}"
                                                         Stretch="Uniform" />
@@ -545,21 +966,16 @@
                                 </Grid>
                             </Flyout>
                         </Button.Flyout>
-                        <StackPanel Orientation="Horizontal" Spacing="7">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon FontSize="14" Glyph="&#xE11D;" />
                             <TextBlock Text="贴纸" />
                         </StackPanel>
                     </Button>
-                    <Button
-                        Grid.Column="3"
-                        HorizontalAlignment="Left"
-                        Command="{x:Bind ViewModel.ClearPendingAttachmentsCommand}"
-                        Content="清空附件"
-                        Visibility="{x:Bind ViewModel.PendingAttachmentsVisibility, Mode=OneWay}" />
                     <ProgressRing
                         Grid.Column="4"
                         Width="20"
                         Height="20"
+                        VerticalAlignment="Center"
                         IsActive="{x:Bind ViewModel.IsPosting, Mode=OneWay}" />
                 </Grid>
             </Grid>

@@ -57,6 +57,12 @@
                 Text="出错了"
                 TextAlignment="Center"
                 TextWrapping="WrapWholeWords" />
+            <Button
+                x:Name="RetryButton"
+                Margin="0,6,0,0"
+                HorizontalAlignment="Center"
+                Content="重新加载"
+                Visibility="Collapsed" />
         </StackPanel>
     </Grid>
 </UserControl>

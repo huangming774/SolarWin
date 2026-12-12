@@ -1,16 +1,16 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using SolarWin.Models;
 using SolarWin.ViewModels;
-using Windows.System;
 
 namespace SolarWin.Views;
 
 public sealed partial class ChatPage : Page
 {
+    private bool? _userShowGroupsOverride;
+
     public ChatViewModel ViewModel { get; }
 
     public ChatPage()
@@ -18,17 +18,51 @@ public sealed partial class ChatPage : Page
         ViewModel = App.Services.GetRequiredService<ChatViewModel>();
         InitializeComponent();
         ViewModel.RoomSelected += OnRoomSelected;
-        Unloaded += (_, _) => ViewModel.RoomSelected -= OnRoomSelected;
+        SizeChanged += OnPageSizeChanged;
+        Unloaded += OnPageUnloaded;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        UpdateResponsiveLayout(ActualWidth);
         // Uses cache when fresh; silent refresh when stale; full load only if empty.
         if (ViewModel.LoadCommand.CanExecute(null))
         {
             ViewModel.LoadCommand.Execute(null);
         }
+    }
+
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs args)
+        => UpdateResponsiveLayout(args.NewSize.Width);
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs args)
+    {
+        ViewModel.RoomSelected -= OnRoomSelected;
+        SizeChanged -= OnPageSizeChanged;
+        Unloaded -= OnPageUnloaded;
+    }
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        if (width <= 0)
+        {
+            return;
+        }
+
+        var compact = width < 820;
+        var showGroups = _userShowGroupsOverride ?? !compact;
+        LayoutRoot.Padding = width < 640 ? new Thickness(12, 12, 12, 10) : new Thickness(20, 16, 20, 14);
+        LayoutRoot.ColumnSpacing = showGroups ? 14 : 0;
+        GroupRailBorder.Visibility = showGroups ? Visibility.Visible : Visibility.Collapsed;
+        GroupRailColumn.Width = showGroups ? new GridLength(compact ? 210 : 248) : new GridLength(0);
+    }
+
+    private void ToggleGroups_OnClick(object sender, RoutedEventArgs e)
+    {
+        var currentlyVisible = GroupRailBorder.Visibility == Visibility.Visible;
+        _userShowGroupsOverride = !currentlyVisible;
+        UpdateResponsiveLayout(ActualWidth);
     }
 
     private void RoomList_OnItemClick(object sender, ItemClickEventArgs e)
@@ -84,16 +118,12 @@ public sealed partial class ChatPage : Page
         }
     }
 
-    private void UserSearchBox_OnKeyDown(object sender, KeyRoutedEventArgs e)
+    private void UserSearchBox_OnQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
-        if (e.Key == VirtualKey.Enter)
+        ViewModel.UserSearchQuery = args.QueryText ?? string.Empty;
+        if (ViewModel.SearchUsersCommand.CanExecute(null))
         {
-            if (ViewModel.SearchUsersCommand.CanExecute(null))
-            {
-                ViewModel.SearchUsersCommand.Execute(null);
-            }
-
-            e.Handled = true;
+            ViewModel.SearchUsersCommand.Execute(null);
         }
     }
 

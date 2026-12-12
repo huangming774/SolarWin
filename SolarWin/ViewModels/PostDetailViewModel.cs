@@ -8,6 +8,9 @@ using SolarWin.Services;
 
 namespace SolarWin.ViewModels;
 
+/// <summary>Navigation payload for opening <see cref="Views.PostDetailPage"/> with optional reply focus.</summary>
+public sealed record PostDetailRequest(PostItemViewModel Item, bool FocusReply = false);
+
 /// <summary>
 /// Full single-post view: detail fetch, interactions, replies.
 /// Images bind URL lists to <c>GpuImage</c>; no BitmapImage assignment on this path.
@@ -28,6 +31,7 @@ public partial class PostDetailViewModel : ObservableObject
 
     /// <summary>One CTS per page session; cancelled in <see cref="Cleanup"/>.</summary>
     private CancellationTokenSource? _sessionCts;
+    private PostItemViewModel? _sourceItem;
 
     private Guid _postId;
     private int _replyOffset;
@@ -67,7 +71,11 @@ public partial class PostDetailViewModel : ObservableObject
     public partial string AuthorName { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AuthorHandleVisibility))]
     public partial string AuthorHandle { get; set; } = string.Empty;
+
+    public Visibility AuthorHandleVisibility =>
+        !string.IsNullOrWhiteSpace(AuthorHandle) ? Visibility.Visible : Visibility.Collapsed;
 
     [ObservableProperty]
     public partial string? AuthorAccountName { get; set; }
@@ -90,13 +98,36 @@ public partial class PostDetailViewModel : ObservableObject
     public partial string TimeText { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCopyableContent))]
+    [NotifyPropertyChangedFor(nameof(CopyableText))]
     public partial string Title { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial Visibility TitleVisibility { get; set; } = Visibility.Collapsed;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ContentVisibility))]
+    [NotifyPropertyChangedFor(nameof(HasCopyableContent))]
+    [NotifyPropertyChangedFor(nameof(CopyableText))]
     public partial string ContentText { get; set; } = string.Empty;
+
+    public Visibility ContentVisibility =>
+        !string.IsNullOrWhiteSpace(ContentText) ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool HasCopyableContent =>
+        !string.IsNullOrWhiteSpace(Title) || !string.IsNullOrWhiteSpace(ContentText);
+
+    public string CopyableText => string.IsNullOrWhiteSpace(Title)
+        ? ContentText
+        : string.IsNullOrWhiteSpace(ContentText)
+            ? Title
+            : $"{Title}\n\n{ContentText}";
+
+    [ObservableProperty]
+    public partial string ForwardedAuthor { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string ForwardedContent { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial string ForwardedText { get; set; } = string.Empty;
@@ -137,7 +168,19 @@ public partial class PostDetailViewModel : ObservableObject
     public partial string? ErrorMessage { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEmptyReplies))]
+    [NotifyPropertyChangedFor(nameof(EmptyRepliesVisibility))]
+    [NotifyPropertyChangedFor(nameof(ReplyErrorVisibility))]
     public partial bool IsLoadingReplies { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEmptyReplies))]
+    [NotifyPropertyChangedFor(nameof(EmptyRepliesVisibility))]
+    [NotifyPropertyChangedFor(nameof(ReplyErrorVisibility))]
+    public partial bool HasReplyLoadError { get; set; }
+
+    public Visibility ReplyErrorVisibility =>
+        !IsLoadingReplies && HasReplyLoadError ? Visibility.Visible : Visibility.Collapsed;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LoadMoreRepliesVisibility))]
@@ -154,13 +197,25 @@ public partial class PostDetailViewModel : ObservableObject
     public partial bool IsReplying { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LikedVisibility))]
+    [NotifyPropertyChangedFor(nameof(UnlikedVisibility))]
     public partial bool IsLiked { get; set; }
+
+    public Visibility LikedVisibility => IsLiked ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility UnlikedVisibility => IsLiked ? Visibility.Collapsed : Visibility.Visible;
 
     [ObservableProperty]
     public partial bool IsBoosted { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BookmarkedVisibility))]
+    [NotifyPropertyChangedFor(nameof(UnbookmarkedVisibility))]
     public partial bool IsBookmarked { get; set; }
+
+    public Visibility BookmarkedVisibility => IsBookmarked ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility UnbookmarkedVisibility => IsBookmarked ? Visibility.Collapsed : Visibility.Visible;
 
     [ObservableProperty]
     public partial int Upvotes { get; set; }
@@ -181,7 +236,13 @@ public partial class PostDetailViewModel : ObservableObject
     public partial string BookmarkButtonText { get; set; } = "收藏";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SubscribedVisibility))]
+    [NotifyPropertyChangedFor(nameof(UnsubscribedVisibility))]
     public partial bool IsPostSubscribed { get; set; }
+
+    public Visibility SubscribedVisibility => IsPostSubscribed ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility UnsubscribedVisibility => IsPostSubscribed ? Visibility.Collapsed : Visibility.Visible;
 
     [ObservableProperty]
     public partial string SubscribeButtonText { get; set; } = "订阅帖";
@@ -196,10 +257,18 @@ public partial class PostDetailViewModel : ObservableObject
     public partial string SponsorAmountText { get; set; } = "1";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AwardsSummaryVisibility))]
     public partial string AwardsSummary { get; set; } = string.Empty;
 
+    public Visibility AwardsSummaryVisibility =>
+        !string.IsNullOrWhiteSpace(AwardsSummary) ? Visibility.Visible : Visibility.Collapsed;
+
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MonetizeStatusVisibility))]
     public partial string MonetizeStatus { get; set; } = string.Empty;
+
+    public Visibility MonetizeStatusVisibility =>
+        !string.IsNullOrWhiteSpace(MonetizeStatus) ? Visibility.Visible : Visibility.Collapsed;
 
     [ObservableProperty]
     public partial string PostIdText { get; set; } = string.Empty;
@@ -216,7 +285,7 @@ public partial class PostDetailViewModel : ObservableObject
 
     public Visibility ErrorVisibility => HasError ? Visibility.Visible : Visibility.Collapsed;
 
-    public bool IsEmptyReplies => !IsBusy && !IsLoadingReplies && Replies.Count == 0;
+    public bool IsEmptyReplies => !IsBusy && !IsLoadingReplies && !HasReplyLoadError && Replies.Count == 0;
 
     public Visibility EmptyRepliesVisibility => IsEmptyReplies ? Visibility.Visible : Visibility.Collapsed;
 
@@ -230,6 +299,7 @@ public partial class PostDetailViewModel : ObservableObject
     public void Initialize(PostItemViewModel item)
     {
         BeginSession();
+        _sourceItem = item;
         _postId = item.Id;
         ApplyHeader(item);
         _ = LoadAsync();
@@ -243,10 +313,22 @@ public partial class PostDetailViewModel : ObservableObject
     {
         CancelSession();
         ReleaseMediaBindings();
+        _sourceItem = null;
         IsBusy = false;
         IsLoadingReplies = false;
         _busyAction = false;
         NotifyReplyUi();
+    }
+
+    private void SyncSourceItem()
+    {
+        _sourceItem?.SyncInteractionState(
+            IsLiked,
+            Upvotes,
+            IsBookmarked,
+            IsBoosted,
+            BoostCount,
+            RepliesCount);
     }
 
     private void BeginSession()
@@ -599,6 +681,31 @@ public partial class PostDetailViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private async Task RetryLoadRepliesAsync()
+    {
+        if (IsBusy || IsLoadingReplies || _postId == Guid.Empty)
+        {
+            return;
+        }
+
+        var ct = SessionToken;
+        try
+        {
+            await LoadRepliesInternalAsync(reset: true, ct).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                NotifyReplyUi();
+            }
+        }
+    }
+
+    [RelayCommand]
     private async Task LoadMoreRepliesAsync()
     {
         if (IsBusy || IsLoadingReplies || !HasMoreReplies)
@@ -659,6 +766,7 @@ public partial class PostDetailViewModel : ObservableObject
             RepliesCount++;
             RepliesHeader = $"回复 ({RepliesCount})";
             RefreshStats();
+            SyncSourceItem();
             _toast.Success("已回复");
         }
         catch (SolarApiException ex)
@@ -716,6 +824,7 @@ public partial class PostDetailViewModel : ObservableObject
             }
 
             RefreshStats();
+            SyncSourceItem();
         }
         catch (SolarApiException ex)
         {
@@ -759,6 +868,7 @@ public partial class PostDetailViewModel : ObservableObject
             BoostCount++;
             BoostButtonText = "已转发";
             RefreshStats();
+            SyncSourceItem();
             _toast.Success("已发布引用帖");
         }
         catch (SolarApiException ex)
@@ -783,6 +893,7 @@ public partial class PostDetailViewModel : ObservableObject
                     BoostCount++;
                     BoostButtonText = "已转发";
                     RefreshStats();
+                    SyncSourceItem();
                     _toast.Success("已发布引用帖");
                     return;
                 }
@@ -858,6 +969,7 @@ public partial class PostDetailViewModel : ObservableObject
                 await _api.UnbookmarkPostAsync(_postId).ConfigureAwait(true);
                 IsBookmarked = false;
                 BookmarkButtonText = "收藏";
+                SyncSourceItem();
                 _toast.Success("已取消收藏");
             }
             else
@@ -865,6 +977,7 @@ public partial class PostDetailViewModel : ObservableObject
                 await _api.BookmarkPostAsync(_postId).ConfigureAwait(true);
                 IsBookmarked = true;
                 BookmarkButtonText = "已收藏";
+                SyncSourceItem();
                 _toast.Success("已收藏");
             }
         }
@@ -881,6 +994,7 @@ public partial class PostDetailViewModel : ObservableObject
     private async Task LoadRepliesInternalAsync(bool reset, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        HasReplyLoadError = false;
         if (reset)
         {
             Replies.Clear();
@@ -933,6 +1047,7 @@ public partial class PostDetailViewModel : ObservableObject
             // Reply loading is secondary content. Do not replace a valid post
             // (including its media) with a page-level error.
             HasMoreReplies = false;
+            HasReplyLoadError = true;
             RepliesHeader = Replies.Count > 0
                 ? $"回复 ({RepliesCount})"
                 : "回复（暂时无法加载）";
@@ -971,7 +1086,8 @@ public partial class PostDetailViewModel : ObservableObject
         AvatarUrl = item.AvatarUrl;
         Title = item.Title;
         TitleVisibility = item.TitleVisibility;
-        ContentText = item.Post.Content ?? item.Post.Description ?? item.ContentText;
+        ContentText = PostPresentationRules.NormalizeContent(item.Post.Content, item.Post.Description);
+        OnPropertyChanged(nameof(HasCopyableContent));
         StatsText = item.StatsText;
         Upvotes = item.Upvotes;
         BoostCount = item.BoostCount;
@@ -990,11 +1106,15 @@ public partial class PostDetailViewModel : ObservableObject
 
         if (!string.IsNullOrWhiteSpace(item.ForwardedText))
         {
+            ForwardedAuthor = item.ForwardedAuthor;
+            ForwardedContent = item.ForwardedContent;
             ForwardedText = item.ForwardedText;
             ForwardedVisibility = Visibility.Visible;
         }
         else
         {
+            ForwardedAuthor = string.Empty;
+            ForwardedContent = string.Empty;
             ForwardedText = string.Empty;
             ForwardedVisibility = Visibility.Collapsed;
         }
@@ -1013,9 +1133,10 @@ public partial class PostDetailViewModel : ObservableObject
         AuthorAccountName = publisher?.Account?.Name ?? AuthorAccountName;
         AuthorAccountId = publisher?.AccountId ?? publisher?.Account?.Id ?? AuthorAccountId;
         OnPropertyChanged(nameof(CanOpenAuthorProfile));
-        Title = post.Title ?? string.Empty;
-        TitleVisibility = string.IsNullOrWhiteSpace(post.Title) ? Visibility.Collapsed : Visibility.Visible;
-        ContentText = post.Content ?? post.Description ?? string.Empty;
+        Title = post.Title?.Trim() ?? string.Empty;
+        TitleVisibility = string.IsNullOrWhiteSpace(Title) ? Visibility.Collapsed : Visibility.Visible;
+        ContentText = PostPresentationRules.NormalizeContent(post.Content, post.Description);
+        OnPropertyChanged(nameof(HasCopyableContent));
 
         var time = post.PublishedAt ?? post.CreatedAt;
         TimeText = time?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? TimeText;
@@ -1023,12 +1144,18 @@ public partial class PostDetailViewModel : ObservableObject
         if (post.ForwardedPost is { } forwarded)
         {
             var fwdAuthor = forwarded.Publisher?.Nick ?? forwarded.Publisher?.Name ?? "未知";
-            var fwdContent = forwarded.Content ?? forwarded.Description ?? string.Empty;
-            ForwardedText = $"转发自 {fwdAuthor}:{fwdContent}";
+            var fwdContent = PostPresentationRules.NormalizeContent(forwarded.Content, forwarded.Description);
+            ForwardedAuthor = fwdAuthor;
+            ForwardedContent = fwdContent;
+            ForwardedText = string.IsNullOrEmpty(fwdContent)
+                ? $"转发自 {fwdAuthor}"
+                : $"转发自 {fwdAuthor}：{fwdContent}";
             ForwardedVisibility = Visibility.Visible;
         }
         else
         {
+            ForwardedAuthor = string.Empty;
+            ForwardedContent = string.Empty;
             ForwardedText = string.Empty;
             ForwardedVisibility = Visibility.Collapsed;
         }
@@ -1046,6 +1173,7 @@ public partial class PostDetailViewModel : ObservableObject
         RepliesHeader = RepliesCount > 0 ? $"回复 ({RepliesCount})" : "回复";
         PostIdText = post.Id.ToString("D");
         RefreshStats();
+        SyncSourceItem();
 
         AvatarUrl = CloudFileUrlHelper.Resolve(publisher?.Picture)
             ?? CloudFileUrlHelper.Resolve(publisher?.Account?.Profile?.Picture)

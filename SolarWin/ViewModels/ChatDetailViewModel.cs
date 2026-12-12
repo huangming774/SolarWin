@@ -30,6 +30,7 @@ public partial class ChatDetailViewModel : ObservableObject
 
     private readonly ISolarApiClient _api;
     private readonly IAuthService _authService;
+    private readonly AuthSessionGate _authSession;
     private readonly IToastService _toast;
     private readonly IVoiceRecorderService _voiceRecorder;
     private readonly IRealtimeCallService _realtimeCall;
@@ -83,6 +84,7 @@ public partial class ChatDetailViewModel : ObservableObject
     private bool _mlsReady;
     private SnChatRoom? _room;
     private Guid? _roomAccountId;
+    private long _roomSessionVersion;
     private CancellationTokenSource? _typingCts;
     private CancellationTokenSource? _presenceCts;
     private readonly Dictionary<Guid, string> _typingNames = [];
@@ -96,6 +98,7 @@ public partial class ChatDetailViewModel : ObservableObject
     public ChatDetailViewModel(
         ISolarApiClient api,
         IAuthService authService,
+        AuthSessionGate authSession,
         IToastService toast,
         IVoiceRecorderService voiceRecorder,
         IRealtimeCallService realtimeCall,
@@ -110,6 +113,7 @@ public partial class ChatDetailViewModel : ObservableObject
     {
         _api = api;
         _authService = authService;
+        _authSession = authSession;
         _toast = toast;
         _voiceRecorder = voiceRecorder;
         _realtimeCall = realtimeCall;
@@ -178,7 +182,13 @@ public partial class ChatDetailViewModel : ObservableObject
     public partial string ReadReceiptStatusText { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TypingStatusVisibility))]
     public partial string TypingStatusText { get; set; } = string.Empty;
+
+    public Microsoft.UI.Xaml.Visibility TypingStatusVisibility =>
+        !string.IsNullOrWhiteSpace(TypingStatusText)
+            ? Microsoft.UI.Xaml.Visibility.Visible
+            : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     private SnChatMessage? _threadRoot;
 
@@ -190,7 +200,14 @@ public partial class ChatDetailViewModel : ObservableObject
     public Guid RoomId { get; private set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RoomInitials))]
     public partial string RoomTitle { get; set; } = "聊天";
+
+    [ObservableProperty]
+    public partial string? RoomAvatarUrl { get; set; }
+
+    public string RoomInitials =>
+        string.IsNullOrWhiteSpace(RoomTitle) ? "?" : RoomTitle.Trim()[..1].ToUpperInvariant();
 
     [ObservableProperty]
     public partial string Draft { get; set; } = string.Empty;
@@ -233,13 +250,24 @@ public partial class ChatDetailViewModel : ObservableObject
     public partial bool IsSending { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UploadProgressVisibility))]
     public partial bool IsUploadingImage { get; set; }
+
+    public Microsoft.UI.Xaml.Visibility UploadProgressVisibility =>
+        IsUploadingImage ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     [ObservableProperty]
     public partial double UploadProgress { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    [NotifyPropertyChangedFor(nameof(ErrorVisibility))]
     public partial string? ErrorMessage { get; set; }
+
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    public Microsoft.UI.Xaml.Visibility ErrorVisibility =>
+        HasError ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
@@ -249,16 +277,40 @@ public partial class ChatDetailViewModel : ObservableObject
     public partial bool IsComposerEnabled { get; set; } = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PendingImageVisibility))]
     public partial double PendingImagePanelOpacity { get; set; }
 
+    public Microsoft.UI.Xaml.Visibility PendingImageVisibility =>
+        PendingImagePanelOpacity > 0.5
+            ? Microsoft.UI.Xaml.Visibility.Visible
+            : Microsoft.UI.Xaml.Visibility.Collapsed;
+
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OnlineStatusVisibility))]
     public partial string OnlineStatusText { get; set; } = string.Empty;
 
-    [ObservableProperty]
-    public partial string MembersSummaryText { get; set; } = string.Empty;
+    public Microsoft.UI.Xaml.Visibility OnlineStatusVisibility =>
+        !string.IsNullOrWhiteSpace(OnlineStatusText)
+            ? Microsoft.UI.Xaml.Visibility.Visible
+            : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MembersSummaryVisibility))]
+    public partial string MembersSummaryText { get; set; } = string.Empty;
+
+    public Microsoft.UI.Xaml.Visibility MembersSummaryVisibility =>
+        !string.IsNullOrWhiteSpace(MembersSummaryText)
+            ? Microsoft.UI.Xaml.Visibility.Visible
+            : Microsoft.UI.Xaml.Visibility.Collapsed;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PinnedSummaryVisibility))]
     public partial string PinnedSummaryText { get; set; } = string.Empty;
+
+    public Microsoft.UI.Xaml.Visibility PinnedSummaryVisibility =>
+        !string.IsNullOrWhiteSpace(PinnedSummaryText)
+            ? Microsoft.UI.Xaml.Visibility.Visible
+            : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     [ObservableProperty]
     public partial string NotifyModeText { get; set; } = "通知：全部";
@@ -273,7 +325,11 @@ public partial class ChatDetailViewModel : ObservableObject
     public partial string RecordingElapsedText { get; set; } = "0:00";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SendingVoiceVisibility))]
     public partial bool IsSendingVoice { get; set; }
+
+    public Microsoft.UI.Xaml.Visibility SendingVoiceVisibility =>
+        IsSendingVoice ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SuggestionsVisibility))]
@@ -491,10 +547,12 @@ public partial class ChatDetailViewModel : ObservableObject
         _roomEncryptionStateKnown = false;
         _requiresUnavailableMlsState = false;
         _roomAccountId = _authService.CurrentAccount?.Id;
+        _roomSessionVersion = _authSession.Version;
         RoomId = roomId;
         _messageNotifier.ActiveRoomId = roomId != Guid.Empty ? roomId : null;
         _messageNotifier.Start();
         RoomTitle = string.IsNullOrWhiteSpace(title) ? "聊天" : title!;
+        RoomAvatarUrl = null;
         Messages.Clear();
         _knownMessageIds.Clear();
         Suggestions.Clear();
@@ -508,6 +566,7 @@ public partial class ChatDetailViewModel : ObservableObject
         IsMembersPanelOpen = false;
         IsCallPanelOpen = false;
         IsThreadPanelOpen = false;
+        IsThreadBusy = false;
         _threadRoot = null;
         ThreadReplies.Clear();
         ThreadDraft = string.Empty;
@@ -594,7 +653,9 @@ public partial class ChatDetailViewModel : ObservableObject
         => cancellationToken.IsCancellationRequested
            || generation != _loadGeneration
            || roomId != RoomId
-           || _roomAccountId != _authService.CurrentAccount?.Id;
+           || _roomAccountId != _authService.CurrentAccount?.Id
+           || _roomSessionVersion != _authSession.Version
+           || _authSession.IsTransitioning;
 
     partial void OnDraftChanged(string value)
     {
@@ -797,6 +858,7 @@ public partial class ChatDetailViewModel : ObservableObject
     private void ApplyRoomEncryptionState(SnChatRoom room)
     {
         _room = room;
+        RoomAvatarUrl = CloudFileUrlHelper.ResolveRoomAvatar(room, _roomAccountId) ?? RoomAvatarUrl;
         _roomEncryptionStateKnown = true;
         _requiresUnavailableMlsState = MlsRoomSendPolicy.RequiresLocalMlsState(room);
         _mlsReady = !_requiresUnavailableMlsState;
@@ -837,24 +899,31 @@ public partial class ChatDetailViewModel : ObservableObject
 
     private async Task PrepareMlsRoomAsync(SnChatRoom room)
     {
+        var generation = _loadGeneration;
+        var cancellationToken = _loadCts?.Token ?? CancellationToken.None;
+        var writer = _cache.CaptureWriter();
         try
         {
-            await _mls.EnsureRoomAsync(room).ConfigureAwait(false);
+            await _mls.EnsureRoomAsync(room, cancellationToken: cancellationToken).ConfigureAwait(false);
             await RunOnUiAsync(() =>
             {
-                if (RoomId != room.Id) return;
+                if (IsStaleLoad(generation, room.Id, cancellationToken)) return;
                 _mlsReady = true;
                 _requiresUnavailableMlsState = true;
                 E2eeStatusText = $"MLS E2EE: 已就绪 · {room.MlsGroupId}";
                 UpdateCanSend();
             }).ConfigureAwait(false);
-            await RefreshEncryptedBubblesAsync(room).ConfigureAwait(false);
+            await RefreshEncryptedBubblesAsync(room.Id, generation, writer, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // The room load or authentication session was canceled.
         }
         catch (Exception ex) when (ex is MlsClientException or MlsNativeException or SolarApiException)
         {
             await RunOnUiAsync(() =>
             {
-                if (RoomId != room.Id) return;
+                if (IsStaleLoad(generation, room.Id, cancellationToken)) return;
                 _mlsReady = false;
                 E2eeStatusText = $"MLS E2EE: 不可用 · {ex.Message}";
                 UpdateCanSend();
@@ -862,26 +931,33 @@ public partial class ChatDetailViewModel : ObservableObject
         }
     }
 
-    private async Task RefreshEncryptedBubblesAsync(SnChatRoom room)
+    private async Task RefreshEncryptedBubblesAsync(
+        Guid roomId, int generation, IChatAccountWriter? writer, CancellationToken cancellationToken)
     {
         List<SnChatMessage> snapshot = [];
         await RunOnUiAsync(() =>
         {
-            if (RoomId == room.Id) snapshot = Messages.Select(x => x.Message).Where(x => x.GetEncryptionMeta() is not null).ToList();
+            if (!IsStaleLoad(generation, roomId, cancellationToken))
+            {
+                snapshot = Messages.Select(item => item.Message).Where(message => message.GetEncryptionMeta() is not null)
+                    .Select(message => message.ShallowCopy()).ToList();
+            }
         }).ConfigureAwait(false);
-        if (snapshot.Count == 0) return;
-        await DecryptMessagesAsync(snapshot, CancellationToken.None).ConfigureAwait(false);
+        if (snapshot.Count == 0 || IsStaleLoad(generation, roomId, cancellationToken)) return;
+
+        await DecryptMessagesAsync(snapshot, cancellationToken).ConfigureAwait(false);
         await RunOnUiWorkAsync(async () =>
         {
-            if (RoomId != room.Id) return;
-            var currentId = _authService.CurrentAccount?.Id;
             foreach (var message in snapshot)
             {
-                var index = FindMessageIndex(item =>
-                    ReferenceEquals(item.Message, message)
-                    || (message.Id != Guid.Empty && item.Message.Id == message.Id));
-                if (index >= 0) Messages[index] = new MessageItemViewModel(message, currentId, _imageLoader);
-                try { await _cache.UpsertRoomMessageAsync(room.Id, message); } catch { }
+                if (IsStaleLoad(generation, roomId, cancellationToken)) return;
+                var index = FindMessageIndex(item => message.Id != Guid.Empty && item.Message.Id == message.Id);
+                if (index < 0 || string.IsNullOrEmpty(message.Content)) continue;
+                if (await ApplyFullMessageUpdateAsync(message, persist: false)
+                    && writer is not null && !IsStaleLoad(generation, roomId, cancellationToken))
+                {
+                    await _cache.UpsertRoomMessageAsync(roomId, message, expectedWriter: writer);
+                }
             }
         }).ConfigureAwait(false);
     }
@@ -1212,7 +1288,7 @@ public partial class ChatDetailViewModel : ObservableObject
                     return;
                 }
 
-                var ordered = NormalizeOrder(batch);
+                var ordered = NormalizeOrder(batch.Select(ChatMessageMapper.NormalizeRetraction).ToList());
                 await DecryptMessagesAsync(ordered, ct).ConfigureAwait(false);
 
                 if (IsStaleLoad(generation, roomId, ct))
@@ -1237,7 +1313,7 @@ public partial class ChatDetailViewModel : ObservableObject
 
                     if (paintedLocal)
                     {
-                        // Merge: upsert server page + drop locals that server deleted (in-window).
+                        // Merge the page with existing local messages.
                         await CalibrateFirstPageFromServerAsync(ordered, batch.Count, currentAccountId, roomId, generation, ct);
                     }
                     else
@@ -1394,9 +1470,8 @@ public partial class ChatDetailViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Soft-refresh merge after local first paint (UI thread):
-    /// upsert server first page; remove locals that fall inside the server window but are absent (deleted).
-    /// Keeps optimistics (empty Id), messages older than the window, and messages newer than the window.
+    /// Merges the server's first page with local messages on the UI thread.
+    /// A paginated response can omit messages, so only explicit retractions remove their content.
     /// </summary>
     private async Task CalibrateFirstPageFromServerAsync(
         IReadOnlyList<SnChatMessage> ordered,
@@ -1414,87 +1489,15 @@ public partial class ChatDetailViewModel : ObservableObject
             return;
         }
 
-        var serverIds = new HashSet<Guid>();
-        long minServerSeq = long.MaxValue;
-        long maxServerSeq = long.MinValue;
-        var hasPositiveSeq = false;
-        foreach (var m in ordered)
-        {
-            if (m.Id != Guid.Empty)
-            {
-                serverIds.Add(m.Id);
-            }
-
-            if (m.RoomSequence > 0)
-            {
-                hasPositiveSeq = true;
-                if (m.RoomSequence < minServerSeq)
-                {
-                    minServerSeq = m.RoomSequence;
-                }
-
-                if (m.RoomSequence > maxServerSeq)
-                {
-                    maxServerSeq = m.RoomSequence;
-                }
-            }
-        }
-
-        // 1) Remove locals that belong in the server first-page window but are missing → deleted.
-        for (var i = Messages.Count - 1; i >= 0; i--)
-        {
-            var msg = Messages[i].Message;
-            if (msg.Id == Guid.Empty)
-            {
-                continue; // optimistic keep
-            }
-
-            if (serverIds.Contains(msg.Id))
-            {
-                continue;
-            }
-
-            if (hasPositiveSeq && msg.RoomSequence > 0)
-            {
-                // Older than window → history keep; newer than window → WS/local race keep.
-                if (msg.RoomSequence < minServerSeq || msg.RoomSequence > maxServerSeq)
-                {
-                    continue;
-                }
-            }
-            else
-            {
-                // No reliable sequence on server page: only drop if UI is still first-page sized.
-                if (Messages.Count > PageSize)
-                {
-                    continue;
-                }
-            }
-
-            _knownMessageIds.Remove(msg.Id);
-            Messages.RemoveAt(i);
-            try
-            {
-                await _cache.RemoveRoomMessageAsync(roomId, msg.Id, msg.ClientMessageId);
-            }
-            catch
-            {
-                // ignore
-            }
-
-            if (IsStaleLoad(generation, roomId, cancellationToken))
-            {
-                return;
-            }
-        }
-
         // Adopt this page in the UI. The caller submits the page as one cache operation.
         foreach (var msg in ordered)
         {
+            if (IsStaleLoad(generation, roomId, cancellationToken)) return;
             var item = new MessageItemViewModel(msg, currentAccountId, _imageLoader);
             await TryAdoptPreparedMessageAsync(item, append: true, persist: false, source: ChatMessageSource.Api);
         }
 
+        if (IsStaleLoad(generation, roomId, cancellationToken)) return;
         _offset = Math.Max(_offset, batchCount);
         // Always allow LoadMore to probe older local / API; short server page ≠ no history.
         _hasMoreOlder = true;
@@ -2005,16 +2008,24 @@ public partial class ChatDetailViewModel : ObservableObject
             return;
         }
 
+        var roomId = RoomId;
+        var generation = _loadGeneration;
+        var cancellationToken = _loadCts?.Token ?? CancellationToken.None;
+        var root = item.Message;
+        bool IsCurrent() => !IsStaleLoad(generation, roomId, cancellationToken)
+            && IsThreadPanelOpen && _threadRoot?.Id == root.Id;
+
         IsThreadPanelOpen = true;
-        _threadRoot = item.Message;
+        _threadRoot = root;
         ThreadTitle = $"线程 · {TruncatePreview(item.Content)}";
         ThreadReplies.Clear();
         ThreadStatusText = "正在加载线程…";
         IsThreadBusy = true;
         try
         {
-            var response = await _api.GetChatThreadAsync(RoomId, item.MessageId).ConfigureAwait(true);
-            _threadRoot = response.Root ?? item.Message;
+            var response = await _api.GetChatThreadAsync(roomId, root.Id, cancellationToken: cancellationToken).ConfigureAwait(true);
+            if (!IsCurrent()) return;
+            _threadRoot = response.Root ?? root;
             foreach (var node in response.Replies ?? [])
             {
                 if (node.Message is not null)
@@ -2026,13 +2037,15 @@ public partial class ChatDetailViewModel : ObservableObject
 
             ThreadStatusText = ThreadReplies.Count == 0 ? "还没有线程回复" : $"{ThreadReplies.Count} 条线程回复";
         }
+        catch (OperationCanceledException) when (!IsCurrent()) { }
         catch (SolarApiException ex)
         {
+            if (!IsCurrent()) return;
             ThreadStatusText = $"线程加载失败：{ex.ApiMessage ?? ex.Message}";
         }
         finally
         {
-            IsThreadBusy = false;
+            if (IsCurrent()) IsThreadBusy = false;
         }
     }
 
@@ -2040,6 +2053,7 @@ public partial class ChatDetailViewModel : ObservableObject
     private void CloseThread()
     {
         IsThreadPanelOpen = false;
+        IsThreadBusy = false;
         _threadRoot = null;
         ThreadReplies.Clear();
         ThreadDraft = string.Empty;
@@ -2061,6 +2075,13 @@ public partial class ChatDetailViewModel : ObservableObject
             return;
         }
 
+        var roomId = RoomId;
+        var generation = _loadGeneration;
+        var cancellationToken = _loadCts?.Token ?? CancellationToken.None;
+        bool IsCurrentThread() => !IsStaleLoad(generation, roomId, cancellationToken)
+            && ReferenceEquals(root, _threadRoot) && IsThreadPanelOpen;
+        if (!IsCurrentThread()) return;
+
         try
         {
             IsThreadBusy = true;
@@ -2071,10 +2092,14 @@ public partial class ChatDetailViewModel : ObservableObject
                 threadId: root.Id,
                 isThreadRoot: false,
                 clientMessageId: Guid.NewGuid().ToString("N"),
-                nonce: Guid.NewGuid().ToString("N")[..16]).ConfigureAwait(true);
-            await _api.SendMessageAsync(RoomId.ToString("D"), request).ConfigureAwait(true);
+                nonce: Guid.NewGuid().ToString("N")[..16],
+                cancellationToken: cancellationToken).ConfigureAwait(true);
+            if (!IsCurrentThread()) return;
+            await _api.SendMessageAsync(roomId.ToString("D"), request, cancellationToken).ConfigureAwait(true);
+            if (!IsCurrentThread()) return;
             ThreadDraft = string.Empty;
-            var response = await _api.GetChatThreadAsync(RoomId, root.Id).ConfigureAwait(true);
+            var response = await _api.GetChatThreadAsync(roomId, root.Id, cancellationToken: cancellationToken).ConfigureAwait(true);
+            if (!IsCurrentThread()) return;
             ThreadReplies.Clear();
             foreach (var node in response.Replies ?? [])
             {
@@ -2086,13 +2111,19 @@ public partial class ChatDetailViewModel : ObservableObject
             }
             ThreadStatusText = $"{ThreadReplies.Count} 条线程回复";
         }
-        catch (SolarApiException ex)
+        catch (OperationCanceledException)
         {
-            ThreadStatusText = $"发送失败：{ex.ApiMessage ?? ex.Message}";
+        }
+        catch (Exception ex) when (ex is SolarApiException or MlsClientException or MlsNativeException or InvalidOperationException)
+        {
+            if (IsCurrentThread())
+            {
+                ThreadStatusText = $"发送失败：{(ex as SolarApiException)?.ApiMessage ?? ex.Message}";
+            }
         }
         finally
         {
-            IsThreadBusy = false;
+            if (IsCurrentThread()) IsThreadBusy = false;
         }
     }
 
@@ -3118,8 +3149,7 @@ public partial class ChatDetailViewModel : ObservableObject
             return;
         }
 
-        bool IsCurrent() => !cancellationToken.IsCancellationRequested
-            && roomId == RoomId && generation == _loadGeneration && accountId == _authService.CurrentAccount?.Id;
+        bool IsCurrent() => !IsStaleLoad(generation, roomId, cancellationToken);
 
         var type = packet.Type?.ToLowerInvariant() ?? string.Empty;
         if (type is "system.e2ee.enabled" or "messages.read" or "message.read" or "messages.typing" or "message.typing")
@@ -3219,8 +3249,7 @@ public partial class ChatDetailViewModel : ObservableObject
 
         if (message.GetEncryptionMeta() is not null)
         {
-            await HandleEncryptedRealtimeMessageAsync(message, IsCurrent)
-                .WaitAsync(cancellationToken).ConfigureAwait(false);
+            await HandleEncryptedRealtimeMessageAsync(message, IsCurrent, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -3234,32 +3263,36 @@ public partial class ChatDetailViewModel : ObservableObject
         }).WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task HandleEncryptedRealtimeMessageAsync(SnChatMessage message, Func<bool> isCurrent)
+    private async Task HandleEncryptedRealtimeMessageAsync(
+        SnChatMessage message, Func<bool> isCurrent, CancellationToken cancellationToken)
     {
         var room = _room;
-        if (room is null || room.Id != RoomId) return;
+        var writer = _cache.CaptureWriter();
+        if (room is null || room.Id != message.ChatRoomId || !isCurrent()) return;
         try
         {
-            var decrypted = await _mls.TryDecryptMessageAsync(room, message).ConfigureAwait(false);
-            if (!decrypted && string.IsNullOrEmpty(message.Content)) message.Content = "🔒 无法解密的 MLS 消息";
+            await _mls.TryDecryptMessageAsync(room, message, cancellationToken, _roomAccountId).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!isCurrent())
+        {
+            return;
         }
         catch (Exception ex) when (ex is MlsClientException or MlsNativeException or SolarApiException)
         {
-            if (string.IsNullOrEmpty(message.Content)) message.Content = "🔒 MLS 解密失败（可在加密设置中恢复）";
+            System.Diagnostics.Debug.WriteLine($"[Chat] MLS decrypt unavailable: {ex.GetType().Name}");
         }
 
         await RunOnUiWorkAsync(async () =>
         {
             if (!isCurrent()) return;
             var type = message.Type ?? string.Empty;
-            if (type.Contains("update", StringComparison.OrdinalIgnoreCase))
+            if (type.Contains("update", StringComparison.OrdinalIgnoreCase)
+                && await ApplyFullMessageUpdateAsync(message, persist: writer is not null, expectedWriter: writer))
             {
-                if (await ApplyFullMessageUpdateAsync(message))
-                {
-                    return;
-                }
+                return;
             }
-            if (await AddMessageInternalAsync(message, append: true) && isCurrent())
+            if (await AddMessageInternalAsync(message, append: true, persist: writer is not null, expectedWriter: writer)
+                && isCurrent())
             {
                 IncomingMessageScrollRequested?.Invoke(this, EventArgs.Empty);
                 _ = LoadMediaAsync();
@@ -4694,7 +4727,9 @@ public partial class ChatDetailViewModel : ObservableObject
 
         var roomId = RoomId;
         var generation = _loadGeneration;
+        var cancellationToken = _loadCts?.Token ?? CancellationToken.None;
         var sendEpoch = Interlocked.Increment(ref _composerEpoch);
+        if (IsStaleComposer(generation, roomId, sendEpoch)) return;
         var attachmentIds = item.Message.Attachments?
             .Select(attachment => attachment.Id)
             .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -4719,8 +4754,10 @@ public partial class ChatDetailViewModel : ObservableObject
                 item.Message.ThreadId,
                 item.Message.IsThreadRoot,
                 item.Message.ClientMessageId ?? Guid.NewGuid().ToString("N"),
-                item.Message.Nonce ?? Guid.NewGuid().ToString("N")[..16]).ConfigureAwait(true);
-            await _api.SendMessageAsync(roomId.ToString("D"), request).ConfigureAwait(true);
+                item.Message.Nonce ?? Guid.NewGuid().ToString("N")[..16],
+                cancellationToken).ConfigureAwait(true);
+            if (IsStaleComposer(generation, roomId, sendEpoch)) return;
+            await _api.SendMessageAsync(roomId.ToString("D"), request, cancellationToken).ConfigureAwait(true);
             if (IsStaleComposer(generation, roomId, sendEpoch))
             {
                 return;
@@ -4729,7 +4766,10 @@ public partial class ChatDetailViewModel : ObservableObject
             item.MarkDelivered();
             _ = ReconcileAfterSendAsync(generation, roomId);
         }
-        catch (Exception ex) when (ex is SolarApiException or MlsClientException or MlsNativeException)
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is SolarApiException or MlsClientException or MlsNativeException or InvalidOperationException)
         {
             if (!IsStaleComposer(generation, roomId, sendEpoch))
             {
@@ -4753,7 +4793,8 @@ public partial class ChatDetailViewModel : ObservableObject
         Guid? threadId,
         bool isThreadRoot,
         string clientMessageId,
-        string nonce)
+        string nonce,
+        CancellationToken cancellationToken = default)
     {
         if (_requiresUnavailableMlsState)
         {
@@ -4762,7 +4803,8 @@ public partial class ChatDetailViewModel : ObservableObject
                 throw new MlsClientException("MLS 群组状态尚未就绪。", recoverable: true);
             }
 
-            var outgoing = await _mls.EncryptMessageAsync(_room, text, attachmentIds, replyId).ConfigureAwait(true);
+            var outgoing = await _mls.EncryptMessageAsync(_room, text, attachmentIds, replyId,
+                cancellationToken: cancellationToken, clientMessageId: clientMessageId).ConfigureAwait(true);
             return ChatOutgoingRequest.Seal(outgoing.Request, threadId, isThreadRoot);
         }
 
@@ -5359,7 +5401,8 @@ public partial class ChatDetailViewModel : ObservableObject
         SnChatMessage message,
         bool append,
         bool playSendAnimation = false,
-        bool persist = true)
+        bool persist = true,
+        IChatAccountWriter? expectedWriter = null)
     {
         var currentId = _authService.CurrentAccount?.Id;
         var targetRoom = message.ChatRoomId != Guid.Empty ? message.ChatRoomId : RoomId;
@@ -5397,7 +5440,7 @@ public partial class ChatDetailViewModel : ObservableObject
                     Messages[i] = replacement;
                     if (persist)
                     {
-                        await _cache.UpsertRoomMessageAsync(targetRoom, message);
+                        await _cache.UpsertRoomMessageAsync(targetRoom, message, expectedWriter: expectedWriter);
                     }
 
                     return true;
@@ -5407,7 +5450,7 @@ public partial class ChatDetailViewModel : ObservableObject
 
         if (message.Id != Guid.Empty && _knownMessageIds.Contains(message.Id))
         {
-            await ApplyFullMessageUpdateAsync(message, persist);
+            await ApplyFullMessageUpdateAsync(message, persist, expectedWriter: expectedWriter);
             return false;
         }
 
@@ -5438,7 +5481,7 @@ public partial class ChatDetailViewModel : ObservableObject
                     Messages.Insert(idx + 1, item);
                     if (persist)
                     {
-                        await _cache.UpsertRoomMessageAsync(targetRoom, message);
+                        await _cache.UpsertRoomMessageAsync(targetRoom, message, expectedWriter: expectedWriter);
                     }
 
                     return true;
@@ -5454,7 +5497,7 @@ public partial class ChatDetailViewModel : ObservableObject
 
         if (persist)
         {
-            await _cache.UpsertRoomMessageAsync(targetRoom, message);
+            await _cache.UpsertRoomMessageAsync(targetRoom, message, expectedWriter: expectedWriter);
         }
 
         return true;
@@ -5677,20 +5720,22 @@ public partial class ChatDetailViewModel : ObservableObject
     }
 
     private async Task<bool> ApplyFullMessageUpdateAsync(
-        SnChatMessage message, bool persist = true, ChatMessageSource source = ChatMessageSource.Ws)
+        SnChatMessage message, bool persist = true, ChatMessageSource source = ChatMessageSource.Ws,
+        IChatAccountWriter? expectedWriter = null)
     {
         if (message.Id == Guid.Empty)
         {
             return false;
         }
 
+        var roomId = RoomId;
         var index = FindMessageIndex(item => item.Message.Id == message.Id);
         if (index < 0)
         {
             // The UI may have trimmed this row, but its L1/L2 payload must still converge.
             if (persist)
             {
-                await _cache.UpsertRoomMessageAsync(RoomId, message, source);
+                await _cache.UpsertRoomMessageAsync(roomId, message, source, expectedWriter);
             }
             return false;
         }
@@ -5713,7 +5758,7 @@ public partial class ChatDetailViewModel : ObservableObject
         _knownMessageIds.Add(message.Id);
         if (persist)
         {
-            await _cache.UpsertRoomMessageAsync(RoomId, message, source);
+            await _cache.UpsertRoomMessageAsync(roomId, message, source, expectedWriter);
         }
         // Full payload replacement can introduce attachments or unresolved sticker placeholders.
         // Refresh media without treating the update as a new message or scrolling the list.
@@ -5839,19 +5884,19 @@ public partial class ChatDetailViewModel : ObservableObject
     private async Task DecryptMessagesAsync(IEnumerable<SnChatMessage> messages, CancellationToken cancellationToken)
     {
         var room = _room;
-        if (room?.EncryptionMode != ChatRoomEncryptionMode.Mls || !_mlsReady) return;
+        var accountId = _roomAccountId;
+        if (room?.EncryptionMode != ChatRoomEncryptionMode.Mls || !_mlsReady || accountId is null) return;
         foreach (var message in messages)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (message.GetEncryptionMeta() is null) continue;
             try
             {
-                var decrypted = await _mls.TryDecryptMessageAsync(room, message, cancellationToken).ConfigureAwait(false);
-                if (!decrypted && string.IsNullOrEmpty(message.Content)) message.Content = "🔒 无法解密的 MLS 消息";
+                await _mls.TryDecryptMessageAsync(room, message, cancellationToken, accountId).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is MlsClientException or MlsNativeException or SolarApiException)
             {
-                if (string.IsNullOrEmpty(message.Content)) message.Content = "🔒 MLS 解密失败（可在加密设置中恢复）";
+                System.Diagnostics.Debug.WriteLine($"[Chat] MLS decrypt unavailable: {ex.GetType().Name}");
             }
         }
     }

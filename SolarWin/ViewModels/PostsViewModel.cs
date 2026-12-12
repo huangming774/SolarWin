@@ -27,6 +27,8 @@ public partial class PostsViewModel : ObservableObject
     private readonly List<(StickerPack Pack, List<SnSticker> Stickers)> _postStickerPackCache = [];
 
     private int _accountVersion;
+    private int _loadGeneration;
+    private CancellationTokenSource? _loadCts;
     private int _offset;
     private bool _usingTimeline = true;
     private string? _publisherName;
@@ -48,6 +50,8 @@ public partial class PostsViewModel : ObservableObject
         {
             if (_auth.IsAuthenticated) return;
             ++_accountVersion;
+            ++_loadGeneration;
+            CancelActiveLoad();
             Items.Clear();
             PendingAttachments.Clear();
             PostStickerItems.Clear();
@@ -57,15 +61,17 @@ public partial class PostsViewModel : ObservableObject
             _publisherResolved = false;
             _publisherName = null;
             _offset = 0;
+            NewPostTitle = string.Empty;
             NewPostContent = string.Empty;
+            SearchQuery = string.Empty;
+            ActiveSearchQuery = string.Empty;
             ErrorMessage = null;
             StatusText = string.Empty;
             IsBusy = IsLoadingMore = IsPosting = IsUploadingImage = IsPostStickerLoading = false;
             UploadProgress = 0;
             HasMore = true;
             NotifyComposer();
-            OnPropertyChanged(nameof(IsEmpty));
-            OnPropertyChanged(nameof(ShowContent));
+            NotifyFeedUiState();
         };
     }
 
@@ -74,31 +80,70 @@ public partial class PostsViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmpty))]
     [NotifyPropertyChangedFor(nameof(ShowContent))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageLoading))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageError))]
+    [NotifyPropertyChangedFor(nameof(ShowInlineError))]
+    [NotifyPropertyChangedFor(nameof(ShowToolbarBusy))]
+    [NotifyPropertyChangedFor(nameof(CanRefresh))]
+    [NotifyPropertyChangedFor(nameof(LoadMoreVisibility))]
+    [NotifyPropertyChangedFor(nameof(EndOfFeedVisibility))]
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
     [NotifyPropertyChangedFor(nameof(ShowContent))]
+    [NotifyPropertyChangedFor(nameof(ShowFullPageError))]
+    [NotifyPropertyChangedFor(nameof(ShowInlineError))]
+    [NotifyPropertyChangedFor(nameof(IsEmpty))]
     public partial string? ErrorMessage { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LoadMoreVisibility))]
+    [NotifyPropertyChangedFor(nameof(EndOfFeedVisibility))]
     public partial bool IsLoadingMore { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LoadMoreVisibility))]
+    [NotifyPropertyChangedFor(nameof(EndOfFeedVisibility))]
     public partial bool HasMore { get; set; } = true;
 
-    public Visibility LoadMoreVisibility => HasMore ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility LoadMoreVisibility => HasMore && Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility EndOfFeedVisibility =>
+        !IsBusy && !IsLoadingMore && !HasMore && Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     [ObservableProperty]
     public partial string StatusText { get; set; } = string.Empty;
 
     [ObservableProperty]
+    public partial string SearchQuery { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveSearch))]
+    [NotifyPropertyChangedFor(nameof(SearchBannerVisibility))]
+    [NotifyPropertyChangedFor(nameof(ActiveSearchSummary))]
+    [NotifyPropertyChangedFor(nameof(EmptyMessage))]
+    public partial string ActiveSearchQuery { get; set; } = string.Empty;
+
+    public bool HasActiveSearch => !string.IsNullOrWhiteSpace(ActiveSearchQuery);
+
+    public Visibility SearchBannerVisibility => HasActiveSearch ? Visibility.Visible : Visibility.Collapsed;
+
+    public string ActiveSearchSummary => HasActiveSearch ? $"搜索 “{ActiveSearchQuery}”" : string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasComposerDraft))]
+    public partial string NewPostTitle { get; set; } = string.Empty;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanPost))]
+    [NotifyPropertyChangedFor(nameof(HasComposerDraft))]
+    [NotifyPropertyChangedFor(nameof(ComposerCounterText))]
     public partial string NewPostContent { get; set; } = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanPost))]
+    [NotifyPropertyChangedFor(nameof(IsComposerEnabled))]
     [NotifyPropertyChangedFor(nameof(CanAddAttachments))]
     public partial bool IsPosting { get; set; }
 
@@ -106,6 +151,7 @@ public partial class PostsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanPost))]
     [NotifyPropertyChangedFor(nameof(IsComposerEnabled))]
     [NotifyPropertyChangedFor(nameof(CanAddAttachments))]
+    [NotifyPropertyChangedFor(nameof(UploadProgressVisibility))]
     public partial bool IsUploadingImage { get; set; }
 
     [ObservableProperty]
@@ -127,8 +173,9 @@ public partial class PostsViewModel : ObservableObject
     [ObservableProperty]
     public partial int SelectedPostStickerPackIndex { get; set; } = -1;
 
-    /// <summary>0 = timeline (home), 1 = public posts.</summary>
+    /// <summary>0 = timeline (home), 1 = public posts, 2 = bookmarked posts.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyMessage))]
     public partial int FeedModeIndex { get; set; }
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
@@ -137,10 +184,39 @@ public partial class PostsViewModel : ObservableObject
 
     public bool ShowContent => !IsBusy && !HasError && Items.Count > 0;
 
+    public bool ShowFullPageLoading => IsBusy && Items.Count == 0;
+
+    public bool ShowFullPageError => !IsBusy && HasError && Items.Count == 0;
+
+    public bool ShowInlineError => !IsBusy && HasError && Items.Count > 0;
+
+    public bool ShowToolbarBusy => IsBusy && Items.Count > 0;
+
+    public bool CanRefresh => !IsBusy;
+
+    public string EmptyMessage => HasActiveSearch
+        ? $"没有找到与 “{ActiveSearchQuery}” 相关的帖子"
+        : FeedModeIndex == 2
+            ? "还没有收藏任何帖子"
+            : "暂无帖子";
+
     public bool CanPost =>
         !IsPosting
         && !IsUploadingImage
         && (!string.IsNullOrWhiteSpace(NewPostContent) || PendingAttachments.Count > 0);
+
+    public bool HasComposerDraft =>
+        !string.IsNullOrWhiteSpace(NewPostTitle)
+        || !string.IsNullOrWhiteSpace(NewPostContent)
+        || PendingAttachments.Count > 0;
+
+    public string ComposerCounterText => NewPostContent.Length > 0 ? $"{NewPostContent.Length} 字" : string.Empty;
+
+    public string PendingAttachmentSummary =>
+        PendingAttachments.Count > 0 ? $"附件 {PendingAttachments.Count}/{MaxPendingAttachments}" : string.Empty;
+
+    public Visibility PendingAttachmentSummaryVisibility =>
+        PendingAttachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public bool IsComposerEnabled => !IsPosting && !IsUploadingImage;
 
@@ -319,97 +395,151 @@ public partial class PostsViewModel : ObservableObject
 
     partial void OnFeedModeIndexChanged(int value)
     {
-        if (!_allowFeedModeReload || IsBusy)
+        if (!_allowFeedModeReload)
         {
             return;
         }
 
-        if (LoadCommand.CanExecute(null))
+        // Switching feed tabs clears any active search filter so the tab shows its own feed.
+        if (HasActiveSearch)
         {
-            LoadCommand.Execute(null);
+            SearchQuery = string.Empty;
+            ActiveSearchQuery = string.Empty;
         }
+
+        _ = LoadCoreAsync(clearExisting: true);
     }
 
     [RelayCommand]
-    private async Task LoadAsync()
+    private Task LoadAsync() => LoadCoreAsync(clearExisting: false);
+
+    [RelayCommand]
+    private Task SearchAsync()
     {
-        if (IsBusy || IsLoadingMore) return;
+        var trimmed = SearchQuery?.Trim() ?? string.Empty;
+        if (string.Equals(trimmed, ActiveSearchQuery, StringComparison.Ordinal) && Items.Count > 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        ActiveSearchQuery = trimmed;
+        return LoadCoreAsync(clearExisting: true);
+    }
+
+    [RelayCommand]
+    private Task ClearSearchAsync()
+    {
+        if (string.IsNullOrEmpty(SearchQuery) && string.IsNullOrEmpty(ActiveSearchQuery))
+        {
+            return Task.CompletedTask;
+        }
+
+        SearchQuery = string.Empty;
+        ActiveSearchQuery = string.Empty;
+        return LoadCoreAsync(clearExisting: true);
+    }
+
+    private async Task LoadCoreAsync(bool clearExisting)
+    {
         var accountVersion = _accountVersion;
+        var generation = ++_loadGeneration;
+        var cts = ResetActiveLoadCts();
+        var ct = cts.Token;
+
         try
         {
             IsBusy = true;
+            IsLoadingMore = false;
             ErrorMessage = null;
-            Items.Clear();
-            _offset = 0;
-            OnPropertyChanged(nameof(IsEmpty));
-            OnPropertyChanged(nameof(ShowContent));
-
-            var list = await ForAccountAsync(FetchPageAsync(reset: true), accountVersion).ConfigureAwait(true);
-            AppendPostsSafe(list);
-
-            if (Items.Count == 0)
+            if (clearExisting)
             {
-                // Last resort: force public feed then featured
+                Items.Clear();
+                StatusText = string.Empty;
+            }
+
+            _offset = 0;
+            NotifyFeedUiState();
+
+            var loaded = new List<SnPost>();
+            var list = await ForAccountAsync(FetchPageAsync(reset: true, ct), accountVersion).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            if (generation != _loadGeneration) return;
+            loaded.AddRange(list);
+
+            if (CountTopLevelPosts(loaded) == 0
+                && PostPresentationRules.ShouldFallbackToPublicWhenEmpty(FeedModeIndex, ActiveSearchQuery))
+            {
+                // Last resort for empty home timeline: try public feed then featured.
                 try
                 {
-                    var publicList = await ForAccountAsync(_api.GetPostsAsync(0, PageSize), accountVersion).ConfigureAwait(true);
-                    AppendPostsSafe(publicList);
+                    var publicList = await ForAccountAsync(_api.GetPostsAsync(0, PageSize, ct), accountVersion).ConfigureAwait(true);
+                    ct.ThrowIfCancellationRequested();
+                    if (generation != _loadGeneration) return;
+                    loaded.AddRange(publicList);
                     _usingTimeline = false;
                     _offset = publicList.Count;
                     HasMore = publicList.Count >= PageSize;
                 }
-                catch (SolarApiException) when (accountVersion == _accountVersion)
+                catch (SolarApiException) when (accountVersion == _accountVersion && !ct.IsCancellationRequested)
                 {
                     // try featured
                 }
 
-                if (Items.Count == 0)
+                if (CountTopLevelPosts(loaded) == 0)
                 {
                     try
                     {
-                        var featured = await ForAccountAsync(_api.GetFeaturedPostsAsync(), accountVersion).ConfigureAwait(true);
-                        AppendPostsSafe(featured);
+                        var featured = await ForAccountAsync(_api.GetFeaturedPostsAsync(ct), accountVersion).ConfigureAwait(true);
+                        ct.ThrowIfCancellationRequested();
+                        if (generation != _loadGeneration) return;
+                        loaded.AddRange(featured);
                         _usingTimeline = false;
                         _offset = featured.Count;
                         HasMore = false;
                     }
-                    catch (SolarApiException) when (accountVersion == _accountVersion)
+                    catch (SolarApiException) when (accountVersion == _accountVersion && !ct.IsCancellationRequested)
                     {
                         // leave empty
                     }
                 }
             }
 
-            StatusText = _usingTimeline
-                ? $"时间线 · {Items.Count} 条"
-                : $"公共 · {Items.Count} 条";
-            if (Items.Count == 0)
-            {
-                StatusText = "暂无帖子（接口无数据或解析失败）";
-            }
+            if (generation != _loadGeneration) return;
+            Items.Clear();
+            AppendPostsSafe(loaded);
+            StatusText = FormatStatusText();
         }
-        catch (SolarApiException ex) when (accountVersion == _accountVersion)
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer tab switch / search / refresh or account change.
+        }
+        catch (SolarApiException ex) when (accountVersion == _accountVersion && generation == _loadGeneration)
         {
             ErrorMessage = ex.ApiMessage ?? ex.Message;
-            StatusText = "加载失败";
+            if (Items.Count == 0)
+            {
+                StatusText = "加载失败";
+            }
+
             _toast.Error("帖子加载失败：" + ErrorMessage);
         }
-        catch (Exception ex) when (accountVersion == _accountVersion)
+        catch (Exception ex) when (accountVersion == _accountVersion && generation == _loadGeneration)
         {
             ErrorMessage = ex.Message;
-            StatusText = "加载失败";
+            if (Items.Count == 0)
+            {
+                StatusText = "加载失败";
+            }
+
             _toast.Error("帖子加载失败");
         }
-        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
         finally
         {
-            if (accountVersion == _accountVersion)
+            if (accountVersion == _accountVersion && generation == _loadGeneration)
             {
                 IsBusy = false;
                 _allowFeedModeReload = true;
-                OnPropertyChanged(nameof(IsEmpty));
-                OnPropertyChanged(nameof(ShowContent));
-                OnPropertyChanged(nameof(HasError));
+                NotifyFeedUiState();
             }
         }
     }
@@ -418,32 +548,195 @@ public partial class PostsViewModel : ObservableObject
     private async Task LoadMoreAsync()
     {
         var accountVersion = _accountVersion;
+        var generation = _loadGeneration;
         if (IsLoadingMore || IsBusy || !HasMore)
+        {
+            return;
+        }
+
+        var ct = _loadCts?.Token ?? CancellationToken.None;
+        try
+        {
+            IsLoadingMore = true;
+            var list = await ForAccountAsync(FetchPageAsync(reset: false, ct), accountVersion).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            if (generation != _loadGeneration) return;
+
+            AppendPostsSafe(list);
+            StatusText = FormatStatusText();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (SolarApiException ex) when (accountVersion == _accountVersion && generation == _loadGeneration)
+        {
+            _toast.Error($"加载更多失败：{ex.ApiMessage ?? ex.Message}");
+        }
+        finally
+        {
+            if (accountVersion == _accountVersion && generation == _loadGeneration)
+            {
+                IsLoadingMore = false;
+                NotifyFeedUiState();
+            }
+        }
+    }
+
+    public async Task ToggleLikeAsync(PostItemViewModel? item)
+    {
+        if (item is null || item.IsInteractionBusy || item.Id == Guid.Empty)
+        {
+            return;
+        }
+
+        var accountVersion = _accountVersion;
+        try
+        {
+            item.IsInteractionBusy = true;
+            var reaction = await ForAccountAsync(
+                _api.ReactToPostAsync(
+                    item.Id,
+                    new PostReactionRequest
+                    {
+                        Symbol = PostItemViewModel.DefaultLikeSymbol,
+                        Attitude = (int)PostReactionAttitude.Positive,
+                    }),
+                accountVersion).ConfigureAwait(true);
+
+            if (reaction is null)
+            {
+                item.IsLiked = false;
+                item.Upvotes = Math.Max(0, item.Upvotes - 1);
+            }
+            else
+            {
+                item.IsLiked = true;
+                item.Upvotes++;
+            }
+        }
+        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
+        catch (SolarApiException ex) when (accountVersion == _accountVersion)
+        {
+            _toast.Error($"点赞失败：{ex.ApiMessage ?? ex.Message}");
+        }
+        finally
+        {
+            item.IsInteractionBusy = false;
+        }
+    }
+
+    public async Task ToggleBookmarkAsync(PostItemViewModel? item)
+    {
+        if (item is null || item.IsInteractionBusy || item.Id == Guid.Empty)
+        {
+            return;
+        }
+
+        var accountVersion = _accountVersion;
+        try
+        {
+            item.IsInteractionBusy = true;
+            if (item.IsBookmarked)
+            {
+                await ForAccountAsync(
+                    ExecuteUnitAsync(_api.UnbookmarkPostAsync(item.Id)),
+                    accountVersion).ConfigureAwait(true);
+                item.IsBookmarked = false;
+                _toast.Success("已取消收藏");
+                if (FeedModeIndex == 2 && !HasActiveSearch)
+                {
+                    Items.Remove(item);
+                    StatusText = FormatStatusText();
+                    NotifyFeedUiState();
+                }
+            }
+            else
+            {
+                await ForAccountAsync(_api.BookmarkPostAsync(item.Id), accountVersion).ConfigureAwait(true);
+                item.IsBookmarked = true;
+                _toast.Success("已收藏");
+            }
+        }
+        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
+        catch (SolarApiException ex) when (accountVersion == _accountVersion)
+        {
+            _toast.Error($"收藏操作失败：{ex.ApiMessage ?? ex.Message}");
+        }
+        finally
+        {
+            item.IsInteractionBusy = false;
+        }
+    }
+
+    private static async Task<bool> ExecuteUnitAsync(Task task)
+    {
+        await task.ConfigureAwait(true);
+        return true;
+    }
+
+    private static int CountTopLevelPosts(IEnumerable<SnPost> posts)
+        => posts.Count(p => p.Id != Guid.Empty && p.RepliedPostId is null && p.RepliedPost is null);
+
+    private string FormatStatusText()
+    {
+        if (Items.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        if (HasActiveSearch)
+        {
+            return $"搜索结果 · {Items.Count} 条";
+        }
+
+        if (FeedModeIndex == 2)
+        {
+            return $"我的收藏 · {Items.Count} 条";
+        }
+
+        return $"{(_usingTimeline ? "时间线" : "公共广场")} · {Items.Count} 条";
+    }
+
+    private CancellationTokenSource ResetActiveLoadCts()
+    {
+        CancelActiveLoad();
+        var next = new CancellationTokenSource();
+        _loadCts = next;
+        return next;
+    }
+
+    private void CancelActiveLoad()
+    {
+        var previous = Interlocked.Exchange(ref _loadCts, null);
+        if (previous is null)
         {
             return;
         }
 
         try
         {
-            IsLoadingMore = true;
-            var list = await ForAccountAsync(FetchPageAsync(reset: false), accountVersion).ConfigureAwait(true);
-            AppendPostsSafe(list);
+            previous.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
 
-            StatusText = _usingTimeline
-                ? $"时间线 · {Items.Count} 条"
-                : $"公共 · {Items.Count} 条";        }
-        catch (SolarApiException ex) when (accountVersion == _accountVersion)
-        {
-            _toast.Error($"加载更多失败:{ex.Message}");
-        }
-        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
-        finally
-        {
-            if (accountVersion == _accountVersion)
-            {
-                IsLoadingMore = false;
-            }
-        }
+        previous.Dispose();
+    }
+
+    private void NotifyFeedUiState()
+    {
+        OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(ShowContent));
+        OnPropertyChanged(nameof(HasError));
+        OnPropertyChanged(nameof(ShowFullPageLoading));
+        OnPropertyChanged(nameof(ShowFullPageError));
+        OnPropertyChanged(nameof(ShowInlineError));
+        OnPropertyChanged(nameof(ShowToolbarBusy));
+        OnPropertyChanged(nameof(CanRefresh));
+        OnPropertyChanged(nameof(LoadMoreVisibility));
+        OnPropertyChanged(nameof(EndOfFeedVisibility));
+        OnPropertyChanged(nameof(EmptyMessage));
     }
 
     private void AppendPostsSafe(IEnumerable<SnPost> posts)
@@ -597,9 +890,13 @@ public partial class PostsViewModel : ObservableObject
     private void NotifyComposer()
     {
         OnPropertyChanged(nameof(CanPost));
+        OnPropertyChanged(nameof(HasComposerDraft));
+        OnPropertyChanged(nameof(ComposerCounterText));
         OnPropertyChanged(nameof(IsComposerEnabled));
         OnPropertyChanged(nameof(CanAddAttachments));
         OnPropertyChanged(nameof(PendingAttachmentsVisibility));
+        OnPropertyChanged(nameof(PendingAttachmentSummary));
+        OnPropertyChanged(nameof(PendingAttachmentSummaryVisibility));
         OnPropertyChanged(nameof(UploadProgressVisibility));
         CreatePostCommand.NotifyCanExecuteChanged();
     }
@@ -608,6 +905,7 @@ public partial class PostsViewModel : ObservableObject
     private async Task CreatePostAsync()
     {
         var accountVersion = _accountVersion;
+        var title = string.IsNullOrWhiteSpace(NewPostTitle) ? null : NewPostTitle.Trim();
         var content = NewPostContent?.Trim() ?? string.Empty;
         // Keep the local metadata until the create response has been turned into a
         // feed item. Sphere may return attachment ids without expanding file data.
@@ -631,6 +929,7 @@ public partial class PostsViewModel : ObservableObject
             var pub = await ForAccountAsync(ResolvePublisherNameAsync(), accountVersion).ConfigureAwait(true);
             var request = new CreatePostRequest
             {
+                Title = title,
                 // Server rejects empty content only when attachments are also empty.
                 Content = content.Length > 0 ? content : (attachmentIds.Count > 0 ? null : content),
                 Visibility = 0,
@@ -646,21 +945,23 @@ public partial class PostsViewModel : ObservableObject
 
             var created = await ForAccountAsync(_api.CreatePostAsync(request, pub), accountVersion).ConfigureAwait(true);
             HydrateCreatedAttachments(created, pendingAttachments);
-            try
+            if (!HasActiveSearch && FeedModeIndex != 2)
             {
-                Items.Insert(0, new PostItemViewModel(created, _imageLoader, bindCachedImages: false));
-            }
-            catch
-            {
-                // still clear composer; refresh will show the post
+                try
+                {
+                    Items.Insert(0, new PostItemViewModel(created, _imageLoader, bindCachedImages: false));
+                }
+                catch
+                {
+                    // still clear composer; refresh will show the post
+                }
             }
 
+            NewPostTitle = string.Empty;
             NewPostContent = string.Empty;
             PendingAttachments.Clear();
             NotifyComposer();
-            StatusText = _usingTimeline
-                ? $"时间线 · {Items.Count} 条"
-                : $"公共 · {Items.Count} 条";
+            StatusText = FormatStatusText();
             _toast.Success(attachmentIds.Count > 0 ? "已发布（含媒体）" : "已发布");
         }
         catch (SolarApiException ex) when (accountVersion == _accountVersion)
@@ -673,6 +974,7 @@ public partial class PostsViewModel : ObservableObject
                     var pub = await ForAccountAsync(ResolvePublisherNameAsync(), accountVersion).ConfigureAwait(true);
                     var created = await ForAccountAsync(_api.CreatePostAsync(new CreatePostRequest
                     {
+                        Title = title,
                         Content = string.IsNullOrWhiteSpace(content) ? "分享图片" : content,
                         Visibility = 0,
                         Type = 0,
@@ -680,10 +982,16 @@ public partial class PostsViewModel : ObservableObject
                     }, pub), accountVersion).ConfigureAwait(true);
 
                     HydrateCreatedAttachments(created, pendingAttachments);
-                    Items.Insert(0, new PostItemViewModel(created, _imageLoader, bindCachedImages: false));
+                    if (!HasActiveSearch && FeedModeIndex != 2)
+                    {
+                        Items.Insert(0, new PostItemViewModel(created, _imageLoader, bindCachedImages: false));
+                    }
+
+                    NewPostTitle = string.Empty;
                     NewPostContent = string.Empty;
                     PendingAttachments.Clear();
                     NotifyComposer();
+                    StatusText = FormatStatusText();
                     _toast.Success("已发布（含图片）");
                     return;
                 }
@@ -706,9 +1014,7 @@ public partial class PostsViewModel : ObservableObject
             {
                 IsPosting = false;
                 NotifyComposer();
-                OnPropertyChanged(nameof(IsEmpty));
-                OnPropertyChanged(nameof(ShowContent));
-                OnPropertyChanged(nameof(HasError));
+                NotifyFeedUiState();
             }
         }
     }
@@ -774,7 +1080,7 @@ public partial class PostsViewModel : ObservableObject
         }
     }
 
-    private async Task<List<SnPost>> FetchPageAsync(bool reset)
+    private async Task<List<SnPost>> FetchPageAsync(bool reset, CancellationToken cancellationToken)
     {
         var accountVersion = _accountVersion;
         if (reset)
@@ -782,11 +1088,37 @@ public partial class PostsViewModel : ObservableObject
             _offset = 0;
         }
 
+        // Active keyword search across Sphere posts.
+        if (HasActiveSearch)
+        {
+            _usingTimeline = false;
+            var searchResults = await ForAccountAsync(
+                _api.GetPostsAsync(_offset, PageSize, cancellationToken, query: ActiveSearchQuery),
+                accountVersion).ConfigureAwait(true);
+            _offset += searchResults.Count;
+            HasMore = searchResults.Count >= PageSize;
+            return searchResults;
+        }
+
+        // Mode 2: bookmarked posts.
+        if (FeedModeIndex == 2)
+        {
+            _usingTimeline = false;
+            var bookmarks = await ForAccountAsync(
+                _api.GetBookmarkedPostsAsync(_offset, PageSize, cancellationToken),
+                accountVersion).ConfigureAwait(true);
+            _offset += bookmarks.Count;
+            HasMore = bookmarks.Count >= PageSize;
+            return bookmarks;
+        }
+
         // Mode 1: public posts only.
         if (FeedModeIndex == 1)
         {
             _usingTimeline = false;
-            var publicList = await ForAccountAsync(_api.GetPostsAsync(_offset, PageSize), accountVersion).ConfigureAwait(true);
+            var publicList = await ForAccountAsync(
+                _api.GetPostsAsync(_offset, PageSize, cancellationToken),
+                accountVersion).ConfigureAwait(true);
             _offset += publicList.Count;
             HasMore = publicList.Count >= PageSize;
             return publicList;
@@ -795,30 +1127,38 @@ public partial class PostsViewModel : ObservableObject
         // Mode 0: home feed — GetHomeTimelineAsync tries timeline/home → timeline events → public posts.
         try
         {
-            var list = await ForAccountAsync(_api.GetHomeTimelineAsync(_offset, PageSize), accountVersion).ConfigureAwait(true);
+            var list = await ForAccountAsync(
+                _api.GetHomeTimelineAsync(_offset, PageSize, cancellationToken),
+                accountVersion).ConfigureAwait(true);
             _usingTimeline = true;
             _offset += list.Count;
             // If we got a full page, assume more; timeline event feed may not paginate cleanly.
             HasMore = list.Count >= Math.Min(PageSize, 20);
             if (list.Count == 0 && reset)
             {
-                return await ForAccountAsync(LoadPublicFallbackAsync(), accountVersion).ConfigureAwait(true);
+                return await ForAccountAsync(LoadPublicFallbackAsync(cancellationToken), accountVersion).ConfigureAwait(true);
             }
 
             return list;
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception) when (reset && accountVersion == _accountVersion)
         {
-            return await ForAccountAsync(LoadPublicFallbackAsync(), accountVersion).ConfigureAwait(true);
+            return await ForAccountAsync(LoadPublicFallbackAsync(cancellationToken), accountVersion).ConfigureAwait(true);
         }
     }
 
-    private async Task<List<SnPost>> LoadPublicFallbackAsync()
+    private async Task<List<SnPost>> LoadPublicFallbackAsync(CancellationToken cancellationToken)
     {
         var accountVersion = _accountVersion;
         _usingTimeline = false;
         _offset = 0;
-        var publicList = await ForAccountAsync(_api.GetPostsAsync(0, PageSize), accountVersion).ConfigureAwait(true);
+        var publicList = await ForAccountAsync(
+            _api.GetPostsAsync(0, PageSize, cancellationToken),
+            accountVersion).ConfigureAwait(true);
         _offset = publicList.Count;
         HasMore = publicList.Count >= PageSize;
         return publicList;

@@ -4,7 +4,7 @@
 
 | 项 | 说明 |
 |----|------|
-| 当前版本 | **2.0.3** |
+| 当前版本 | **2.0.4** |
 | 产品显示名 | Solar Network |
 | 解决方案 | `SolarWin.slnx` |
 | 目标平台 | Windows 10 1809+（最低 10.0.17763）；MLS 加密仅 x64 |
@@ -24,7 +24,7 @@
 ### 保留的主要能力
 
 - **聊天 MLS 端到端加密（RFC 9420）**：Rust OpenMLS 原生桥接，密码套件 `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`；每账号独立 SQLCipher 加密数据库，密钥由 Windows DPAPI 保护；明文永不进入 HTTP 请求体，解密失败不回退明文
-- **瑞幸咖啡点餐**：集成 MCP 协议驱动瑞幸 API，菜单浏览、规格定制、加购下单全流程；Token 安全存储于 PasswordVault
+- **瑞幸咖啡点餐**：集成 MCP 协议驱动瑞幸 API，菜单浏览、规格定制、加购下单全流程；Token 通过 Windows DPAPI 本机加密持久化
 - **实时通话**：基于 LiveKit 的语音通话与屏幕共享（GPU 捕获），来电接听 / 拒绝
 - **聊天数据中心**：活动热力图、词云、消息趋势、成员贡献排行
 - **聊天本地持久化**：SQLite WAL 写入泵，聊天记录离线可用
@@ -151,7 +151,7 @@ Views (XAML)
 
 ### 瑞幸点餐（MCP）
 
-`LuckinMcpService` 通过 MCP（Model Context Protocol）桥接瑞幸 API：全量菜单扫描、模糊搜索（中文 / 拼音）、规格与属性定制、门店与订单管理；瑞幸 Token 存于 PasswordVault。
+`LuckinMcpService` 通过 MCP（Model Context Protocol）桥接瑞幸 API：全量菜单扫描、模糊搜索（中文 / 拼音）、规格与属性定制、门店与订单管理；瑞幸 Token 通过 Windows DPAPI 本机加密持久化并支持配置自定义 MCP API 地址。
 
 ### HTTP 客户端
 
@@ -225,7 +225,7 @@ msbuild SolarWin/SolarWin.csproj /t:Publish /p:Configuration=Release /p:Platform
 
 GitHub Actions 在向 `master` 推送、提交 PR 或手动运行时执行测试，分别为 x86、x64 和 ARM64 生成自包含便携 ZIP 和 MSIX。在 Actions 的运行详情中按架构下载。便携版解压后运行 `SolarWin.exe`；普通 CI 的 MSIX 未签名，供打包检查使用。
 
-发布时，将项目版本、MSIX 清单版本和标签对齐（例如 `2.0.1`、`2.0.1.0`、`v2.0.1`）。在仓库 Actions secrets 中配置 `MSIX_PFX_BASE64` 和 `MSIX_PFX_PASSWORD`，证书主题须与清单 Publisher 一致。推送对应标签后，测试和三个架构打包全部成功才发布 GitHub Release，包含签名 MSIX、公开证书、ZIP 和 SHA-256 校验清单。侧载设备需要信任签名证书。
+发布时，将项目版本、MSIX 清单版本和标签对齐（例如 `2.0.4`、`2.0.4.0`、`v2.0.4`）。可在仓库 Actions secrets 中配置 `MSIX_PFX_BASE64` 和 `MSIX_PFX_PASSWORD`（证书主题须与清单 Publisher 一致）；未配置时会自动生成匹配清单 Publisher 的临时自签名证书进行侧载签名并导出对应 `.cer`。推送对应标签后，测试、三个架构打包及冒烟检查全部成功才发布 GitHub Release，包含签名 MSIX、公开证书、ZIP 和 SHA-256 校验清单。侧载设备需要信任签名证书。
 
 桌面最低系统版本由清单声明为 Windows 10 1809（17763）。干净系统运行原生组件时可能还需要安装对应架构的 Microsoft Visual C++ Redistributable。x86 和 ARM64 使用系统导航选中样式。x64 包含原生 MLS 加密模块；x86 和 ARM64 缺少该模块，无法使用 MLS 加密聊天。当前 LiveKit NuGet 包只提供 x64 和 ARM64 的 Windows 原生库，x86 不支持依赖 LiveKit 的音视频通话。
 

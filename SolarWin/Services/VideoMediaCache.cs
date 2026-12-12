@@ -19,29 +19,41 @@ public sealed class VideoMediaCache
     private const long MaxCacheBytes = 2L * 1024 * 1024 * 1024;
     private const int MaxQueuedThumbnailOperations = 24;
     private static readonly TimeSpan MaxCacheAge = TimeSpan.FromDays(14);
+    private static readonly TimeSpan OrphanedTemporaryFileAge = TimeSpan.FromDays(1);
 
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly ITokenStorage _tokenStorage;
-    private readonly IAccountSessionService _accountSession;
+    private readonly MediaSession _mediaSession;
+    private readonly ConcurrentDictionary<string, byte> _activeTemporaryFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _playbackDownloadGate = new(1, 1);
     private readonly ConcurrentDictionary<string, SharedOperation> _inflight = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _thumbnailQueueSlots = new(MaxQueuedThumbnailOperations, MaxQueuedThumbnailOperations);
     private readonly SemaphoreSlim _thumbnailWorkGate = new(2, 2);
+    private readonly object _maintenanceLock = new();
+    private long _nextMaintenanceAt;
+    private bool _maintenanceQueued;
+    private bool _maintenanceRequested;
     private readonly string _videoRoot;
     private readonly string _thumbnailRoot;
 
     public VideoMediaCache(
         IHttpClientFactory httpClientFactory,
-        ITokenStorage tokenStorage,
-        IAccountSessionService accountSession)
+        MediaSession mediaSession)
+        : this(httpClientFactory, mediaSession, AppPaths.CacheDirectory)
+    {
+    }
+
+    internal VideoMediaCache(
+        IHttpClientFactory httpClientFactory,
+        MediaSession mediaSession,
+        string cacheDirectory)
     {
         _httpClientFactory = httpClientFactory;
-        _tokenStorage = tokenStorage;
-        _accountSession = accountSession;
-        _videoRoot = Path.Combine(AppPaths.CacheDirectory, "videos");
-        _thumbnailRoot = Path.Combine(AppPaths.CacheDirectory, "video-thumbnails");
+        _mediaSession = mediaSession;
+        _videoRoot = Path.Combine(cacheDirectory, "videos");
+        _thumbnailRoot = Path.Combine(cacheDirectory, "video-thumbnails");
         Directory.CreateDirectory(_videoRoot);
         Directory.CreateDirectory(_thumbnailRoot);
-        _ = Task.Run(MaintainCache);
+        ScheduleMaintenance();
     }
 
     public async Task<string?> GetThumbnailAsync(
@@ -53,124 +65,184 @@ public sealed class VideoMediaCache
         CancellationToken cancellationToken = default)
     {
         var url = NormalizeSource(source);
-        if (url is null) return null;
+        if (url is null || _mediaSession.Capture() is not { } scope) return null;
 
         var key = Hash(url);
-        var thumbnailDirectory = GetScopedDirectory(_thumbnailRoot);
+        var thumbnailDirectory = GetScopedDirectory(_thumbnailRoot, scope);
         var outputPath = Path.Combine(thumbnailDirectory, $"{key}-{width}x{height}.png");
-        if (IsUsable(outputPath)) return Touch(outputPath);
+        if (IsUsable(outputPath) && _mediaSession.IsCurrent(scope)) return Touch(outputPath);
 
-        return await RunSharedAsync(
-            $"thumb:{thumbnailDirectory}:{key}:{width}x{height}",
-            async sharedToken =>
-            {
-                if (IsUsable(outputPath)) return Touch(outputPath);
-                if (!await _thumbnailQueueSlots.WaitAsync(0, sharedToken).ConfigureAwait(false))
+        using var scopedCancellation = _mediaSession.LinkCancellation(scope, cancellationToken);
+        try
+        {
+            var result = await RunSharedAsync(
+                $"{scope.OperationKey}:thumb:{outputPath}",
+                async sharedToken =>
                 {
-                    // A rapidly scrolled feed must not create an unbounded thumbnail backlog.
-                    return null;
-                }
+                    _mediaSession.EnsureCurrent(scope);
+                    if (IsUsable(outputPath)) return Touch(outputPath);
+                    if (!await _thumbnailQueueSlots.WaitAsync(0, sharedToken).ConfigureAwait(false))
+                        return null;
 
-                try
-                {
-                    await _thumbnailWorkGate.WaitAsync(sharedToken).ConfigureAwait(false);
                     try
                     {
-                        var localVideo = await GetLocalVideoAsync(
-                            url, fileName, mimeType, sharedToken, MaxThumbnailSourceBytes).ConfigureAwait(false);
-                        if (localVideo is null) return null;
+                        await _thumbnailWorkGate.WaitAsync(sharedToken).ConfigureAwait(false);
+                        try
+                        {
+                            _mediaSession.EnsureCurrent(scope);
+                            var localVideo = await GetLocalVideoAsync(
+                                url, fileName, mimeType, scope, sharedToken, MaxThumbnailSourceBytes).ConfigureAwait(false);
+                            if (localVideo is null) return null;
 
-                        var generated = await NativeVideoThumbnailer.GenerateAsync(
-                            localVideo, outputPath, width, height, TimeSpan.FromSeconds(1), sharedToken).ConfigureAwait(false);
-                        return generated ? outputPath : null;
+                            var tempPath = TrackTemporaryFile(outputPath, ".tmp-");
+                            try
+                            {
+                                var generated = await NativeVideoThumbnailer.GenerateAsync(
+                                    localVideo, tempPath, width, height, TimeSpan.FromSeconds(1), sharedToken).ConfigureAwait(false);
+                                if (!generated) return null;
+
+                                var published = await _mediaSession.PublishAsync(scope, () =>
+                                {
+                                    if (IsUsable(outputPath)) return Touch(outputPath);
+                                    File.Move(tempPath, outputPath, overwrite: true);
+                                    ScheduleMaintenance();
+                                    return outputPath;
+                                }, sharedToken).ConfigureAwait(false);
+                                return published;
+                            }
+                            finally { DeleteTemporaryFile(tempPath); }
+                        }
+                        finally { _thumbnailWorkGate.Release(); }
                     }
-                    finally
-                    {
-                        _thumbnailWorkGate.Release();
-                    }
-                }
-                finally
-                {
-                    _thumbnailQueueSlots.Release();
-                }
-            },
-            cancellationToken).ConfigureAwait(false);
+                    finally { _thumbnailQueueSlots.Release(); }
+                },
+                scopedCancellation.Token).ConfigureAwait(false);
+            return _mediaSession.IsCurrent(scope) ? result : null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaSession.IsCurrent(scope))
+        {
+            return null;
+        }
     }
 
-    public Task<string?> GetLocalVideoAsync(
+    public async Task<string?> GetLocalVideoAsync(
         string source,
         string? fileName,
         string? mimeType,
         CancellationToken cancellationToken = default)
-        => GetLocalVideoAsync(source, fileName, mimeType, cancellationToken, MaxCachedVideoBytes);
+    {
+        var url = NormalizeSource(source);
+        if (url is null || _mediaSession.Capture() is not { } scope) return null;
+        using var scopedCancellation = _mediaSession.LinkCancellation(scope, cancellationToken);
+        try
+        {
+            var result = await GetLocalVideoAsync(url, fileName, mimeType, scope, scopedCancellation.Token, MaxCachedVideoBytes)
+                .ConfigureAwait(false);
+            return _mediaSession.IsCurrent(scope) ? result : null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaSession.IsCurrent(scope))
+        {
+            return null;
+        }
+    }
 
     private async Task<string?> GetLocalVideoAsync(
-        string source,
+        string url,
         string? fileName,
         string? mimeType,
+        MediaSession.Scope scope,
         CancellationToken cancellationToken,
         long maxBytes)
     {
-        var url = NormalizeSource(source);
-        if (url is null) return null;
+        _mediaSession.EnsureCurrent(scope);
         if (Path.IsPathRooted(url) && File.Exists(url)) return url;
 
         var key = Hash(url);
-        var directory = GetScopedDirectory(_videoRoot);
+        var directory = GetScopedDirectory(_videoRoot, scope);
         if (FindCachedVideo(directory, key) is { } cached) return cached;
         var extension = ResolveExtension(fileName, mimeType, url);
         var outputPath = Path.Combine(directory, key + extension);
-        if (IsUsable(outputPath)) return Touch(outputPath);
 
-        return await RunSharedAsync($"video:{maxBytes}:{outputPath}", async sharedToken =>
+        return await RunSharedAsync($"{scope.OperationKey}:video:{maxBytes}:{outputPath}", async sharedToken =>
         {
-            if (IsUsable(outputPath)) return Touch(outputPath);
-            var tempPath = outputPath + ".download-" + Guid.NewGuid().ToString("N");
+            // One playback download and up to two thumbnail sources cap in-progress bytes
+            // at 1 GiB + 64 MiB, including servers that omit a Content-Length header.
+            var playback = maxBytes == MaxCachedVideoBytes;
+            if (playback)
+                await _playbackDownloadGate.WaitAsync(sharedToken).ConfigureAwait(false);
+
             try
             {
-                var client = _httpClientFactory.CreateClient(SolarApiClient.HttpClientName);
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                if (TrustedMediaOrigin.IsTrusted(url))
-                {
-                    var token = await _tokenStorage.GetAccessTokenAsync(sharedToken).ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(token))
-                    {
-                        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                    }
-                }
-
-                using var response = await client.SendAsync(
-                    request, HttpCompletionOption.ResponseHeadersRead, sharedToken).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength is long advertised && advertised > maxBytes)
-                    return null;
-
-                await using var input = await response.Content.ReadAsStreamAsync(sharedToken).ConfigureAwait(false);
-                await using var output = new FileStream(
-                    tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024,
-                    FileOptions.Asynchronous | FileOptions.SequentialScan);
-                var buffer = new byte[128 * 1024];
-                long total = 0;
-                while (true)
-                {
-                    var read = await input.ReadAsync(buffer.AsMemory(), sharedToken).ConfigureAwait(false);
-                    if (read == 0) break;
-                    total += read;
-                    if (total > maxBytes) return null;
-                    await output.WriteAsync(buffer.AsMemory(0, read), sharedToken).ConfigureAwait(false);
-                }
-
-                await output.FlushAsync(sharedToken).ConfigureAwait(false);
-                output.Close();
-                if (total == 0) return null;
-                File.Move(tempPath, outputPath, overwrite: true);
-                MaintainCache();
-                return outputPath;
+                _mediaSession.EnsureCurrent(scope);
+                if (FindCachedVideo(directory, key) is { } existing) return existing;
+                return await DownloadAsync(url, key, directory, outputPath, scope, maxBytes, sharedToken)
+                    .ConfigureAwait(false);
             }
             finally
             {
-                TryDelete(tempPath);
+                if (playback) _playbackDownloadGate.Release();
             }
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<string?> DownloadAsync(
+        string url,
+        string key,
+        string directory,
+        string outputPath,
+        MediaSession.Scope scope,
+        long maxBytes,
+        CancellationToken cancellationToken)
+    {
+        var client = _httpClientFactory.CreateClient(SolarApiClient.HttpClientName);
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (TrustedMediaOrigin.IsTrusted(url))
+        {
+            var token = await _mediaSession.GetAccessTokenAsync(scope, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(token))
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
+        _mediaSession.EnsureCurrent(scope);
+        using var response = await client.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength is long advertised && advertised > maxBytes)
+            return null;
+
+        _mediaSession.EnsureCurrent(scope);
+        var tempPath = TrackTemporaryFile(outputPath, ".download-");
+        try
+        {
+            await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            var buffer = new byte[128 * 1024];
+            long total = 0;
+            await using (var output = new FileStream(
+                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, buffer.Length,
+                FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                while (true)
+                {
+                    var read = await input.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                    if (read == 0) break;
+                    _mediaSession.EnsureCurrent(scope);
+                    total += read;
+                    if (total > maxBytes) return null;
+                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                }
+
+                await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (total == 0) return null;
+            return await _mediaSession.PublishAsync(scope, () =>
+            {
+                if (FindCachedVideo(directory, key) is { } winner) return winner;
+                File.Move(tempPath, outputPath, overwrite: true);
+                ScheduleMaintenance();
+                return outputPath;
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        finally { DeleteTemporaryFile(tempPath); }
     }
 
     private async Task<string?> RunSharedAsync(
@@ -300,7 +372,7 @@ public sealed class VideoMediaCache
             if (!Directory.Exists(directory)) return null;
             foreach (var path in Directory.EnumerateFiles(directory, key + ".*"))
             {
-                if (path.Contains(".download-", StringComparison.Ordinal)) continue;
+                if (IsTemporaryPath(Path.GetFileName(path))) continue;
                 if (IsUsable(path)) return Touch(path);
             }
         }
@@ -324,19 +396,67 @@ public sealed class VideoMediaCache
         return path;
     }
 
+    private void ScheduleMaintenance()
+    {
+        lock (_maintenanceLock)
+        {
+            _maintenanceRequested = true;
+            if (_maintenanceQueued) return;
+            _maintenanceQueued = true;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                TimeSpan delay;
+                lock (_maintenanceLock)
+                {
+                    if (!_maintenanceRequested)
+                    {
+                        _maintenanceQueued = false;
+                        return;
+                    }
+                    delay = TimeSpan.FromMilliseconds(Math.Max(0, _nextMaintenanceAt - Environment.TickCount64));
+                }
+
+                await Task.Delay(delay).ConfigureAwait(false);
+                lock (_maintenanceLock)
+                {
+                    _maintenanceRequested = false;
+                    _nextMaintenanceAt = Environment.TickCount64 + (long)TimeSpan.FromMinutes(1).TotalMilliseconds;
+                }
+                MaintainCache();
+            }
+        });
+    }
+
     private void MaintainCache()
     {
         try
         {
             var files = new DirectoryInfo(_videoRoot).EnumerateFiles("*", SearchOption.AllDirectories)
-                .Concat(new DirectoryInfo(_thumbnailRoot).EnumerateFiles("*", SearchOption.AllDirectories))
-                .Where(f => !f.Name.Contains(".download-", StringComparison.Ordinal))
-                .OrderByDescending(f => f.LastWriteTimeUtc)
-                .ToList();
-            long retained = 0;
+                .Concat(new DirectoryInfo(_thumbnailRoot).EnumerateFiles("*", SearchOption.AllDirectories));
+            var complete = new List<FileInfo>();
+            var now = DateTime.UtcNow;
             foreach (var file in files)
             {
-                if (DateTime.UtcNow - file.LastWriteTimeUtc > MaxCacheAge || retained + file.Length > MaxCacheBytes)
+                if (IsTemporaryPath(file.Name))
+                {
+                    if (now - file.LastWriteTimeUtc > OrphanedTemporaryFileAge
+                        && !_activeTemporaryFiles.ContainsKey(file.FullName))
+                        TryDelete(file.FullName);
+                }
+                else
+                {
+                    complete.Add(file);
+                }
+            }
+
+            long retained = 0;
+            foreach (var file in complete.OrderByDescending(file => file.LastWriteTimeUtc))
+            {
+                if (now - file.LastWriteTimeUtc > MaxCacheAge || retained + file.Length > MaxCacheBytes)
                     TryDelete(file.FullName);
                 else
                     retained += file.Length;
@@ -348,12 +468,32 @@ public sealed class VideoMediaCache
         }
     }
 
-    private string GetScopedDirectory(string root)
+    private string TrackTemporaryFile(string outputPath, string suffix)
     {
-        var account = _accountSession.ActiveAccountId is { } id && id != Guid.Empty
-            ? id.ToString("N")
-            : "anonymous";
-        var path = Path.Combine(root, account);
+        var path = outputPath + suffix + Guid.NewGuid().ToString("N");
+        _activeTemporaryFiles.TryAdd(path, 0);
+        return path;
+    }
+
+    private void DeleteTemporaryFile(string path)
+    {
+        TryDelete(path);
+        _activeTemporaryFiles.TryRemove(path, out _);
+    }
+
+    private static bool IsTemporaryPath(string path)
+    {
+        const int guidLength = 32;
+        if (path.Length <= guidLength) return false;
+        var suffix = path.AsSpan(0, path.Length - guidLength);
+        return (suffix.EndsWith(".download-", StringComparison.Ordinal)
+                || suffix.EndsWith(".tmp-", StringComparison.Ordinal))
+            && Guid.TryParseExact(path.AsSpan(path.Length - guidLength), "N", out _);
+    }
+
+    private static string GetScopedDirectory(string root, MediaSession.Scope scope)
+    {
+        var path = Path.Combine(root, scope.DirectoryName);
         Directory.CreateDirectory(path);
         return path;
     }

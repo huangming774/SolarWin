@@ -1,11 +1,16 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
 using SolarWin.ViewModels;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace SolarWin.Views;
 
@@ -24,6 +29,7 @@ public sealed partial class PostDetailPage : Page
         _imageLoader = App.Services.GetRequiredService<DysonFileImageLoader>();
         InitializeComponent();
         ViewModel.NavigateToUserProfile += OnNavigateToUserProfile;
+        SizeChanged += OnPageSizeChanged;
         Unloaded += OnUnloaded;
     }
 
@@ -31,7 +37,20 @@ public sealed partial class PostDetailPage : Page
     {
         base.OnNavigatedTo(e);
         ResetThumbnailLoads();
-        if (e.Parameter is PostItemViewModel item)
+        UpdateResponsiveLayout(ActualWidth);
+
+        if (e.Parameter is PostDetailRequest request)
+        {
+            ViewModel.Initialize(request.Item);
+            if (request.FocusReply)
+            {
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    ReplyTextBox.Focus(FocusState.Programmatic);
+                });
+            }
+        }
+        else if (e.Parameter is PostItemViewModel item)
         {
             ViewModel.Initialize(item);
         }
@@ -43,6 +62,62 @@ public sealed partial class PostDetailPage : Page
         // Cancel in-flight API/image work and clear media bindings before the visual tree tears down.
         ViewModel.Cleanup();
         base.OnNavigatedFrom(e);
+    }
+
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs args)
+        => UpdateResponsiveLayout(args.NewSize.Width);
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        if (width <= 0)
+        {
+            return;
+        }
+
+        var compact = width < 640;
+        HeaderContainer.Padding = compact ? new Thickness(12, 10, 12, 6) : new Thickness(20, 12, 20, 8);
+        DetailHeaderStack.Padding = compact ? new Thickness(12, 2, 12, 8) : new Thickness(20, 2, 20, 8);
+    }
+
+    private void CopyPostContent_OnClick(object sender, RoutedEventArgs e)
+    {
+        var text = ViewModel.CopyableText;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(text);
+            Clipboard.SetContent(package);
+            _toast.Success("已复制帖子内容");
+        }
+        catch
+        {
+            _toast.Error("复制失败");
+        }
+    }
+
+    private void ReplyTextBox_OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Enter)
+        {
+            return;
+        }
+
+        var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
+        if (!ctrl.HasFlag(CoreVirtualKeyStates.Down) || !ViewModel.CanReply)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (ViewModel.SendReplyCommand.CanExecute(null))
+        {
+            ViewModel.SendReplyCommand.Execute(null);
+        }
     }
 
     private async void PostImage_OnClick(object sender, RoutedEventArgs e)
@@ -57,6 +132,28 @@ public sealed partial class PostDetailPage : Page
             imageUrl: url,
             title: "图片预览",
             fullResUrl: url,
+            imageLoader: _imageLoader).ConfigureAwait(true);
+    }
+
+    private async void ReplyImage_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: PostItemViewModel reply })
+        {
+            return;
+        }
+
+        var thumb = reply.FirstImageUrl;
+        var full = reply.FullImageUrls.Count > 0 ? reply.FullImageUrls[0] : thumb;
+        if (string.IsNullOrWhiteSpace(full) && string.IsNullOrWhiteSpace(thumb))
+        {
+            return;
+        }
+
+        await ImagePreviewHelper.ShowAsync(
+            XamlRoot,
+            imageUrl: full ?? thumb,
+            title: "图片预览",
+            fullResUrl: full,
             imageLoader: _imageLoader).ConfigureAwait(true);
     }
 
@@ -146,7 +243,7 @@ public sealed partial class PostDetailPage : Page
         ListViewBase sender,
         ContainerContentChangingEventArgs args)
     {
-        // GpuImage owns reply-avatar load / lease release via EffectiveViewport + Unloaded.
+        // FastWin2DImage owns reply-avatar load / lease release via EffectiveViewport + Unloaded.
     }
 
     private void ReplyAuthorAvatar_OnClick(object sender, RoutedEventArgs e)
@@ -185,6 +282,7 @@ public sealed partial class PostDetailPage : Page
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         CancelThumbnailLoads();
+        SizeChanged -= OnPageSizeChanged;
         Unloaded -= OnUnloaded;
         ViewModel.NavigateToUserProfile -= OnNavigateToUserProfile;
         // Safety net if navigated-from was skipped (rare frame edge cases).

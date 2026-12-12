@@ -12,594 +12,934 @@
 
     <Page.Resources>
         <ResourceDictionary>
-            <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Light">
-                    <LinearGradientBrush x:Key="ExploreHeroBrush" StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Offset="0" Color="#E8F3FF" />
-                        <GradientStop Offset="0.52" Color="#F0ECFF" />
-                        <GradientStop Offset="1" Color="#FFF0F5" />
-                    </LinearGradientBrush>
-                    <SolidColorBrush x:Key="ExploreSoftAccentBrush" Color="#E0EAFF" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Dark">
-                    <LinearGradientBrush x:Key="ExploreHeroBrush" StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Offset="0" Color="#203249" />
-                        <GradientStop Offset="0.52" Color="#302B48" />
-                        <GradientStop Offset="1" Color="#432B3B" />
-                    </LinearGradientBrush>
-                    <SolidColorBrush x:Key="ExploreSoftAccentBrush" Color="#2A3A55" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Default">
-                    <LinearGradientBrush x:Key="ExploreHeroBrush" StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Offset="0" Color="#203249" />
-                        <GradientStop Offset="0.52" Color="#302B48" />
-                        <GradientStop Offset="1" Color="#432B3B" />
-                    </LinearGradientBrush>
-                    <SolidColorBrush x:Key="ExploreSoftAccentBrush" Color="#2A3A55" />
-                </ResourceDictionary>
-            </ResourceDictionary.ThemeDictionaries>
             <Style x:Key="ExploreCardStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="16" />
-                <Setter Property="Padding" Value="18" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Padding" Value="18,16" />
             </Style>
-            <Style x:Key="ExplorePrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
-                <Setter Property="MinHeight" Value="38" />
-                <Setter Property="Padding" Value="16,8" />
+            <Style x:Key="ExploreItemButtonStyle" TargetType="Button">
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Padding" Value="12,10" />
                 <Setter Property="CornerRadius" Value="10" />
-            </Style>
-            <Style TargetType="Button">
-                <Setter Property="MinHeight" Value="36" />
-                <Setter Property="Padding" Value="14,7" />
-                <Setter Property="CornerRadius" Value="10" />
-            </Style>
-            <Style TargetType="TextBox">
-                <Setter Property="MinHeight" Value="38" />
-                <Setter Property="CornerRadius" Value="10" />
-            </Style>
-            <Style TargetType="ComboBox">
-                <Setter Property="MinHeight" Value="38" />
-                <Setter Property="CornerRadius" Value="10" />
-            </Style>
-            <Style TargetType="ListView">
-                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="Background" Value="{ThemeResource LayerFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="14" />
-                <Setter Property="Padding" Value="4" />
             </Style>
-            <Style TargetType="ListViewItem">
+            <Style x:Key="ExploreSubtleRowButtonStyle" TargetType="Button">
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                <Setter Property="CornerRadius" Value="10" />
-                <Setter Property="Margin" Value="0,2" />
+                <Setter Property="Padding" Value="10,8" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
             </Style>
-            <Style TargetType="GridViewItem">
-                <Setter Property="CornerRadius" Value="12" />
-                <Setter Property="Margin" Value="2" />
+            <Style x:Key="ExploreCompactButtonStyle" TargetType="Button">
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="12,5" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+            <Style x:Key="ExplorePrimaryCompactButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="14,5" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+            <Style x:Key="ExploreSectionTitleStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="16" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="ExploreSectionIconStyle" TargetType="FontIcon">
+                <Setter Property="FontSize" Value="16" />
+                <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="ExploreSecondaryTextStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Style>
+            <Style x:Key="ExploreEmptyStateTextStyle" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="TextAlignment" Value="Center" />
+                <Setter Property="TextWrapping" Value="WrapWholeWords" />
+            </Style>
+            <Style x:Key="ExploreBadgeBorderStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Padding" Value="8,2" />
+                <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
         </ResourceDictionary>
     </Page.Resources>
 
-    <Grid MaxWidth="1320" Padding="24,18,24,16" HorizontalAlignment="Stretch" RowSpacing="12">
+    <Grid x:Name="LayoutRoot">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border Padding="20" Background="{ThemeResource ExploreHeroBrush}" CornerRadius="20">
-            <Grid ColumnSpacing="16">
+        <!-- Header & category navigation bar -->
+        <Grid
+            x:Name="HeaderContainer"
+            MaxWidth="1060"
+            Padding="24,16,24,10"
+            HorizontalAlignment="Stretch"
+            RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Border Width="52" Height="52" VerticalAlignment="Center" Background="{ThemeResource ExploreSoftAccentBrush}" CornerRadius="16">
-                    <FontIcon HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="23" Glyph="&#xE8B1;" />
-                </Border>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                    <TextBlock FontSize="25" FontWeight="SemiBold" Text="探索 Sphere" />
-                    <TextBlock Opacity="0.68" Text="发现创作者、精选内容、标签与贴纸，让每次浏览都有新鲜感。" TextWrapping="Wrap" />
-                    <TextBlock Opacity="0.52" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ViewModel.StatusText, Mode=OneWay}" />
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        AutomationProperties.HeadingLevel="Level1"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        Text="探索" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Style="{StaticResource ExploreSecondaryTextStyle}"
+                        Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.StatusVisibility, Mode=OneWay}" />
+                    <ProgressRing
+                        Width="16"
+                        Height="16"
+                        VerticalAlignment="Center"
+                        IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
                 </StackPanel>
-                <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="10">
-                    <ProgressRing Width="24" Height="24" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
-                    <Button Command="{x:Bind ViewModel.LoadCommand}" Content="刷新探索" Style="{StaticResource ExplorePrimaryButtonStyle}" />
-                </StackPanel>
+
+                <Button
+                    Grid.Column="1"
+                    Width="36"
+                    Height="36"
+                    Padding="0"
+                    AutomationProperties.Name="刷新探索"
+                    Command="{x:Bind ViewModel.LoadCommand}"
+                    CornerRadius="8"
+                    IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}"
+                    ToolTipService.ToolTip="刷新探索内容">
+                    <FontIcon FontSize="15" Glyph="&#xE72C;" />
+                </Button>
             </Grid>
-        </Border>
 
-        <StackPanel Grid.Row="1" Spacing="2">
-            <TextBlock Foreground="{ThemeResource SystemFillColorCriticalBrush}" Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" TextWrapping="Wrap" />
-            <TextBlock Opacity="0.65" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ViewModel.InfoMessage, Mode=OneWay}" TextWrapping="Wrap" />
-        </StackPanel>
+            <Border
+                Grid.Row="1"
+                Padding="6,3"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="12">
+                <SelectorBar
+                    x:Name="ExploreSelectorBar"
+                    AutomationProperties.Name="探索分类"
+                    SelectionChanged="ExploreSelectorBar_OnSelectionChanged">
+                    <SelectorBarItem x:Name="DiscoverTab" Text="发现精选" Tag="0" />
+                    <SelectorBarItem x:Name="PublishersTab" Text="发布者" Tag="1" />
+                    <SelectorBarItem x:Name="StickersTab" Text="贴纸" Tag="2" />
+                    <SelectorBarItem x:Name="LibraryTab" Text="收藏与订阅" Tag="3" />
+                    <SelectorBarItem x:Name="SupportTab" Text="打赏与赞助" Tag="4" />
+                </SelectorBar>
+            </Border>
 
-        <Pivot Grid.Row="2">
-            <!-- Publishers -->
-            <PivotItem Header="发布者">
-                <ScrollViewer Padding="0,8,0,0">
-                    <StackPanel Spacing="12">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBox Width="140" PlaceholderText="name" Text="{x:Bind ViewModel.NewPublisherName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                            <TextBox Width="140" PlaceholderText="显示名" Text="{x:Bind ViewModel.NewPublisherNick, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                            <Button Command="{x:Bind ViewModel.CreatePublisherCommand}" Content="创建个人发布者" Style="{StaticResource AccentButtonStyle}" />
+            <InfoBar
+                Grid.Row="2"
+                CloseButtonClick="ErrorInfoBar_OnCloseButtonClick"
+                IsClosable="True"
+                IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}"
+                Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                Severity="Warning"
+                Title="加载提示"
+                Visibility="{x:Bind ViewModel.ErrorVisibility, Mode=OneWay}" />
+        </Grid>
+
+        <!-- Content panels -->
+        <Grid Grid.Row="1">
+            <!-- 0: Discover (Featured + Tags + Categories) -->
+            <ScrollViewer
+                x:Name="DiscoverPanel"
+                HorizontalContentAlignment="Stretch"
+                HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto">
+                <Grid HorizontalAlignment="Stretch">
+                    <StackPanel
+                        x:Name="DiscoverContent"
+                        MaxWidth="1060"
+                        Padding="24,4,24,32"
+                        HorizontalAlignment="Stretch"
+                        Spacing="16">
+
+                    <!-- Featured posts -->
+                    <Border Style="{StaticResource ExploreCardStyle}">
+                        <StackPanel Spacing="14">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE734;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="精选内容" />
+                                <Border Style="{StaticResource ExploreBadgeBorderStyle}" Visibility="{x:Bind ViewModel.FeaturedVisibility, Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind ViewModel.FeaturedCountText, Mode=OneWay}" />
+                                </Border>
+                            </StackPanel>
+
+                            <ItemsRepeater
+                                ItemsSource="{x:Bind ViewModel.Featured, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.FeaturedVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PostItemViewModel">
+                                        <Button
+                                            Click="PostCard_OnClick"
+                                            Style="{StaticResource ExploreItemButtonStyle}"
+                                            Tag="{x:Bind}">
+                                            <StackPanel Spacing="6">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid Width="34" Height="34">
+                                                        <PersonPicture Width="34" Height="34" Initials="{x:Bind Initials}" />
+                                                        <controls:FastWin2DImage
+                                                            Width="34"
+                                                            Height="34"
+                                                            CornerRadius="17"
+                                                            DecodeWidth="80"
+                                                            ShowPlaceholder="False"
+                                                            Source="{x:Bind AvatarUrl}"
+                                                            Stretch="UniformToFill" />
+                                                    </Grid>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind AuthorName}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind TimeText}" />
+                                                    </StackPanel>
+                                                    <Border
+                                                        Grid.Column="2"
+                                                        Style="{StaticResource ExploreBadgeBorderStyle}"
+                                                        Visibility="{x:Bind MediaBadgeVisibility}">
+                                                        <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind MediaBadgeText}" />
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock
+                                                    FontSize="15"
+                                                    FontWeight="SemiBold"
+                                                    MaxLines="2"
+                                                    Text="{x:Bind Title}"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    TextWrapping="WrapWholeWords"
+                                                    Visibility="{x:Bind TitleVisibility}" />
+                                                <TextBlock
+                                                    MaxLines="3"
+                                                    Opacity="0.86"
+                                                    Text="{x:Bind ContentText}"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    TextWrapping="WrapWholeWords"
+                                                    Visibility="{x:Bind ContentVisibility}" />
+                                                <Grid>
+                                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind StatsText, Mode=OneWay}" />
+                                                    <FontIcon
+                                                        HorizontalAlignment="Right"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                        Glyph="&#xE76C;" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
+                            <StackPanel
+                                Padding="12,18"
+                                Spacing="6"
+                                Visibility="{x:Bind ViewModel.FeaturedEmptyVisibility, Mode=OneWay}">
+                                <FontIcon
+                                    HorizontalAlignment="Center"
+                                    FontSize="22"
+                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                    Glyph="&#xE734;" />
+                                <TextBlock Style="{StaticResource ExploreEmptyStateTextStyle}" Text="暂时还没有精选帖子" />
+                            </StackPanel>
                         </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBox Width="220" PlaceholderText="搜索发布者" Text="{x:Bind ViewModel.PublisherSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                            <Button Command="{x:Bind ViewModel.SearchPublishersCommand}" Content="搜索" />
-                        </StackPanel>
+                    </Border>
 
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="我的发布者" />
-                        <ListView MaxHeight="200" ItemsSource="{x:Bind ViewModel.MyPublishers, Mode=OneWay}" SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                            <TextBlock Opacity="0.7" Text="{x:Bind Subtitle}" />
-                                            <TextBlock Opacity="0.5" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Meta}" />
-                                        </StackPanel>
-                                        <Button Grid.Column="1" Content="管理"
-                                                Command="{Binding ElementName=RootPage, Path=ViewModel.OpenPublisherCommand}"
-                                                CommandParameter="{x:Bind}"
-                                                Style="{StaticResource AccentButtonStyle}" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
+                    <!-- Tags & Categories -->
+                    <Grid x:Name="TagsCategoriesGrid" ColumnSpacing="16" RowSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="TagsCol" Width="*" />
+                            <ColumnDefinition x:Name="CategoriesCol" Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="搜索结果" />
-                        <ListView MaxHeight="180" ItemsSource="{x:Bind ViewModel.SearchPublishers, Mode=OneWay}" SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                            <TextBlock Opacity="0.7" Text="{x:Bind Subtitle}" />
-                                        </StackPanel>
-                                        <Button Grid.Column="1" Content="打开"
-                                                Command="{Binding ElementName=RootPage, Path=ViewModel.OpenPublisherCommand}"
-                                                CommandParameter="{x:Bind}" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="邀请" />
-                        <ListView MaxHeight="140" ItemsSource="{x:Bind ViewModel.PublisherInvites, Mode=OneWay}" SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                            <Button Content="接受" Command="{Binding ElementName=RootPage, Path=ViewModel.AcceptPublisherInviteCommand}" CommandParameter="{x:Bind}" />
-                                            <Button Content="拒绝" Command="{Binding ElementName=RootPage, Path=ViewModel.DeclinePublisherInviteCommand}" CommandParameter="{x:Bind}" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                    </StackPanel>
-                </ScrollViewer>
-            </PivotItem>
-
-            <!-- Subscriptions -->
-            <PivotItem Header="订阅">
-                <ScrollViewer Padding="0,8,0,0">
-                    <StackPanel Spacing="12">
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="发布者订阅" />
-                        <ListView MaxHeight="280" ItemsSource="{x:Bind ViewModel.PublisherSubscriptions, Mode=OneWay}" SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                            <TextBlock Opacity="0.7" Text="{x:Bind Subtitle}" />
-                                            <TextBlock Opacity="0.5" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Meta}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                            <Button Content="打开" Command="{Binding ElementName=RootPage, Path=ViewModel.OpenPublisherCommand}" CommandParameter="{x:Bind}" />
-                                            <Button Content="退订" Command="{Binding ElementName=RootPage, Path=ViewModel.UnsubscribePublisherCommand}" CommandParameter="{x:Bind}" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="帖子订阅" />
-                        <ListView MaxHeight="200" ItemsSource="{x:Bind ViewModel.PostSubscriptions, Mode=OneWay}" SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <StackPanel Padding="4,8">
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                        <TextBlock Opacity="0.6" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Meta}" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                    </StackPanel>
-                </ScrollViewer>
-            </PivotItem>
-
-            <!-- Bookmarks -->
-            <PivotItem Header="书签">
-                <ListView Padding="0,8,0,0" ItemsSource="{x:Bind ViewModel.Bookmarks, Mode=OneWay}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="Bookmark_OnItemClick">
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="vm:PostItemViewModel">
-                            <Grid Padding="4,10" ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="2">
-                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind AuthorName}" />
-                                    <TextBlock Opacity="0.85" Text="{x:Bind ContentText}" TextWrapping="WrapWholeWords" MaxLines="3" />
+                        <!-- Tags card -->
+                        <Border x:Name="TagsCard" Style="{StaticResource ExploreCardStyle}">
+                            <StackPanel Spacing="12">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8EC;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                    <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="热门标签" />
+                                    <Border Style="{StaticResource ExploreBadgeBorderStyle}" Visibility="{x:Bind ViewModel.TagsVisibility, Mode=OneWay}">
+                                        <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind ViewModel.TagsCountText, Mode=OneWay}" />
+                                    </Border>
                                 </StackPanel>
-                                <Button Grid.Column="1" Content="取消书签"
-                                        Command="{Binding ElementName=RootPage, Path=ViewModel.UnbookmarkPostCommand}"
-                                        CommandParameter="{x:Bind}" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-            </PivotItem>
 
-            <!-- Drafts / Featured -->
-            <PivotItem Header="草稿/精选">
-                <ScrollViewer Padding="0,8,0,0">
-                    <StackPanel Spacing="12">
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="草稿" />
-                        <ListView MaxHeight="240" ItemsSource="{x:Bind ViewModel.Drafts, Mode=OneWay}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="Draft_OnItemClick">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:PostItemViewModel">
-                                    <StackPanel Padding="4,8" Spacing="2">
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind AuthorName}" />
-                                        <TextBlock Opacity="0.85" Text="{x:Bind ContentText}" TextWrapping="Wrap" MaxLines="3" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="精选" />
-                        <ListView MaxHeight="240" ItemsSource="{x:Bind ViewModel.Featured, Mode=OneWay}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="Featured_OnItemClick">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:PostItemViewModel">
-                                    <StackPanel Padding="4,8" Spacing="2">
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind AuthorName}" />
-                                        <TextBlock Opacity="0.85" Text="{x:Bind ContentText}" TextWrapping="Wrap" MaxLines="3" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                    </StackPanel>
-                </ScrollViewer>
-            </PivotItem>
-
-            <!-- Tags / Categories / Collections -->
-            <PivotItem Header="标签/分类">
-                <ScrollViewer Padding="0,8,0,0">
-                    <StackPanel Spacing="12">
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="标签" />
-                        <ListView MaxHeight="200" ItemsSource="{x:Bind ViewModel.Tags, Mode=OneWay}" SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                            <TextBlock Opacity="0.6" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Meta}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                            <Button Content="看帖" Command="{Binding ElementName=RootPage, Path=ViewModel.OpenTagFeedCommand}" CommandParameter="{x:Bind}" Style="{StaticResource AccentButtonStyle}" />
-                                            <Button Content="订阅" Command="{Binding ElementName=RootPage, Path=ViewModel.SubscribeTagCommand}" CommandParameter="{x:Bind}" />
-                                            <Button Content="退订" Command="{Binding ElementName=RootPage, Path=ViewModel.UnsubscribeTagCommand}" CommandParameter="{x:Bind}" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="分类" />
-                        <ListView MaxHeight="180" ItemsSource="{x:Bind ViewModel.Categories, Mode=OneWay}" SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                            <Button Content="看帖" Command="{Binding ElementName=RootPage, Path=ViewModel.OpenCategoryFeedCommand}" CommandParameter="{x:Bind}" Style="{StaticResource AccentButtonStyle}" />
-                                            <Button Content="订阅" Command="{Binding ElementName=RootPage, Path=ViewModel.SubscribeCategoryCommand}" CommandParameter="{x:Bind}" />
-                                            <Button Content="退订" Command="{Binding ElementName=RootPage, Path=ViewModel.UnsubscribeCategoryCommand}" CommandParameter="{x:Bind}" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="合集" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBox Width="200" PlaceholderText="发布者 name" Text="{x:Bind ViewModel.CollectionPublisherName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                            <Button Command="{x:Bind ViewModel.LoadCollectionsCommand}" Content="加载合集" />
-                        </StackPanel>
-                        <ListView MaxHeight="180" ItemsSource="{x:Bind ViewModel.Collections, Mode=OneWay}" SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                            <TextBlock Opacity="0.7" Text="{x:Bind Meta}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                            <Button Content="看帖"
-                                                    Command="{Binding ElementName=RootPage, Path=ViewModel.OpenCollectionFeedCommand}"
-                                                    CommandParameter="{x:Bind}"
-                                                    Style="{StaticResource AccentButtonStyle}" />
-                                            <Button Content="订阅合集"
-                                                    Command="{Binding ElementName=RootPage, Path=ViewModel.SubscribeCollectionCommand}"
-                                                    CommandParameter="{x:Bind}" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                    </StackPanel>
-                </ScrollViewer>
-            </PivotItem>
-
-            <!-- Stickers -->
-            <PivotItem Header="贴纸">
-                <ScrollViewer Padding="0,8,0,0">
-                    <StackPanel Spacing="12">
-                        <TextBlock
-                            Opacity="0.75"
-                            Text="点选贴纸包可加载内容图片；封面与贴纸经 DysonFS 鉴权加载。"
-                            TextWrapping="WrapWholeWords" />
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="我的贴纸包" />
-                        <GridView
-                            MaxHeight="200"
-                            IsItemClickEnabled="True"
-                            ItemClick="MyStickerPack_OnItemClick"
-                            ItemsSource="{x:Bind ViewModel.StickerPacks, Mode=OneWay}"
-                            SelectionMode="None">
-                            <GridView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:StickerPackItemViewModel">
-                                    <Border
-                                        Width="100"
-                                        Margin="4"
-                                        Padding="6"
-                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="10">
-                                        <StackPanel Spacing="4">
-                                            <Grid Height="72" Width="88">
-                                                <Border
-                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                    CornerRadius="8" />
-                                                <ProgressRing
-                                                    Width="24"
-                                                    Height="24"
-                                                    HorizontalAlignment="Center"
-                                                    VerticalAlignment="Center"
-                                                    IsActive="{Binding IsLoading, ElementName=PackIconImg, Mode=OneWay}" />
-                                                <controls:FastWin2DImage
-                                                    x:Name="PackIconImg"
-                                                    Height="72"
-                                                    CornerRadius="8"
-                                                    DecodeWidth="256"
-                                                    EnableFadeIn="True"
-                                                    ShowPlaceholder="False"
-                                                    Source="{x:Bind IconFileId}"
-                                                    Stretch="Uniform" />
+                                <ItemsRepeater
+                                    ItemsSource="{x:Bind ViewModel.Tags, Mode=OneWay}"
+                                    Visibility="{x:Bind ViewModel.TagsVisibility, Mode=OneWay}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="4" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button
+                                                    Click="OpenTagFeed_OnClick"
+                                                    Style="{StaticResource ExploreSubtleRowButtonStyle}"
+                                                    Tag="{x:Bind}"
+                                                    ToolTipService.ToolTip="浏览该标签下的帖子">
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
+                                                            <Run Text="#" />
+                                                            <Run Text="{x:Bind Title}" />
+                                                        </TextBlock>
+                                                        <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
+                                                    <Button
+                                                        Click="SubscribeTag_OnClick"
+                                                        Content="订阅"
+                                                        Style="{StaticResource ExploreCompactButtonStyle}"
+                                                        Tag="{x:Bind}" />
+                                                    <Button
+                                                        Width="32"
+                                                        Height="32"
+                                                        Padding="0"
+                                                        CornerRadius="8"
+                                                        ToolTipService.ToolTip="更多操作">
+                                                        <FontIcon FontSize="13" Glyph="&#xE712;" />
+                                                        <Button.Flyout>
+                                                            <MenuFlyout>
+                                                                <MenuFlyoutItem Click="OpenTagFeed_OnClick" Tag="{x:Bind}" Text="浏览帖子" />
+                                                                <MenuFlyoutItem Click="UnsubscribeTag_OnClick" Tag="{x:Bind}" Text="取消订阅" />
+                                                            </MenuFlyout>
+                                                        </Button.Flyout>
+                                                    </Button>
+                                                </StackPanel>
                                             </Grid>
-                                            <TextBlock
-                                                FontSize="12"
-                                                FontWeight="SemiBold"
-                                                Text="{x:Bind Title}"
-                                                TextTrimming="CharacterEllipsis"
-                                                MaxLines="2"
-                                                TextWrapping="WrapWholeWords" />
-                                            <TextBlock
-                                                FontSize="11"
-                                                Opacity="0.65"
-                                                Text="{x:Bind Subtitle}"
-                                                TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </GridView.ItemTemplate>
-                        </GridView>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
 
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBox
-                                Width="220"
-                                PlaceholderText="搜索贴纸包 / 贴纸"
+                                <TextBlock
+                                    Padding="0,12"
+                                    Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                    Text="暂无可用标签"
+                                    Visibility="{x:Bind ViewModel.TagsEmptyVisibility, Mode=OneWay}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Categories card -->
+                        <Border x:Name="CategoriesCard" Grid.Column="1" Style="{StaticResource ExploreCardStyle}">
+                            <StackPanel Spacing="12">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8F1;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                    <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="内容分类" />
+                                    <Border Style="{StaticResource ExploreBadgeBorderStyle}" Visibility="{x:Bind ViewModel.CategoriesVisibility, Mode=OneWay}">
+                                        <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind ViewModel.CategoriesCountText, Mode=OneWay}" />
+                                    </Border>
+                                </StackPanel>
+
+                                <ItemsRepeater
+                                    ItemsSource="{x:Bind ViewModel.Categories, Mode=OneWay}"
+                                    Visibility="{x:Bind ViewModel.CategoriesVisibility, Mode=OneWay}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="4" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button
+                                                    Click="OpenCategoryFeed_OnClick"
+                                                    Style="{StaticResource ExploreSubtleRowButtonStyle}"
+                                                    Tag="{x:Bind}"
+                                                    ToolTipService.ToolTip="浏览该分类下的帖子">
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
+                                                    <Button
+                                                        Click="SubscribeCategory_OnClick"
+                                                        Content="订阅"
+                                                        Style="{StaticResource ExploreCompactButtonStyle}"
+                                                        Tag="{x:Bind}" />
+                                                    <Button
+                                                        Width="32"
+                                                        Height="32"
+                                                        Padding="0"
+                                                        CornerRadius="8"
+                                                        ToolTipService.ToolTip="更多操作">
+                                                        <FontIcon FontSize="13" Glyph="&#xE712;" />
+                                                        <Button.Flyout>
+                                                            <MenuFlyout>
+                                                                <MenuFlyoutItem Click="OpenCategoryFeed_OnClick" Tag="{x:Bind}" Text="浏览帖子" />
+                                                                <MenuFlyoutItem Click="UnsubscribeCategory_OnClick" Tag="{x:Bind}" Text="取消订阅" />
+                                                            </MenuFlyout>
+                                                        </Button.Flyout>
+                                                    </Button>
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+
+                                <TextBlock
+                                    Padding="0,12"
+                                    Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                    Text="暂无可用分类"
+                                    Visibility="{x:Bind ViewModel.CategoriesEmptyVisibility, Mode=OneWay}" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+
+            <!-- 1: Publishers & Collections -->
+            <ScrollViewer
+                x:Name="PublishersPanel"
+                HorizontalContentAlignment="Stretch"
+                HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto"
+                Visibility="Collapsed">
+                <Grid HorizontalAlignment="Stretch">
+                    <StackPanel
+                        x:Name="PublishersContent"
+                        MaxWidth="1060"
+                        Padding="24,4,24,32"
+                        HorizontalAlignment="Stretch"
+                        Spacing="16">
+
+                    <!-- Search publishers -->
+                    <Border Style="{StaticResource ExploreCardStyle}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE721;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="搜索发布者" />
+                                <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsSearchingPublishers, Mode=OneWay}" />
+                            </StackPanel>
+
+                            <AutoSuggestBox
+                                x:Name="PublisherSearchBox"
+                                HorizontalAlignment="Stretch"
+                                PlaceholderText="输入发布者名称或标识，按回车搜索…"
+                                QueryIcon="Find"
+                                QuerySubmitted="PublisherSearchBox_OnQuerySubmitted"
+                                Text="{x:Bind ViewModel.PublisherSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                TextChanged="PublisherSearchBox_OnTextChanged" />
+
+                            <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.SearchPublishersSectionVisibility, Mode=OneWay}">
+                                <ItemsRepeater
+                                    ItemsSource="{x:Bind ViewModel.SearchPublishers, Mode=OneWay}"
+                                    Visibility="{x:Bind ViewModel.SearchPublishersVisibility, Mode=OneWay}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="6" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Border
+                                                Padding="12,10"
+                                                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="10">
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <PersonPicture Width="36" Height="36" Initials="{x:Bind Initials}" />
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" />
+                                                        <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" />
+                                                    </StackPanel>
+                                                    <Button
+                                                        Grid.Column="2"
+                                                        VerticalAlignment="Center"
+                                                        Click="OpenPublisher_OnClick"
+                                                        Content="打开主页"
+                                                        Style="{StaticResource ExploreCompactButtonStyle}"
+                                                        Tag="{x:Bind}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+
+                                <TextBlock
+                                    Padding="0,8"
+                                    Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                    Text="未找到匹配的发布者"
+                                    Visibility="{x:Bind ViewModel.SearchPublishersEmptyVisibility, Mode=OneWay}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Pending invites (only visible when invites exist) -->
+                    <Border
+                        Style="{StaticResource ExploreCardStyle}"
+                        Visibility="{x:Bind ViewModel.PublisherInvitesSectionVisibility, Mode=OneWay}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE715;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="待处理的发布者邀请" />
+                            </StackPanel>
+                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.PublisherInvites, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                        <Border
+                                            Padding="12,10"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
+                                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6">
+                                                    <Button
+                                                        Click="AcceptInvite_OnClick"
+                                                        Content="接受"
+                                                        Style="{StaticResource ExplorePrimaryCompactButtonStyle}"
+                                                        Tag="{x:Bind}" />
+                                                    <Button
+                                                        Click="DeclineInvite_OnClick"
+                                                        Content="拒绝"
+                                                        Style="{StaticResource ExploreCompactButtonStyle}"
+                                                        Tag="{x:Bind}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- My publishers + collapsible create form -->
+                    <Border Style="{StaticResource ExploreCardStyle}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE716;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="我的发布者" />
+                                <Border Style="{StaticResource ExploreBadgeBorderStyle}" Visibility="{x:Bind ViewModel.MyPublishersVisibility, Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind ViewModel.MyPublishersCountText, Mode=OneWay}" />
+                                </Border>
+                            </StackPanel>
+
+                            <ItemsRepeater
+                                ItemsSource="{x:Bind ViewModel.MyPublishers, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.MyPublishersVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                        <Border
+                                            Padding="12,10"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <PersonPicture Width="36" Height="36" Initials="{x:Bind Initials}" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" />
+                                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" />
+                                                </StackPanel>
+                                                <Button
+                                                    Grid.Column="2"
+                                                    VerticalAlignment="Center"
+                                                    Click="OpenPublisher_OnClick"
+                                                    Content="管理"
+                                                    Style="{StaticResource ExplorePrimaryCompactButtonStyle}"
+                                                    Tag="{x:Bind}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
+                            <TextBlock
+                                Padding="0,8"
+                                Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                Text="你还没有创建或加入任何发布者"
+                                Visibility="{x:Bind ViewModel.MyPublishersEmptyVisibility, Mode=OneWay}" />
+
+                            <Expander
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Header="创建新的个人发布者">
+                                <Grid x:Name="CreatePublisherGrid" ColumnSpacing="10" RowSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition x:Name="CreatePubCol0" Width="*" />
+                                        <ColumnDefinition x:Name="CreatePubCol1" Width="*" />
+                                        <ColumnDefinition x:Name="CreatePubCol2" Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBox
+                                        x:Name="NewPublisherNameBox"
+                                        Header="发布者标识"
+                                        PlaceholderText="如 my_blog（仅英文/数字/下划线）"
+                                        Text="{x:Bind ViewModel.NewPublisherName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBox
+                                        x:Name="NewPublisherNickBox"
+                                        Grid.Column="1"
+                                        Header="显示名称"
+                                        PlaceholderText="留空则默认使用标识"
+                                        Text="{x:Bind ViewModel.NewPublisherNick, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Button
+                                        x:Name="CreatePublisherBtn"
+                                        Grid.Column="2"
+                                        VerticalAlignment="Bottom"
+                                        Command="{x:Bind ViewModel.CreatePublisherCommand}"
+                                        Content="创建"
+                                        Style="{StaticResource ExplorePrimaryCompactButtonStyle}" />
+                                </Grid>
+                            </Expander>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Publisher collections -->
+                    <Border Style="{StaticResource ExploreCardStyle}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8F4;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="浏览发布者合集" />
+                                <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsLoadingCollections, Mode=OneWay}" />
+                            </StackPanel>
+
+                            <AutoSuggestBox
+                                x:Name="CollectionPublisherBox"
+                                HorizontalAlignment="Stretch"
+                                PlaceholderText="输入发布者标识，按回车查看合集…"
+                                QueryIcon="Find"
+                                QuerySubmitted="CollectionPublisherBox_OnQuerySubmitted"
+                                Text="{x:Bind ViewModel.CollectionPublisherName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                            <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.CollectionsSectionVisibility, Mode=OneWay}">
+                                <ItemsRepeater
+                                    ItemsSource="{x:Bind ViewModel.Collections, Mode=OneWay}"
+                                    Visibility="{x:Bind ViewModel.CollectionsVisibility, Mode=OneWay}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="6" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Border
+                                                Padding="12,10"
+                                                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="10">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" />
+                                                        <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6">
+                                                        <Button
+                                                            Click="OpenCollectionFeed_OnClick"
+                                                            Content="看帖"
+                                                            Style="{StaticResource ExplorePrimaryCompactButtonStyle}"
+                                                            Tag="{x:Bind}" />
+                                                        <Button
+                                                            Click="SubscribeCollection_OnClick"
+                                                            Content="订阅"
+                                                            Style="{StaticResource ExploreCompactButtonStyle}"
+                                                            Tag="{x:Bind}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+
+                                <TextBlock
+                                    Padding="0,8"
+                                    Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                    Text="该发布者暂无公开合集"
+                                    Visibility="{x:Bind ViewModel.CollectionsEmptyVisibility, Mode=OneWay}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+
+            <!-- 2: Stickers -->
+            <ScrollViewer
+                x:Name="StickersPanel"
+                HorizontalContentAlignment="Stretch"
+                HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto"
+                Visibility="Collapsed">
+                <Grid HorizontalAlignment="Stretch">
+                    <StackPanel
+                        x:Name="StickersContent"
+                        MaxWidth="1060"
+                        Padding="24,4,24,32"
+                        HorizontalAlignment="Stretch"
+                        Spacing="16">
+
+                    <!-- Search stickers -->
+                    <Border Style="{StaticResource ExploreCardStyle}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE76E;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="贴纸广场" />
+                                <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsSearchingStickers, Mode=OneWay}" />
+                            </StackPanel>
+                            <TextBlock
+                                Style="{StaticResource ExploreSecondaryTextStyle}"
+                                Text="搜索贴纸包或单个贴纸；点击任意贴纸包可预览全部内容，并一键添加到我的贴纸包。"
+                                TextWrapping="WrapWholeWords" />
+
+                            <AutoSuggestBox
+                                x:Name="StickerSearchBox"
+                                HorizontalAlignment="Stretch"
+                                PlaceholderText="搜索贴纸包或贴纸关键词，按回车搜索…"
+                                QueryIcon="Find"
+                                QuerySubmitted="StickerSearchBox_OnQuerySubmitted"
                                 Text="{x:Bind ViewModel.StickerSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                            <Button Command="{x:Bind ViewModel.SearchStickersCommand}" Content="搜索" />
+
+                            <!-- Search results -->
+                            <StackPanel Spacing="14" Visibility="{x:Bind ViewModel.StickerSearchResultsVisibility, Mode=OneWay}">
+                                <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.StickerSearchVisibility, Mode=OneWay}">
+                                    <TextBlock FontWeight="SemiBold" Text="匹配的贴纸包" />
+                                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.StickerSearch, Mode=OneWay}">
+                                        <ItemsRepeater.Layout>
+                                            <UniformGridLayout MinColumnSpacing="10" MinItemWidth="136" MinRowSpacing="10" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:StickerPackItemViewModel">
+                                                <Border
+                                                    Padding="10"
+                                                    Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="10">
+                                                    <StackPanel Spacing="8">
+                                                        <Button
+                                                            Padding="0"
+                                                            HorizontalAlignment="Stretch"
+                                                            Background="Transparent"
+                                                            BorderThickness="0"
+                                                            Click="OpenStickerPack_OnClick"
+                                                            Tag="{x:Bind}"
+                                                            ToolTipService.ToolTip="点击预览贴纸包内容">
+                                                            <StackPanel Spacing="6">
+                                                                <Grid Height="76">
+                                                                    <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="8" />
+                                                                    <ProgressRing
+                                                                        Width="20"
+                                                                        Height="20"
+                                                                        HorizontalAlignment="Center"
+                                                                        VerticalAlignment="Center"
+                                                                        IsActive="{Binding IsLoading, ElementName=SearchPackIconImg, Mode=OneWay}" />
+                                                                    <controls:FastWin2DImage
+                                                                        x:Name="SearchPackIconImg"
+                                                                        Height="76"
+                                                                        CornerRadius="8"
+                                                                        DecodeWidth="200"
+                                                                        EnableFadeIn="True"
+                                                                        ShowPlaceholder="False"
+                                                                        Source="{x:Bind IconFileId}"
+                                                                        Stretch="Uniform" />
+                                                                </Grid>
+                                                                <TextBlock
+                                                                    FontSize="12"
+                                                                    FontWeight="SemiBold"
+                                                                    MaxLines="1"
+                                                                    Text="{x:Bind Title}"
+                                                                    TextAlignment="Center"
+                                                                    TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                        </Button>
+                                                        <Button
+                                                            HorizontalAlignment="Stretch"
+                                                            Click="OwnStickerPack_OnClick"
+                                                            Content="添加"
+                                                            Style="{StaticResource ExplorePrimaryCompactButtonStyle}"
+                                                            Tag="{x:Bind}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </StackPanel>
+
+                                <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.StickerSearchHitsVisibility, Mode=OneWay}">
+                                    <TextBlock FontWeight="SemiBold" Text="匹配的贴纸" />
+                                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.StickerSearchHits, Mode=OneWay}">
+                                        <ItemsRepeater.Layout>
+                                            <UniformGridLayout MinColumnSpacing="8" MinItemWidth="96" MinRowSpacing="8" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:StickerItemViewModel">
+                                                <Button
+                                                    Padding="8"
+                                                    HorizontalAlignment="Stretch"
+                                                    HorizontalContentAlignment="Stretch"
+                                                    Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    Click="OpenStickerHit_OnClick"
+                                                    CornerRadius="10"
+                                                    Tag="{x:Bind}"
+                                                    ToolTipService.ToolTip="查看所属贴纸包">
+                                                    <StackPanel Spacing="4">
+                                                        <Grid Height="68">
+                                                            <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="6" />
+                                                            <ProgressRing
+                                                                Width="18"
+                                                                Height="18"
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                IsActive="{Binding IsLoading, ElementName=HitStickerImg, Mode=OneWay}" />
+                                                            <controls:FastWin2DImage
+                                                                x:Name="HitStickerImg"
+                                                                Height="68"
+                                                                CornerRadius="6"
+                                                                DecodeWidth="200"
+                                                                EnableFadeIn="True"
+                                                                ShowPlaceholder="False"
+                                                                Source="{x:Bind ImageFileId}"
+                                                                Stretch="Uniform" />
+                                                        </Grid>
+                                                        <TextBlock
+                                                            FontSize="11"
+                                                            MaxLines="1"
+                                                            Text="{x:Bind Title}"
+                                                            TextAlignment="Center"
+                                                            TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </StackPanel>
+
+                                <TextBlock
+                                    Padding="0,8"
+                                    Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                    Text="没有找到匹配的贴纸包或贴纸"
+                                    Visibility="{x:Bind ViewModel.StickerSearchEmptyVisibility, Mode=OneWay}" />
+                            </StackPanel>
                         </StackPanel>
-                        <TextBlock
-                            FontSize="12"
-                            Opacity="0.7"
-                            Text="匹配的贴纸包（点选查看内容 / 添加）" />
-                        <GridView
-                            MaxHeight="220"
-                            IsItemClickEnabled="True"
-                            ItemClick="SearchStickerPack_OnItemClick"
-                            ItemsSource="{x:Bind ViewModel.StickerSearch, Mode=OneWay}"
-                            SelectionMode="None">
-                            <GridView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:StickerPackItemViewModel">
-                                    <Border
-                                        Width="120"
-                                        Margin="4"
-                                        Padding="6"
-                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="10">
-                                        <StackPanel Spacing="4">
-                                            <Grid Height="72">
-                                                <Border
-                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                    CornerRadius="8" />
-                                                <ProgressRing
-                                                    Width="24"
-                                                    Height="24"
-                                                    HorizontalAlignment="Center"
-                                                    VerticalAlignment="Center"
-                                                    IsActive="{Binding IsLoading, ElementName=SearchPackIconImg, Mode=OneWay}" />
-                                                <controls:FastWin2DImage
-                                                    x:Name="SearchPackIconImg"
-                                                    Height="72"
-                                                    CornerRadius="8"
-                                                    DecodeWidth="256"
-                                                    EnableFadeIn="True"
-                                                    ShowPlaceholder="False"
-                                                    Source="{x:Bind IconFileId}"
-                                                    Stretch="Uniform" />
-                                            </Grid>
-                                            <TextBlock
-                                                FontSize="12"
-                                                FontWeight="SemiBold"
-                                                Text="{x:Bind Title}"
-                                                TextTrimming="CharacterEllipsis"
-                                                MaxLines="2" />
-                                            <Button
-                                                HorizontalAlignment="Stretch"
-                                                Click="OwnSticker_OnClick"
-                                                Content="添加"
-                                                Style="{StaticResource AccentButtonStyle}"
-                                                Tag="{x:Bind}" />
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </GridView.ItemTemplate>
-                        </GridView>
+                    </Border>
 
-                        <TextBlock
-                            FontSize="12"
-                            Opacity="0.7"
-                            Text="匹配的贴纸图片（点选打开所属贴纸包）" />
-                        <GridView
-                            MaxHeight="240"
-                            IsItemClickEnabled="True"
-                            ItemClick="SearchStickerHit_OnItemClick"
-                            ItemsSource="{x:Bind ViewModel.StickerSearchHits, Mode=OneWay}"
-                            SelectionMode="None">
-                            <GridView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:StickerItemViewModel">
-                                    <Border
-                                        Width="88"
-                                        Margin="4"
-                                        Padding="4"
-                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="8">
-                                        <StackPanel Spacing="2">
-                                            <Grid Height="72" Width="80">
-                                                <Border
-                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                    CornerRadius="6" />
-                                                <ProgressRing
-                                                    Width="22"
-                                                    Height="22"
-                                                    HorizontalAlignment="Center"
-                                                    VerticalAlignment="Center"
-                                                    IsActive="{Binding IsLoading, ElementName=HitStickerImg, Mode=OneWay}" />
-                                                <controls:FastWin2DImage
-                                                    x:Name="HitStickerImg"
-                                                    Height="72"
-                                                    CornerRadius="6"
-                                                    DecodeWidth="256"
-                                                    EnableFadeIn="True"
-                                                    ShowPlaceholder="False"
-                                                    Source="{x:Bind ImageFileId}"
-                                                    Stretch="Uniform" />
-                                            </Grid>
-                                            <TextBlock
-                                                FontSize="11"
-                                                Text="{x:Bind Title}"
-                                                TextAlignment="Center"
-                                                TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </GridView.ItemTemplate>
-                        </GridView>
-
-                        <!-- Open pack stickers grid -->
-                        <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.OpenPackVisibility, Mode=OneWay}">
+                    <!-- Open pack preview card -->
+                    <Border
+                        Style="{StaticResource ExploreCardStyle}"
+                        Visibility="{x:Bind ViewModel.OpenPackVisibility, Mode=OneWay}">
+                        <StackPanel Spacing="12">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock
-                                    Style="{StaticResource SubtitleTextBlockStyle}"
-                                    Text="{x:Bind ViewModel.OpenPackTitle, Mode=OneWay}"
-                                    TextWrapping="WrapWholeWords" />
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8B9;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                    <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="{x:Bind ViewModel.OpenPackTitle, Mode=OneWay}" />
+                                    <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsLoadingPack, Mode=OneWay}" />
+                                </StackPanel>
                                 <Button
                                     Grid.Column="1"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
                                     Command="{x:Bind ViewModel.CloseOpenPackCommand}"
-                                    Content="关闭" />
+                                    CornerRadius="8"
+                                    ToolTipService.ToolTip="关闭预览">
+                                    <FontIcon FontSize="12" Glyph="&#xE711;" />
+                                </Button>
                             </Grid>
-                            <GridView
-                                MaxHeight="360"
+
+                            <ItemsRepeater
                                 ItemsSource="{x:Bind ViewModel.OpenPackStickers, Mode=OneWay}"
-                                SelectionMode="None">
-                                <GridView.ItemTemplate>
+                                Visibility="{x:Bind ViewModel.OpenPackStickersVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <UniformGridLayout MinColumnSpacing="8" MinItemWidth="92" MinRowSpacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="vm:StickerItemViewModel">
                                         <Border
-                                            Width="88"
-                                            Margin="4"
-                                            Padding="4"
-                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            Padding="6"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                             BorderThickness="1"
                                             CornerRadius="8">
-                                            <StackPanel Spacing="2">
-                                                <Grid Height="72" Width="80">
-                                                    <Border
-                                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                        CornerRadius="6" />
+                                            <StackPanel Spacing="4">
+                                                <Grid Height="68">
+                                                    <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="6" />
                                                     <ProgressRing
-                                                        Width="22"
-                                                        Height="22"
+                                                        Width="18"
+                                                        Height="18"
                                                         HorizontalAlignment="Center"
                                                         VerticalAlignment="Center"
                                                         IsActive="{Binding IsLoading, ElementName=OpenPackStickerImg, Mode=OneWay}" />
                                                     <controls:FastWin2DImage
                                                         x:Name="OpenPackStickerImg"
-                                                        Height="72"
+                                                        Height="68"
                                                         CornerRadius="6"
-                                                        DecodeWidth="256"
+                                                        DecodeWidth="200"
                                                         EnableFadeIn="True"
                                                         ShowPlaceholder="False"
                                                         Source="{x:Bind ImageFileId}"
@@ -607,109 +947,531 @@
                                                 </Grid>
                                                 <TextBlock
                                                     FontSize="11"
+                                                    MaxLines="1"
                                                     Text="{x:Bind Title}"
                                                     TextAlignment="Center"
                                                     TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                         </Border>
                                     </DataTemplate>
-                                </GridView.ItemTemplate>
-                            </GridView>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
+                            <TextBlock
+                                Padding="0,8"
+                                Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                Text="该贴纸包暂无可显示的内容"
+                                Visibility="{x:Bind ViewModel.OpenPackEmptyVisibility, Mode=OneWay}" />
                         </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-            </PivotItem>
+                    </Border>
 
-            <!-- Awards / Sponsor -->
-            <PivotItem Header="打赏/赞助">
-                <ScrollViewer Padding="0,8,0,0">
-                    <StackPanel MaxWidth="900" HorizontalAlignment="Center" Spacing="16">
-                        <Border Padding="22" Background="{ThemeResource ExploreHeroBrush}" CornerRadius="20">
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border Width="48" Height="48" Background="{ThemeResource ExploreSoftAccentBrush}" CornerRadius="15">
-                                    <FontIcon HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="21" Glyph="&#xE8F1;" />
+                    <!-- My sticker packs -->
+                    <Border Style="{StaticResource ExploreCardStyle}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE728;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="我的贴纸包" />
+                                <Border Style="{StaticResource ExploreBadgeBorderStyle}" Visibility="{x:Bind ViewModel.StickerPacksVisibility, Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind ViewModel.StickerPacksCountText, Mode=OneWay}" />
                                 </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                                    <TextBlock FontSize="19" FontWeight="SemiBold" Text="支持你喜欢的创作者" />
-                                    <TextBlock Opacity="0.65" Text="从精选内容直接选择帖子，打赏表达心意，赞助提供长期支持。" TextWrapping="Wrap" />
-                                </StackPanel>
-                            </Grid>
-                        </Border>
+                            </StackPanel>
 
-                        <Border Style="{StaticResource ExploreCardStyle}">
+                            <ItemsRepeater
+                                ItemsSource="{x:Bind ViewModel.StickerPacks, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.StickerPacksVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <UniformGridLayout MinColumnSpacing="10" MinItemWidth="126" MinRowSpacing="10" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:StickerPackItemViewModel">
+                                        <Button
+                                            Padding="10"
+                                            HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Stretch"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            Click="OpenStickerPack_OnClick"
+                                            CornerRadius="10"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="点击预览贴纸包内容">
+                                            <StackPanel Spacing="6">
+                                                <Grid Height="76">
+                                                    <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="8" />
+                                                    <ProgressRing
+                                                        Width="20"
+                                                        Height="20"
+                                                        HorizontalAlignment="Center"
+                                                        VerticalAlignment="Center"
+                                                        IsActive="{Binding IsLoading, ElementName=PackIconImg, Mode=OneWay}" />
+                                                    <controls:FastWin2DImage
+                                                        x:Name="PackIconImg"
+                                                        Height="76"
+                                                        CornerRadius="8"
+                                                        DecodeWidth="200"
+                                                        EnableFadeIn="True"
+                                                        ShowPlaceholder="False"
+                                                        Source="{x:Bind IconFileId}"
+                                                        Stretch="Uniform" />
+                                                </Grid>
+                                                <TextBlock
+                                                    FontSize="12"
+                                                    FontWeight="SemiBold"
+                                                    MaxLines="1"
+                                                    Text="{x:Bind Title}"
+                                                    TextAlignment="Center"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    FontSize="11"
+                                                    MaxLines="1"
+                                                    Opacity="0.65"
+                                                    Text="{x:Bind Subtitle}"
+                                                    TextAlignment="Center"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
+                            <TextBlock
+                                Padding="0,12"
+                                Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                Text="还没有收藏的贴纸包，试试在上方搜索并添加吧"
+                                Visibility="{x:Bind ViewModel.StickerPacksEmptyVisibility, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+
+            <!-- 3: Bookmarks, Drafts & Subscriptions -->
+            <ScrollViewer
+                x:Name="LibraryPanel"
+                HorizontalContentAlignment="Stretch"
+                HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto"
+                Visibility="Collapsed">
+                <Grid HorizontalAlignment="Stretch">
+                    <StackPanel
+                        x:Name="LibraryContent"
+                        MaxWidth="1060"
+                        Padding="24,4,24,32"
+                        HorizontalAlignment="Stretch"
+                        Spacing="16">
+
+                    <!-- Bookmarks -->
+                    <Border Style="{StaticResource ExploreCardStyle}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE728;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="我的书签" />
+                                <Border Style="{StaticResource ExploreBadgeBorderStyle}" Visibility="{x:Bind ViewModel.BookmarksVisibility, Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind ViewModel.BookmarksCountText, Mode=OneWay}" />
+                                </Border>
+                            </StackPanel>
+
+                            <ItemsRepeater
+                                ItemsSource="{x:Bind ViewModel.Bookmarks, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.BookmarksVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PostItemViewModel">
+                                        <Border
+                                            Padding="12,10"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button
+                                                    Click="PostCard_OnClick"
+                                                    Padding="2"
+                                                    Style="{StaticResource ExploreSubtleRowButtonStyle}"
+                                                    Tag="{x:Bind}">
+                                                    <StackPanel Spacing="5">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <Grid Width="26" Height="26">
+                                                                <PersonPicture Width="26" Height="26" Initials="{x:Bind Initials}" />
+                                                                <controls:FastWin2DImage
+                                                                    Width="26"
+                                                                    Height="26"
+                                                                    CornerRadius="13"
+                                                                    DecodeWidth="64"
+                                                                    ShowPlaceholder="False"
+                                                                    Source="{x:Bind AvatarUrl}"
+                                                                    Stretch="UniformToFill" />
+                                                            </Grid>
+                                                            <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="{x:Bind AuthorName}" />
+                                                            <TextBlock VerticalAlignment="Center" Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind TimeText}" />
+                                                            <Border Style="{StaticResource ExploreBadgeBorderStyle}" Visibility="{x:Bind MediaBadgeVisibility}">
+                                                                <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind MediaBadgeText}" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                        <TextBlock
+                                                            FontWeight="SemiBold"
+                                                            MaxLines="1"
+                                                            Text="{x:Bind Title}"
+                                                            TextTrimming="CharacterEllipsis"
+                                                            Visibility="{x:Bind TitleVisibility}" />
+                                                        <TextBlock
+                                                            MaxLines="2"
+                                                            Opacity="0.85"
+                                                            Text="{x:Bind ContentText}"
+                                                            TextTrimming="CharacterEllipsis"
+                                                            TextWrapping="WrapWholeWords"
+                                                            Visibility="{x:Bind ContentVisibility}" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    Click="Unbookmark_OnClick"
+                                                    Content="取消收藏"
+                                                    Style="{StaticResource ExploreCompactButtonStyle}"
+                                                    Tag="{x:Bind}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
+                            <TextBlock
+                                Padding="0,10"
+                                Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                Text="还没有收藏任何帖子"
+                                Visibility="{x:Bind ViewModel.BookmarksEmptyVisibility, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Drafts -->
+                    <Border Style="{StaticResource ExploreCardStyle}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE70F;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="我的草稿" />
+                                <Border Style="{StaticResource ExploreBadgeBorderStyle}" Visibility="{x:Bind ViewModel.DraftsVisibility, Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind ViewModel.DraftsCountText, Mode=OneWay}" />
+                                </Border>
+                            </StackPanel>
+
+                            <ItemsRepeater
+                                ItemsSource="{x:Bind ViewModel.Drafts, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.DraftsVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PostItemViewModel">
+                                        <Button
+                                            Click="PostCard_OnClick"
+                                            Style="{StaticResource ExploreItemButtonStyle}"
+                                            Tag="{x:Bind}">
+                                            <StackPanel Spacing="4">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind DisplayHeadline}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Grid.Column="1" Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind TimeText}" />
+                                                </Grid>
+                                                <TextBlock
+                                                    MaxLines="2"
+                                                    Opacity="0.82"
+                                                    Text="{x:Bind ContentText}"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    TextWrapping="WrapWholeWords"
+                                                    Visibility="{x:Bind ContentVisibility}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
+                            <TextBlock
+                                Padding="0,10"
+                                Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                Text="当前没有未发布的草稿"
+                                Visibility="{x:Bind ViewModel.DraftsEmptyVisibility, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Subscriptions -->
+                    <Border Style="{StaticResource ExploreCardStyle}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE77B;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="订阅的发布者" />
+                            </StackPanel>
+
+                            <ItemsRepeater
+                                ItemsSource="{x:Bind ViewModel.PublisherSubscriptions, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.PublisherSubscriptionsVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="6" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                        <Border
+                                            Padding="12,10"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <PersonPicture Width="34" Height="34" Initials="{x:Bind Initials}" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" />
+                                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6">
+                                                    <Button
+                                                        Click="OpenPublisher_OnClick"
+                                                        Content="打开"
+                                                        Style="{StaticResource ExploreCompactButtonStyle}"
+                                                        Tag="{x:Bind}" />
+                                                    <Button
+                                                        Click="UnsubscribePublisher_OnClick"
+                                                        Content="退订"
+                                                        Style="{StaticResource ExploreCompactButtonStyle}"
+                                                        Tag="{x:Bind}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
+                            <TextBlock
+                                Padding="0,10"
+                                Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                Text="暂未订阅任何发布者"
+                                Visibility="{x:Bind ViewModel.PublisherSubscriptionsEmptyVisibility, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Post subscriptions (only shown when server returns subscribed posts) -->
+                    <Border
+                        Style="{StaticResource ExploreCardStyle}"
+                        Visibility="{x:Bind ViewModel.PostSubscriptionsVisibility, Mode=OneWay}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8F2;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="订阅的帖子" />
+                            </StackPanel>
+
+                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.PostSubscriptions, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="6" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                        <Button
+                                            Click="OpenSubscribedPost_OnClick"
+                                            Style="{StaticResource ExploreItemButtonStyle}"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="打开此帖子详情">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
+                                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" />
+                                                    <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" />
+                                                </StackPanel>
+                                                <FontIcon
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                    Glyph="&#xE76C;" />
+                                            </Grid>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </Border>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+
+            <!-- 4: Awards & Sponsorship -->
+            <ScrollViewer
+                x:Name="SupportPanel"
+                HorizontalContentAlignment="Stretch"
+                HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto"
+                Visibility="Collapsed">
+                <Grid HorizontalAlignment="Stretch">
+                    <StackPanel
+                        x:Name="SupportContent"
+                        MaxWidth="1060"
+                        Padding="24,4,24,32"
+                        HorizontalAlignment="Stretch"
+                        Spacing="16">
+
+                    <Border Style="{StaticResource ExploreCardStyle}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8E1;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="选择支持的帖子" />
+                            </StackPanel>
+                            <TextBlock
+                                Style="{StaticResource ExploreSecondaryTextStyle}"
+                                Text="从精选帖子直接选择，或输入目标帖子 ID 后进行打赏或赞助。"
+                                TextWrapping="WrapWholeWords" />
+                            <ComboBox
+                                HorizontalAlignment="Stretch"
+                                DisplayMemberPath="PickerLabel"
+                                Header="精选帖子"
+                                ItemsSource="{x:Bind ViewModel.Featured, Mode=OneWay}"
+                                PlaceholderText="请选择一篇精选帖子"
+                                SelectedItem="{x:Bind ViewModel.SelectedAwardPost, Mode=TwoWay}" />
+                            <TextBox
+                                Header="帖子 ID"
+                                PlaceholderText="也可直接粘贴帖子 ID"
+                                Text="{x:Bind ViewModel.AwardPostIdText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock
+                                Style="{StaticResource ExploreSecondaryTextStyle}"
+                                Text="{x:Bind ViewModel.MonetizeStatus, Mode=OneWay}"
+                                TextWrapping="WrapWholeWords" />
+                        </StackPanel>
+                    </Border>
+
+                    <Grid x:Name="MonetizeGrid" ColumnSpacing="16" RowSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="AwardCol" Width="*" />
+                            <ColumnDefinition x:Name="SponsorCol" Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Border x:Name="AwardCard" Style="{StaticResource ExploreCardStyle}">
                             <StackPanel Spacing="12">
-                                <TextBlock FontSize="17" FontWeight="SemiBold" Text="选择目标帖子" />
-                                <ComboBox
-                                    HorizontalAlignment="Stretch"
-                                    DisplayMemberPath="Title"
-                                    Header="精选帖子"
-                                    ItemsSource="{x:Bind ViewModel.Featured, Mode=OneWay}"
-                                    PlaceholderText="选择一篇精选帖子"
-                                    SelectedItem="{x:Bind ViewModel.SelectedAwardPost, Mode=TwoWay}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8E1;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                    <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="打赏" />
+                                </StackPanel>
+                                <TextBlock
+                                    Style="{StaticResource ExploreSecondaryTextStyle}"
+                                    Text="一次性表达心意，可附上一句留言给创作者。"
+                                    TextWrapping="WrapWholeWords" />
                                 <TextBox
-                                    Header="帖子 ID"
-                                    PlaceholderText="也可以粘贴帖子 GUID"
-                                    Text="{x:Bind ViewModel.AwardPostIdText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                <TextBlock Opacity="0.65" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ViewModel.MonetizeStatus, Mode=OneWay}" TextWrapping="Wrap" />
+                                    Header="金额"
+                                    PlaceholderText="例如 1"
+                                    Text="{x:Bind ViewModel.AwardAmountText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBox
+                                    Header="留言（可选）"
+                                    PlaceholderText="写下想对创作者说的话"
+                                    Text="{x:Bind ViewModel.AwardMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button
+                                    HorizontalAlignment="Right"
+                                    Command="{x:Bind ViewModel.AwardPostCommand}"
+                                    Content="确认打赏"
+                                    Style="{StaticResource ExplorePrimaryCompactButtonStyle}" />
                             </StackPanel>
                         </Border>
 
-                        <Grid ColumnSpacing="14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Border Style="{StaticResource ExploreCardStyle}">
-                                <StackPanel Spacing="12">
-                                    <StackPanel Orientation="Horizontal" Spacing="9">
-                                        <FontIcon FontSize="18" Glyph="&#xE8E1;" />
-                                        <TextBlock FontSize="17" FontWeight="SemiBold" Text="打赏" />
-                                    </StackPanel>
-                                    <TextBlock Opacity="0.62" Text="一次性表达喜欢，可附上一句留言。" TextWrapping="Wrap" />
-                                    <TextBox Header="金额" PlaceholderText="例如 1" Text="{x:Bind ViewModel.AwardAmountText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                    <TextBox Header="留言（可选）" PlaceholderText="写下想对创作者说的话" Text="{x:Bind ViewModel.AwardMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                    <Button HorizontalAlignment="Right" Command="{x:Bind ViewModel.AwardPostCommand}" Content="确认打赏" Style="{StaticResource ExplorePrimaryButtonStyle}" />
+                        <Border x:Name="SponsorCard" Grid.Column="1" Style="{StaticResource ExploreCardStyle}">
+                            <StackPanel Spacing="12">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8D7;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                    <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="赞助" />
                                 </StackPanel>
-                            </Border>
-                            <Border Grid.Column="1" Style="{StaticResource ExploreCardStyle}">
-                                <StackPanel Spacing="12">
-                                    <StackPanel Orientation="Horizontal" Spacing="9">
-                                        <FontIcon FontSize="18" Glyph="&#xE8D7;" />
-                                        <TextBlock FontSize="17" FontWeight="SemiBold" Text="赞助" />
-                                    </StackPanel>
-                                    <TextBlock Opacity="0.62" Text="为优质内容提供更多支持。提交后会生成赞助订单。" TextWrapping="Wrap" />
-                                    <TextBox Header="金额" PlaceholderText="例如 5" Text="{x:Bind ViewModel.SponsorAmountText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                    <Button HorizontalAlignment="Right" Command="{x:Bind ViewModel.SponsorPostCommand}" Content="确认赞助" Style="{StaticResource ExplorePrimaryButtonStyle}" />
-                                </StackPanel>
-                            </Border>
-                        </Grid>
+                                <TextBlock
+                                    Style="{StaticResource ExploreSecondaryTextStyle}"
+                                    Text="为优质内容提供长期支持，提交后会生成赞助订单。"
+                                    TextWrapping="WrapWholeWords" />
+                                <TextBox
+                                    Header="金额"
+                                    PlaceholderText="例如 5"
+                                    Text="{x:Bind ViewModel.SponsorAmountText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button
+                                    HorizontalAlignment="Right"
+                                    Command="{x:Bind ViewModel.SponsorPostCommand}"
+                                    Content="确认赞助"
+                                    Style="{StaticResource ExplorePrimaryCompactButtonStyle}" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
 
-                        <Grid ColumnSpacing="10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock VerticalAlignment="Center" FontSize="17" FontWeight="SemiBold" Text="近期打赏" />
-                            <Button Grid.Column="1" Command="{x:Bind ViewModel.LoadAwardsCommand}" Content="刷新记录" />
-                        </Grid>
-                        <ListView MaxHeight="320" ItemsSource="{x:Bind ViewModel.Awards, Mode=OneWay}" SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <StackPanel Padding="4,8">
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                        <TextBlock Opacity="0.75" Text="{x:Bind Subtitle}" />
-                                        <TextBlock Opacity="0.5" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Meta}" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
+                    <Border Style="{StaticResource ExploreCardStyle}">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE81C;" Style="{StaticResource ExploreSectionIconStyle}" />
+                                    <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="近期打赏记录" />
+                                    <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsLoadingAwards, Mode=OneWay}" />
+                                </StackPanel>
+                                <Button
+                                    Grid.Column="1"
+                                    Command="{x:Bind ViewModel.LoadAwardsCommand}"
+                                    Content="查询记录"
+                                    Style="{StaticResource ExploreCompactButtonStyle}" />
+                            </Grid>
+
+                            <ItemsRepeater
+                                ItemsSource="{x:Bind ViewModel.Awards, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.AwardsVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="6" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                        <Border
+                                            Padding="12,10"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
+                                                    <TextBlock Opacity="0.82" Text="{x:Bind Subtitle}" TextWrapping="WrapWholeWords" Visibility="{x:Bind SubtitleVisibility}" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind Meta}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
+                            <TextBlock
+                                Padding="0,10"
+                                Style="{StaticResource ExploreEmptyStateTextStyle}"
+                                Text="{x:Bind ViewModel.AwardsEmptyHint, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.AwardsEmptyVisibility, Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
                     </StackPanel>
-                </ScrollViewer>
-            </PivotItem>
-        </Pivot>
+                </Grid>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

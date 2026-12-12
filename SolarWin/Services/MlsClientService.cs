@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -15,53 +16,92 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
     private const string Ciphersuite = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519";
     private const string Scheme = "chat.mls.v2";
     private const int MinimumKeyPackages = 3;
+    private const int PendingPageSize = 100;
+    private const int MaxPendingPageSize = 500;
+    private static readonly TimeSpan PendingRequestTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan SuccessfulRefillInterval = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan FailedRefillInterval = TimeSpan.FromMinutes(1);
     private readonly ISolarApiClient _api;
     private readonly IAccountSessionService _accounts;
+    private readonly AuthSessionGate _authSession;
     private readonly IMlsDeviceIdProvider _deviceIds;
     private readonly IMlsSecureStore _secureStore;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly HashSet<Guid> _processedMessages = [];
+    private readonly SemaphoreSlim _pendingPull = new(1, 1);
+    private readonly SemaphoreSlim _pendingDrainer = new(1, 1);
+    private readonly object _pendingDrainLock = new();
+    private long? _activePendingDrain;
+    private readonly CancellationTokenSource _shutdown = new();
     private Context? _context;
 
     public MlsClientService(
         ISolarApiClient api,
         IAccountSessionService accounts,
+        AuthSessionGate authSession,
         IMlsDeviceIdProvider deviceIds,
         IMlsSecureStore secureStore)
     {
         _api = api;
         _accounts = accounts;
+        _authSession = authSession;
         _deviceIds = deviceIds;
         _secureStore = secureStore;
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
+        var version = _authSession.Version;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        using var session = _authSession.LinkCancellation(version, lifetime.Token);
+        var token = session.Token;
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var context = await EnsureContextLockedAsync(version, token).ConfigureAwait(false);
+            await RefillKeyPackagesBestEffortLockedAsync(context, token).ConfigureAwait(false);
+        }
+        finally { _gate.Release(); }
+
+        await RecoverFanoutAsync(version, token).ConfigureAwait(false);
+        await DrainPendingAsync(version, token).ConfigureAwait(false);
+    }
+
+    private async Task RecoverFanoutAsync(long version, CancellationToken cancellationToken)
+    {
+        string[] groups;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var context = await EnsureContextLockedAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                await ResumeFanoutLockedAsync(context, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[MLS] Pending member-add fanout will retry: {ex.Message}");
-            }
-
-            await RefillKeyPackagesLockedAsync(context, force: context.IsNewIdentity, cancellationToken).ConfigureAwait(false);
-            await ProcessPendingLockedAsync(context, cancellationToken).ConfigureAwait(false);
+            var context = await EnsureContextLockedAsync(version, cancellationToken).ConfigureAwait(false);
+            var native = await context.Engine.GetMemberAddOutboxAsync(null, cancellationToken).ConfigureAwait(false);
+            groups = context.Outbox.Snapshot().Select(item => item.GroupId)
+                .Concat(native.Select(item => item.GroupId)).Distinct(StringComparer.Ordinal).ToArray();
         }
         finally { _gate.Release(); }
+
+        foreach (var group in groups)
+        {
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var context = await EnsureContextLockedAsync(version, cancellationToken).ConfigureAwait(false);
+                using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                operation.CancelAfter(PendingRequestTimeout);
+                await ResumeFanoutLockedAsync(context, group, operation.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && version == _authSession.Version
+                && (ex is MlsClientException or MlsNativeException or SolarApiException or HttpRequestException or IOException or OperationCanceledException))
+            {
+                System.Diagnostics.Debug.WriteLine($"[MLS] Pending member-add will retry: {ex.GetType().Name}");
+            }
+            finally { _gate.Release(); }
+        }
     }
 
     public async Task<SnChatRoom> EnableRoomAsync(Guid roomId, CancellationToken cancellationToken = default)
     {
+        using var session = _authSession.LinkCancellation(_authSession.Version, cancellationToken);
+        cancellationToken = session.Token;
         var existing = await _api.GetChatRoomAsync(roomId, cancellationToken).ConfigureAwait(false);
         if (existing.EncryptionMode != ChatRoomEncryptionMode.Mls)
         {
@@ -101,14 +141,21 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(room);
         var groupId = RequireMlsGroup(room);
+        var version = _authSession.Version;
+        using var session = _authSession.LinkCancellation(version, cancellationToken);
+        cancellationToken = session.Token;
+        await RefreshPendingPageAsync(version, force: false, cancellationToken).ConfigureAwait(false);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var context = await EnsureContextLockedAsync(cancellationToken).ConfigureAwait(false);
-            await RefillKeyPackagesLockedAsync(context, force: context.IsNewIdentity, cancellationToken).ConfigureAwait(false);
-            await ProcessPendingLockedAsync(context, cancellationToken).ConfigureAwait(false);
+            var context = await EnsureContextLockedAsync(version, cancellationToken).ConfigureAwait(false);
+            await ResumeFanoutLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
+            if (addMissingMembers)
+                await RefillKeyPackagesLockedAsync(context, force: context.IsNewIdentity, cancellationToken).ConfigureAwait(false);
+            else
+                QueueRefillIfDueLocked(context);
+            await PreparePendingGroupLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
             var groupBytes = Encoding.UTF8.GetBytes(groupId);
-            ThrowIfGroupBlocked(context, groupId);
             if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false))
             {
                 await BootstrapOrRecoverLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
@@ -128,22 +175,30 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         IReadOnlyList<string> attachmentIds,
         Guid? repliedMessageId,
         Guid? forwardedMessageId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? clientMessageId = null)
     {
         var groupId = RequireMlsGroup(room);
+        var version = _authSession.Version;
+        using var session = _authSession.LinkCancellation(version, cancellationToken);
+        cancellationToken = session.Token;
+        // Keep the send-time epoch check. A pending GET already in flight can satisfy
+        // several sends, but a snapshot that predates this send cannot.
+        await RefreshPendingPageAsync(version, force: true, cancellationToken,
+            completedAfter: Stopwatch.GetTimestamp()).ConfigureAwait(false);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var context = await EnsureContextLockedAsync(cancellationToken).ConfigureAwait(false);
-            await ProcessPendingLockedAsync(context, cancellationToken).ConfigureAwait(false);
+            var context = await EnsureContextLockedAsync(version, cancellationToken).ConfigureAwait(false);
+            await ResumeFanoutLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
+            await PreparePendingGroupLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
             var groupBytes = Encoding.UTF8.GetBytes(groupId);
-            ThrowIfGroupBlocked(context, groupId);
             if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false))
             {
                 await BootstrapOrRecoverLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
             }
 
-            var clientMessageId = Guid.NewGuid().ToString("N");
+            clientMessageId = string.IsNullOrWhiteSpace(clientMessageId) ? Guid.NewGuid().ToString("N") : clientMessageId;
             var plaintextEnvelope = new Dictionary<string, object?>
             {
                 ["content"] = string.IsNullOrWhiteSpace(content) ? null : content,
@@ -158,6 +213,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
                 var ciphertext = await context.Engine.EncryptAsync(groupBytes, context.Identity.Signer, plaintext, cancellationToken: cancellationToken).ConfigureAwait(false);
                 var epoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
                 var deviceId = await _deviceIds.GetDeviceIdAsync(cancellationToken).ConfigureAwait(false);
+                _authSession.ThrowIfChanged(version);
                 var header = JsonSerializer.SerializeToUtf8Bytes(new { v = 1, scheme = "mls", device_id = deviceId, epoch }, JsonDefaults.Options);
                 var attachments = attachmentIds.Count == 0 ? null : attachmentIds.ToList();
                 return new MlsOutgoingMessage(new SendMessageRequest
@@ -189,76 +245,126 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         finally { _gate.Release(); }
     }
 
-    public async Task<bool> TryDecryptMessageAsync(SnChatRoom room, SnChatMessage message, CancellationToken cancellationToken = default)
+    public async Task<bool> TryDecryptMessageAsync(SnChatRoom room, SnChatMessage message, CancellationToken cancellationToken = default, Guid? expectedAccountId = null)
     {
         ArgumentNullException.ThrowIfNull(message);
-        if (!message.IsEncrypted && message.GetEncryptionMeta() is null) return true;
-        var groupId = RequireMlsGroup(room);
         var meta = message.GetEncryptionMeta();
+        if (!message.IsEncrypted && meta is null) return true;
         if (meta is null || !string.Equals(meta.Scheme, Scheme, StringComparison.Ordinal)) return false;
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        var groupId = RequireMlsGroup(room);
+        var accountId = expectedAccountId ?? _accounts.ActiveAccountId;
+        if (accountId is null || accountId != _accounts.ActiveAccountId) return false;
+        var version = _authSession.Version;
+        using var session = _authSession.LinkCancellation(version, cancellationToken);
+        cancellationToken = session.Token;
+        var key = message.Id == Guid.Empty ? null : Convert.ToHexString(SHA256.HashData(meta.Ciphertext));
+        if (key is not null)
         {
-            if (message.Id != Guid.Empty && _processedMessages.Contains(message.Id)) return !string.IsNullOrEmpty(message.Content);
-            var context = await EnsureContextLockedAsync(cancellationToken).ConfigureAwait(false);
-            if (DateTimeOffset.UtcNow - context.LastPendingPoll > TimeSpan.FromSeconds(2))
-                await ProcessPendingLockedAsync(context, cancellationToken).ConfigureAwait(false);
-            ThrowIfGroupBlocked(context, groupId);
-            var groupBytes = Encoding.UTF8.GetBytes(groupId);
-            if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false)) return false;
-
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var result = await context.Engine.ProcessAsync(groupBytes, meta.Ciphertext, cancellationToken).ConfigureAwait(false);
-                if (!string.Equals(result.MessageType, "application", StringComparison.Ordinal) || result.ApplicationMessage is null) return false;
-                ApplyPlaintextEnvelope(message, result.ApplicationMessage);
-                if (message.Id != Guid.Empty) _processedMessages.Add(message.Id);
-                return true;
+                _authSession.ThrowIfChanged(version);
+                if (_context is { } active && active.AccountId == accountId && active.SessionVersion == version
+                    && active.ProcessedMessages.Contains((groupId, message.Id, key)))
+                {
+                    return !string.IsNullOrEmpty(message.Content);
+                }
             }
-            catch (MlsNativeException) when (meta.Epoch is { } remoteEpoch)
-            {
-                var localEpoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
-                if (remoteEpoch <= localEpoch) return false;
-                await ProcessPendingLockedAsync(context, cancellationToken).ConfigureAwait(false);
-                var result = await context.Engine.ProcessAsync(groupBytes, meta.Ciphertext, cancellationToken).ConfigureAwait(false);
-                if (result.ApplicationMessage is null) return false;
-                ApplyPlaintextEnvelope(message, result.ApplicationMessage);
-                if (message.Id != Guid.Empty) _processedMessages.Add(message.Id);
-                return true;
-            }
+            finally { _gate.Release(); }
         }
-        finally { _gate.Release(); }
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            await RefreshPendingPageAsync(version, force: attempt != 0, cancellationToken,
+                allowDecryptionDuringBackoff: attempt == 0).ConfigureAwait(false);
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var context = await EnsureContextLockedAsync(version, cancellationToken).ConfigureAwait(false);
+                if (accountId != context.AccountId) return false;
+                if (key is not null && context.ProcessedMessages.Contains((groupId, message.Id, key)))
+                    return !string.IsNullOrEmpty(message.Content);
+
+                await PreparePendingGroupLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
+                var groupBytes = Encoding.UTF8.GetBytes(groupId);
+                if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false)) return false;
+
+                try
+                {
+                    var result = await context.Engine.ProcessAsync(groupBytes, meta.Ciphertext, cancellationToken).ConfigureAwait(false);
+                    if (result.ApplicationMessage is not { } plaintext) return false;
+                    if (!string.Equals(result.MessageType, "application", StringComparison.Ordinal)
+                        || version != _authSession.Version || _authSession.IsTransitioning)
+                    {
+                        CryptographicOperations.ZeroMemory(plaintext);
+                        _authSession.ThrowIfChanged(version);
+                        return false;
+                    }
+                    ApplyPlaintextEnvelope(message, plaintext);
+                    if (key is not null) context.ProcessedMessages.Add((groupId, message.Id, key));
+                    return true;
+                }
+                catch (MlsNativeException) when (meta.Epoch is { } remoteEpoch)
+                {
+                    var localEpoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
+                    if (remoteEpoch <= localEpoch || attempt != 0) return false;
+                }
+            }
+            finally { _gate.Release(); }
+        }
+
+        return false;
     }
 
     public async Task<int> ProcessPendingEnvelopesAsync(CancellationToken cancellationToken = default)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { return await ProcessPendingLockedAsync(await EnsureContextLockedAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false); }
-        finally { _gate.Release(); }
+        var version = _authSession.Version;
+        using var session = _authSession.LinkCancellation(version, cancellationToken);
+        return await DrainPendingAsync(version, session.Token).ConfigureAwait(false);
     }
 
     public async Task ResetAndRebootstrapAsync(SnChatRoom room, CancellationToken cancellationToken = default)
     {
         var groupId = RequireMlsGroup(room);
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var version = _authSession.Version;
+        using var session = _authSession.LinkCancellation(version, cancellationToken);
+        cancellationToken = session.Token;
+        await _pendingPull.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var context = await EnsureContextLockedAsync(cancellationToken).ConfigureAwait(false);
-            var groupBytes = Encoding.UTF8.GetBytes(groupId);
-            long epoch = 0;
-            try { epoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false); } catch (MlsNativeException) { }
-            await _api.ResetMlsGroupAsync(groupId, new ResetMlsGroupBody
-            {
-                NewEpoch = 0,
-                StateVersion = epoch + 1,
-                Reason = "solarwin_manual_recovery",
-            }, cancellationToken).ConfigureAwait(false);
-            try { await context.Engine.DeleteGroupAsync(groupBytes, cancellationToken).ConfigureAwait(false); } catch (MlsNativeException) { }
-            await BootstrapOrRecoverLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
-            await AddRoomMembersLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
+            await ResetGroupLockedAsync().ConfigureAwait(false);
         }
-        finally { _gate.Release(); }
+        finally { _pendingPull.Release(); }
+
+        async Task ResetGroupLockedAsync()
+        {
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var context = await EnsureContextLockedAsync(version, cancellationToken).ConfigureAwait(false);
+                var groupBytes = Encoding.UTF8.GetBytes(groupId);
+                long epoch = 0;
+                try { epoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false); } catch (MlsNativeException) { }
+                await _api.ResetMlsGroupAsync(groupId, new ResetMlsGroupBody
+                {
+                    NewEpoch = 0,
+                    StateVersion = epoch + 1,
+                    Reason = "solarwin_manual_recovery",
+                }, cancellationToken).ConfigureAwait(false);
+                try { await context.Engine.DeleteGroupAsync(groupBytes, cancellationToken).ConfigureAwait(false); }
+                catch (MlsNativeException ex) when (ex.Message == "No group found in storage") { }
+                foreach (var pending in context.Outbox.Snapshot().Where(item => item.GroupId == groupId))
+                {
+                    context.Outbox.Remove(pending.OperationId);
+                }
+                context.Inbox.ForgetGroup(groupId);
+                context.ProcessedMessages.Clear();
+                await BootstrapOrRecoverLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
+                await AddRoomMembersLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
+            }
+            finally { _gate.Release(); }
+        }
     }
 
     public async Task ResetAsync(CancellationToken cancellationToken = default)
@@ -268,10 +374,11 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         finally { _gate.Release(); }
     }
 
-    private async Task<Context> EnsureContextLockedAsync(CancellationToken cancellationToken)
+    private async Task<Context> EnsureContextLockedAsync(long version, CancellationToken cancellationToken)
     {
+        _authSession.ThrowIfChanged(version);
         var accountId = _accounts.ActiveAccountId ?? throw new MlsClientException("尚未登录，无法初始化 MLS。", recoverable: true);
-        if (_context?.AccountId == accountId) return _context;
+        if (_context is { } current && current.AccountId == accountId && current.SessionVersion == version) return current;
         await ClearContextLockedAsync().ConfigureAwait(false);
 
         var stored = await _secureStore.LoadAsync(accountId, cancellationToken).ConfigureAwait(false);
@@ -291,7 +398,8 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
                 stored = new MlsSecureIdentity(databaseKey, identity.Signer, identity.PublicKey);
                 await _secureStore.SaveAsync(accountId, stored, cancellationToken).ConfigureAwait(false);
             }
-            _context = new Context(accountId, stored, engine, isNew, journal, fanout);
+            _authSession.ThrowIfChanged(version);
+            _context = new Context(accountId, version, stored, engine, isNew, journal, fanout);
             return _context;
         }
         catch
@@ -303,9 +411,59 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         }
     }
 
+    private void QueueRefillIfDueLocked(Context context)
+    {
+        var now = Stopwatch.GetTimestamp();
+        if (context.RefillInProgress || (context.NextRefillAt is { } due && now < due)) return;
+        context.RefillInProgress = true;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var session = _authSession.LinkCancellation(context.SessionVersion, _shutdown.Token);
+                await _gate.WaitAsync(session.Token).ConfigureAwait(false);
+                try
+                {
+                    if (ReferenceEquals(context, _context)
+                        && (context.NextRefillAt is not { } queuedDue || Stopwatch.GetTimestamp() >= queuedDue))
+                    {
+                        await RefillKeyPackagesBestEffortLockedAsync(context, session.Token).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    context.RefillInProgress = false;
+                    _gate.Release();
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MLS] key package refill stopped: {ex.GetType().Name}");
+            }
+        });
+    }
+
+    private async Task RefillKeyPackagesBestEffortLockedAsync(Context context, CancellationToken cancellationToken)
+    {
+        using var refill = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        refill.CancelAfter(PendingRequestTimeout);
+        // Reserve the retry interval first so repeated room opens cannot queue duplicate requests.
+        context.NextRefillAt = Stopwatch.GetTimestamp() + (long)(FailedRefillInterval.TotalSeconds * Stopwatch.Frequency);
+        try
+        {
+            await RefillKeyPackagesLockedAsync(context, context.IsNewIdentity, refill.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && context.SessionVersion == _authSession.Version
+            && (ex is MlsClientException or SolarApiException or MlsNativeException or HttpRequestException or IOException or OperationCanceledException))
+        {
+            System.Diagnostics.Debug.WriteLine($"[MLS] Key package refill will retry: {ex.GetType().Name}");
+        }
+    }
+
     private async Task RefillKeyPackagesLockedAsync(Context context, bool force, CancellationToken cancellationToken)
     {
         var deviceId = await _deviceIds.GetDeviceIdAsync(cancellationToken).ConfigureAwait(false);
+        _authSession.ThrowIfChanged(context.SessionVersion);
         var needed = force ? MinimumKeyPackages : 0;
         if (!force)
         {
@@ -325,6 +483,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         for (var i = 0; i < needed; i++)
         {
             var keyPackage = await context.Engine.CreateKeyPackageAsync(context.Identity.Signer, context.Identity.PublicKey, Encoding.UTF8.GetBytes(deviceId), cancellationToken).ConfigureAwait(false);
+            _authSession.ThrowIfChanged(context.SessionVersion);
             await _api.PublishMlsKeyPackageAsync(new PublishMlsKeyPackageBody
             {
                 KeyPackage = keyPackage,
@@ -335,6 +494,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
             }, cancellationToken).ConfigureAwait(false);
         }
         context.IsNewIdentity = false;
+        context.NextRefillAt = Stopwatch.GetTimestamp() + (long)(SuccessfulRefillInterval.TotalSeconds * Stopwatch.Frequency);
     }
 
     private async Task BootstrapOrRecoverLockedAsync(Context context, SnChatRoom room, CancellationToken cancellationToken)
@@ -352,7 +512,6 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         var owner = ReadString(server.Meta, "bootstrap_device_id");
         if (!string.IsNullOrWhiteSpace(owner) && !string.Equals(owner, deviceId, StringComparison.Ordinal))
         {
-            await ProcessPendingLockedAsync(context, cancellationToken).ConfigureAwait(false);
             if (await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false)) return;
             throw new MlsClientException("此 MLS 群组已由另一台设备创建，当前设备尚未收到 Welcome。", recoverable: true);
         }
@@ -365,7 +524,6 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
 
     private async Task AddRoomMembersLockedAsync(Context context, SnChatRoom room, CancellationToken cancellationToken)
     {
-        await ResumeFanoutLockedAsync(context, cancellationToken).ConfigureAwait(false);
         var groupId = RequireMlsGroup(room);
         var deviceId = await _deviceIds.GetDeviceIdAsync(cancellationToken).ConfigureAwait(false);
         var members = await _api.GetChatMembersAsync(room.Id, cancellationToken).ConfigureAwait(false);
@@ -383,44 +541,63 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         if (packages.Count == 0) return;
 
         var groupBytes = Encoding.UTF8.GetBytes(groupId);
-        var result = await context.Engine.AddMembersAsync(groupBytes, context.Identity.Signer, packages, cancellationToken).ConfigureAwait(false);
-        var epoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
         var operationId = Guid.NewGuid().ToString("N");
-        var pending = new MlsFanoutOutbox.Pending
-        {
-            OperationId = operationId,
-            GroupId = groupId,
-            Epoch = epoch,
-            Commit = result.Commit,
-            Welcome = result.Welcome,
-            Targets = targets.ToDictionary(
-                pair => pair.Key.ToString("D"),
-                pair => pair.Value.ToList(),
-                StringComparer.OrdinalIgnoreCase),
-        };
-        var sent = await context.Outbox.SendOrKeepAsync(pending, SendFanoutAsync, cancellationToken).ConfigureAwait(false);
-        if (!sent)
-        {
-            throw new MlsClientException("成员邀请已在本机提交，但分发中断。网络恢复后会继续发送同一份密文。", recoverable: true);
-        }
-
+        var recipients = targets.ToDictionary(
+            pair => pair.Key.ToString("D"),
+            pair => pair.Value,
+            StringComparer.OrdinalIgnoreCase);
+        await context.Engine.AddMembersWithOutboxAsync(
+            groupBytes, context.Identity.Signer, packages, operationId, recipients, cancellationToken).ConfigureAwait(false);
+        await ResumeFanoutLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
         await PublishGroupInfoLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task ResumeFanoutLockedAsync(Context context, CancellationToken cancellationToken)
+    private async Task ResumeFanoutLockedAsync(Context context, string groupId, CancellationToken cancellationToken)
     {
-        foreach (var pending in context.Outbox.Snapshot())
+        var groupBytes = Encoding.UTF8.GetBytes(groupId);
+        var native = await context.Engine.GetMemberAddOutboxAsync(groupBytes, cancellationToken).ConfigureAwait(false);
+
+        // Drain records written by releases that stored the ciphertext in JSON.
+        foreach (var legacy in context.Outbox.Snapshot().Where(item => item.GroupId == groupId))
         {
-            var sent = await context.Outbox.SendOrKeepAsync(pending, SendFanoutAsync, cancellationToken).ConfigureAwait(false);
-            if (!sent)
+            await DeliverAsync(legacy).ConfigureAwait(false);
+            context.Outbox.Remove(legacy.OperationId);
+        }
+
+        foreach (var item in native)
+        {
+            var pending = new MlsFanoutOutbox.Pending
             {
-                throw new MlsClientException("有尚未分发的 MLS 成员更新。", recoverable: true);
+                OperationId = item.OperationId,
+                GroupId = item.GroupId,
+                Epoch = item.Epoch,
+                Commit = item.Commit,
+                Welcome = item.Welcome,
+                Targets = item.Targets,
+            };
+            await DeliverAsync(pending).ConfigureAwait(false);
+            await context.Engine.ClearMemberAddOutboxAsync(groupBytes, item.OperationId, cancellationToken).ConfigureAwait(false);
+        }
+
+        async Task DeliverAsync(MlsFanoutOutbox.Pending pending)
+        {
+            var version = context.SessionVersion;
+            _authSession.ThrowIfChanged(version);
+            try
+            {
+                await SendFanoutAsync(pending, version, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && version == _authSession.Version
+                && (ex is SolarApiException or HttpRequestException or IOException or OperationCanceledException))
+            {
+                throw new MlsClientException("有尚未分发的 MLS 成员更新，网络恢复后会继续发送。", recoverable: true, innerException: ex);
             }
         }
     }
 
-    private async Task SendFanoutAsync(MlsFanoutOutbox.Pending pending, CancellationToken cancellationToken)
+    private async Task SendFanoutAsync(MlsFanoutOutbox.Pending pending, long version, CancellationToken cancellationToken)
     {
+        _authSession.ThrowIfChanged(version);
         await _api.FanoutMlsCommitAsync(pending.GroupId, new FanoutMlsCommitBody
         {
             Epoch = pending.Epoch,
@@ -441,6 +618,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
                 continue;
             }
 
+            _authSession.ThrowIfChanged(version);
             await _api.FanoutMlsWelcomeAsync(pending.GroupId, new FanoutMlsWelcomeBody
             {
                 RecipientAccountId = accountId,
@@ -455,76 +633,221 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         }
     }
 
-    private async Task<int> ProcessPendingLockedAsync(Context context, CancellationToken cancellationToken)
+    private async Task<Context> RefreshPendingPageAsync(
+        long version, bool force, CancellationToken cancellationToken, long? completedAfter = null,
+        bool allowDecryptionDuringBackoff = false, int take = PendingPageSize)
     {
-        var pending = await _api.GetPendingMlsEnvelopesAsync(500, cancellationToken).ConfigureAwait(false);
-        var applied = 0;
-        var blockedGroups = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var envelope in pending.OrderBy(x => x.Sequence))
+        await _pendingPull.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            if (string.IsNullOrWhiteSpace(envelope.GroupId)) continue;
-            if (blockedGroups.Contains(envelope.GroupId)) continue;
-            if (envelope.Id == Guid.Empty || envelope.Ciphertext is not { Length: > 0 })
-            {
-                blockedGroups.Add(envelope.GroupId);
-                continue;
-            }
+            Context context;
+            HashSet<Guid> previouslyPending;
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var groupBytes = Encoding.UTF8.GetBytes(envelope.GroupId);
-                if (context.Journal.IsUncertain(envelope.Id))
-                    throw new MlsClientException("MLS 信封在状态更新期间中断，需要群组恢复；未重复执行或确认。", recoverable: true);
-                if (!context.Journal.IsApplied(envelope.Id))
+                context = await EnsureContextLockedAsync(version, cancellationToken).ConfigureAwait(false);
+                if ((!force && context.Inbox.IsFresh)
+                    || (completedAfter is { } started && context.Inbox.LastRefreshTimestamp >= started)
+                    || (allowDecryptionDuringBackoff && context.DecryptPollRetryAt > Stopwatch.GetTimestamp()))
                 {
-                    if (envelope.Type is not (4 or 5 or 7))
-                    {
-                        blockedGroups.Add(envelope.GroupId);
-                        continue;
-                    }
-                    context.Journal.Mark(envelope.Id, applied: false);
-                switch (envelope.Type)
-                {
-                    case 5:
-                        await context.Engine.JoinWelcomeAsync(context.Identity.Signer, envelope.Ciphertext, null, cancellationToken).ConfigureAwait(false);
-                        break;
-                    case 4:
-                    case 7:
-                        await context.Engine.ProcessAsync(groupBytes, envelope.Ciphertext, cancellationToken).ConfigureAwait(false);
-                        break;
-                    default:
-                        continue;
+                    return context;
                 }
-                    context.Journal.Mark(envelope.Id, applied: true);
-                }
-                if (envelope.Type == 5)
-                {
-                    var epoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
-                    var deviceId = await _deviceIds.GetDeviceIdAsync(cancellationToken).ConfigureAwait(false);
-                    await _api.AddMlsDeviceMembershipAsync(deviceId, new AddMlsDeviceMembershipBody { GroupId = envelope.GroupId, Epoch = epoch }, cancellationToken).ConfigureAwait(false);
-                }
-                await PublishGroupInfoLockedAsync(context, envelope.GroupId, cancellationToken).ConfigureAwait(false);
-                await _api.AckMlsEnvelopeAsync(envelope.Id, cancellationToken).ConfigureAwait(false);
-                context.Journal.Remove(envelope.Id);
-                applied++;
+                previouslyPending = context.Inbox.CaptureIds();
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (ex is MlsNativeException or MlsClientException or SolarApiException
-                or System.Net.Http.HttpRequestException or OperationCanceledException or IOException)
+            finally { _gate.Release(); }
+
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            request.CancelAfter(PendingRequestTimeout);
+            _authSession.ThrowIfChanged(version);
+            IReadOnlyList<SnE2eeEnvelope> page;
+            try
             {
-                // Preserve ordering inside this group without starving other groups.
-                blockedGroups.Add(envelope.GroupId);
-                System.Diagnostics.Debug.WriteLine($"[MLS] pending group blocked: {ex.GetType().Name}");
+                page = await _api.GetPendingMlsEnvelopesAsync(take, request.Token).ConfigureAwait(false);
             }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+                && (ex is SolarApiException or HttpRequestException || ex is OperationCanceledException && request.IsCancellationRequested))
+            {
+                context.DecryptPollRetryAt = Stopwatch.GetTimestamp() + 2 * Stopwatch.Frequency;
+                throw new MlsClientException("暂时无法读取 MLS 信封，请稍后重试。", recoverable: true, innerException: ex);
+            }
+            context.DecryptPollRetryAt = 0;
+            var receivedAt = Stopwatch.GetTimestamp();
+
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                _authSession.ThrowIfChanged(version);
+                if (!ReferenceEquals(_context, context)) throw new OperationCanceledException();
+                context.Inbox.Replace(page, take, previouslyPending, receivedAt);
+                return context;
+            }
+            finally { _gate.Release(); }
         }
-        context.LastPendingPoll = DateTimeOffset.UtcNow;
-        context.BlockedGroups = blockedGroups;
-        return applied;
+        finally { _pendingPull.Release(); }
     }
 
-    private static void ThrowIfGroupBlocked(Context context, string groupId)
+    private async Task<int> DrainPendingAsync(long version, CancellationToken cancellationToken)
     {
-        if (context.BlockedGroups.Contains(groupId))
+        await _pendingDrainer.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var applied = 0;
+            var failedGroups = new HashSet<string>(StringComparer.Ordinal);
+            var force = false;
+            var take = PendingPageSize;
+            while (true)
+            {
+                var context = await RefreshPendingPageAsync(version, force, cancellationToken, take: take).ConfigureAwait(false);
+                bool more;
+                bool full;
+                while (true)
+                {
+                    await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        _authSession.ThrowIfChanged(version);
+                        if (!ReferenceEquals(_context, context)) throw new OperationCanceledException();
+                        if (context.Inbox.Next() is not { } envelope)
+                        {
+                            more = context.Inbox.CanAdvance;
+                            full = context.Inbox.WasFull;
+                            take = Math.Max(take, context.Inbox.RequestedPageSize);
+                            break;
+                        }
+                        if (failedGroups.Contains(envelope.GroupId!))
+                        {
+                            context.Inbox.BlockedGroups.Add(envelope.GroupId!);
+                            continue;
+                        }
+                        if (await ProcessEnvelopeLockedAsync(context, envelope, cancellationToken).ConfigureAwait(false))
+                            applied++;
+                        else
+                            failedGroups.Add(envelope.GroupId!);
+                    }
+                    finally { _gate.Release(); }
+                }
+
+                if (!more)
+                {
+                    // The endpoint offers only take. A larger window can expose other
+                    // groups behind a blocked prefix without acknowledging bad envelopes.
+                    if (!full || take >= MaxPendingPageSize) break;
+                    take = MaxPendingPageSize;
+                }
+
+                // Acknowledging a page opens space at the head of the take-only endpoint.
+                force = true;
+            }
+
+            return applied;
+        }
+        finally { _pendingDrainer.Release(); }
+    }
+
+    private async Task PreparePendingGroupLockedAsync(Context context, string groupId, CancellationToken cancellationToken)
+    {
+        while (context.Inbox.Next(groupId) is { } envelope)
+        {
+            await ProcessEnvelopeLockedAsync(context, envelope, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (context.Inbox.BlockedGroups.Contains(groupId))
+        {
             throw new MlsClientException("此群组的 MLS 状态尚未同步完成，请稍后重试或在加密设置中恢复。", recoverable: true);
+        }
+        if (context.Inbox.WasFull)
+        {
+            QueuePendingDrain(context.SessionVersion);
+            throw new MlsClientException("MLS 信封较多，正在继续同步。请稍后重试。", recoverable: true);
+        }
+    }
+
+    private void QueuePendingDrain(long version)
+    {
+        lock (_pendingDrainLock)
+        {
+            if (_activePendingDrain == version) return;
+            _activePendingDrain = version;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var session = _authSession.LinkCancellation(version, _shutdown.Token);
+                await DrainPendingAsync(version, session.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is MlsClientException or MlsNativeException or SolarApiException
+                or System.Net.Http.HttpRequestException or OperationCanceledException or IOException or ObjectDisposedException)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MLS] pending drain will retry: {ex.GetType().Name}");
+            }
+            finally
+            {
+                lock (_pendingDrainLock)
+                {
+                    if (_activePendingDrain == version) _activePendingDrain = null;
+                }
+            }
+        });
+    }
+
+    private async Task<bool> ProcessEnvelopeLockedAsync(Context context, SnE2eeEnvelope envelope, CancellationToken cancellationToken)
+    {
+        var groupId = envelope.GroupId!;
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var token = operation.Token;
+        var version = context.SessionVersion;
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _authSession.ThrowIfChanged(version);
+            if (envelope.Id == Guid.Empty || envelope.Ciphertext is not { Length: > 0 } ciphertext
+                || envelope.Type is not (4 or 5 or 7) || context.Journal.IsUncertain(envelope.Id))
+            {
+                context.Inbox.BlockedGroups.Add(groupId);
+                return false;
+            }
+
+            var groupBytes = Encoding.UTF8.GetBytes(groupId);
+            if (!context.Journal.IsApplied(envelope.Id))
+            {
+                context.Journal.Mark(envelope.Id, applied: false);
+                if (envelope.Type == 5)
+                    await context.Engine.JoinWelcomeAsync(context.Identity.Signer, ciphertext, null, cancellationToken).ConfigureAwait(false);
+                else
+                {
+                    var result = await context.Engine.ProcessAsync(groupBytes, ciphertext, cancellationToken).ConfigureAwait(false);
+                    if (result.ApplicationMessage is { } plaintext) CryptographicOperations.ZeroMemory(plaintext);
+                }
+                context.Journal.Mark(envelope.Id, applied: true);
+            }
+
+            operation.CancelAfter(PendingRequestTimeout);
+            if (envelope.Type == 5)
+            {
+                var epoch = await context.Engine.GetEpochAsync(groupBytes, token).ConfigureAwait(false);
+                var deviceId = await _deviceIds.GetDeviceIdAsync(token).ConfigureAwait(false);
+                _authSession.ThrowIfChanged(version);
+                await _api.AddMlsDeviceMembershipAsync(deviceId, new AddMlsDeviceMembershipBody { GroupId = groupId, Epoch = epoch }, token).ConfigureAwait(false);
+            }
+            await PublishGroupInfoLockedAsync(context, groupId, token).ConfigureAwait(false);
+            _authSession.ThrowIfChanged(version);
+            await _api.AckMlsEnvelopeAsync(envelope.Id, token).ConfigureAwait(false);
+            context.Inbox.Acknowledge(envelope.Id);
+            context.Journal.Remove(envelope.Id);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested
+            || version != _authSession.Version || _authSession.IsTransitioning) { throw; }
+        catch (Exception ex) when (ex is MlsNativeException or MlsClientException or SolarApiException
+            or System.Net.Http.HttpRequestException or OperationCanceledException or IOException)
+        {
+            context.Inbox.BlockedGroups.Add(groupId);
+            System.Diagnostics.Debug.WriteLine($"[MLS] pending group blocked: {ex.GetType().Name}");
+            return false;
+        }
     }
 
     private async Task PublishGroupInfoLockedAsync(Context context, string groupId, CancellationToken cancellationToken)
@@ -532,11 +855,14 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         var groupBytes = Encoding.UTF8.GetBytes(groupId);
         if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false)) return;
         var epoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
+        var groupInfo = await context.Engine.ExportGroupInfoAsync(groupBytes, context.Identity.Signer, cancellationToken).ConfigureAwait(false);
+        var ratchetTree = await context.Engine.ExportRatchetTreeAsync(groupBytes, cancellationToken).ConfigureAwait(false);
+        _authSession.ThrowIfChanged(context.SessionVersion);
         await _api.UploadMlsGroupInfoAsync(groupId, new UploadGroupInfoBody
         {
             Epoch = epoch,
-            GroupInfo = await context.Engine.ExportGroupInfoAsync(groupBytes, context.Identity.Signer, cancellationToken).ConfigureAwait(false),
-            RatchetTree = await context.Engine.ExportRatchetTreeAsync(groupBytes, cancellationToken).ConfigureAwait(false),
+            GroupInfo = groupInfo,
+            RatchetTree = ratchetTree,
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -581,6 +907,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        await _shutdown.CancelAsync().ConfigureAwait(false);
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -598,23 +925,28 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
             try { await context.Engine.DisposeAsync().ConfigureAwait(false); }
             finally { ZeroIdentity(context.Identity); }
         }
-        _processedMessages.Clear();
     }
 
-    private sealed class Context(Guid accountId, MlsSecureIdentity identity, IMlsNativeEngine engine, bool isNewIdentity, MlsEnvelopeJournal journal, MlsFanoutOutbox outbox)
+    private sealed class Context(Guid accountId, long sessionVersion, MlsSecureIdentity identity, IMlsNativeEngine engine,
+        bool isNewIdentity, MlsEnvelopeJournal journal, MlsFanoutOutbox outbox)
     {
         public Guid AccountId { get; } = accountId;
+        public long SessionVersion { get; } = sessionVersion;
         public MlsSecureIdentity Identity { get; } = identity;
         public IMlsNativeEngine Engine { get; } = engine;
-        public bool IsNewIdentity { get; set; } = isNewIdentity;
+        public bool IsNewIdentity { get; set; }
+        public bool RefillInProgress { get; set; }
+        public long? NextRefillAt { get; set; }
+        // Only accessed under the pending fetch gate. Sends still require a fresh check.
+        public long DecryptPollRetryAt { get; set; }
         public MlsEnvelopeJournal Journal { get; } = journal;
         public MlsFanoutOutbox Outbox { get; } = outbox;
-        public DateTimeOffset LastPendingPoll { get; set; }
-        public HashSet<string> BlockedGroups { get; set; } = new(StringComparer.Ordinal);
+        public MlsPendingInbox Inbox { get; } = new();
+        public BoundedMlsSet<(string GroupId, Guid MessageId, string CiphertextHash)> ProcessedMessages { get; } = new(4096);
     }
 }
 
-public sealed class MlsClientException(string message, bool recoverable) : Exception(message)
+public sealed class MlsClientException(string message, bool recoverable, Exception? innerException = null) : Exception(message, innerException)
 {
     public bool Recoverable { get; } = recoverable;
 }
