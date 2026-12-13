@@ -108,6 +108,7 @@ public partial class ChatViewModel : ObservableObject
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowUserSearchPanel))]
     [NotifyPropertyChangedFor(nameof(UserSearchPanelVisibility))]
     public partial bool IsSearchingUsers { get; set; }
 
@@ -115,14 +116,17 @@ public partial class ChatViewModel : ObservableObject
     public partial string UserSearchQuery { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowUserSearchPanel))]
     [NotifyPropertyChangedFor(nameof(UserSearchPanelVisibility))]
     public partial bool HasUserSearchResults { get; set; }
 
     [ObservableProperty]
     public partial string UserSearchHintText { get; set; } = "输入用户名实时搜索，点选一键私聊";
 
+    public bool ShowUserSearchPanel => HasUserSearchResults || IsSearchingUsers;
+
     public Microsoft.UI.Xaml.Visibility UserSearchPanelVisibility =>
-        HasUserSearchResults || IsSearchingUsers
+        ShowUserSearchPanel
             ? Microsoft.UI.Xaml.Visibility.Visible
             : Microsoft.UI.Xaml.Visibility.Collapsed;
 
@@ -135,17 +139,22 @@ public partial class ChatViewModel : ObservableObject
     // ---- Full-text message search (shares the search box with user search) ----
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowMessageSearchPanel))]
+    [NotifyPropertyChangedFor(nameof(MessageSearchPanelVisibility))]
     public partial bool IsSearchingMessages { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowMessageSearchPanel))]
     [NotifyPropertyChangedFor(nameof(MessageSearchPanelVisibility))]
     public partial bool HasMessageSearchResults { get; set; }
 
     [ObservableProperty]
     public partial string MessageSearchHintText { get; set; } = string.Empty;
 
+    public bool ShowMessageSearchPanel => HasMessageSearchResults || IsSearchingMessages;
+
     public Microsoft.UI.Xaml.Visibility MessageSearchPanelVisibility =>
-        HasMessageSearchResults || IsSearchingMessages
+        ShowMessageSearchPanel
             ? Microsoft.UI.Xaml.Visibility.Visible
             : Microsoft.UI.Xaml.Visibility.Collapsed;
 
@@ -329,11 +338,14 @@ public partial class ChatViewModel : ObservableObject
     public partial string GroupEditName { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedGroup))]
     [NotifyPropertyChangedFor(nameof(SelectedGroupPanelVisibility))]
     public partial ChatGroupItemViewModel? SelectedGroup { get; set; }
 
+    public bool HasSelectedGroup => SelectedGroup is not null;
+
     public Visibility SelectedGroupPanelVisibility =>
-        SelectedGroup is null ? Visibility.Collapsed : Visibility.Visible;
+        HasSelectedGroup ? Visibility.Visible : Visibility.Collapsed;
 
     partial void OnSelectedGroupChanged(ChatGroupItemViewModel? value)
     {
@@ -416,21 +428,190 @@ public partial class ChatViewModel : ObservableObject
 
     private void OnWsPacket(object? sender, ChatWsPacket packet)
     {
-        // List-level: any message traffic → soft refresh room list, debounced —
-        // a busy room otherwise triggers a full HTTP + SQLite reload per packet.
+        if (string.IsNullOrWhiteSpace(packet.Type))
+        {
+            return;
+        }
+
+        // Ephemeral typing/presence events never alter room rows or unread counters.
+        if (packet.Type.Contains("typing", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        // Fast incremental path: apply new/edited messages or read receipts directly to the
+        // single matching ChatRoomListItem in O(1) without firing 6 HTTP requests + full rebuild.
+        var isNewMessage = packet.Type.Equals("messages.new", StringComparison.OrdinalIgnoreCase)
+            || packet.Type.Equals("message.new", StringComparison.OrdinalIgnoreCase)
+            || packet.Type.Equals("messages.created", StringComparison.OrdinalIgnoreCase)
+            || packet.Type.Equals("message.created", StringComparison.OrdinalIgnoreCase);
+        var isMessageEdit = !isNewMessage
+            && (packet.Type.Equals("messages.update", StringComparison.OrdinalIgnoreCase)
+                || packet.Type.Equals("message.update", StringComparison.OrdinalIgnoreCase)
+                || packet.Type.Equals("messages.edit", StringComparison.OrdinalIgnoreCase)
+                || packet.Type.Equals("message.edit", StringComparison.OrdinalIgnoreCase));
+
+        if ((isNewMessage || isMessageEdit)
+            && packet.Data is { ValueKind: System.Text.Json.JsonValueKind.Object } msgData)
+        {
+            SnChatMessage? parsed = null;
+            try
+            {
+                parsed = System.Text.Json.JsonSerializer.Deserialize<SnChatMessage>(msgData, JsonDefaults.Options);
+            }
+            catch
+            {
+                // Fall back to debounced refresh if payload cannot be deserialized cleanly.
+            }
+
+            if (parsed is { ChatRoomId: var roomId } && roomId != Guid.Empty)
+            {
+                var captured = parsed;
+                void ApplyMsg() => ApplyIncrementalWsMessage(captured, isNewMessage);
+                if (App.DispatcherQueue is { } dq && !dq.HasThreadAccess)
+                {
+                    dq.TryEnqueue(ApplyMsg);
+                }
+                else
+                {
+                    ApplyMsg();
+                }
+
+                return;
+            }
+        }
+
+        if ((packet.Type.Equals("messages.read", StringComparison.OrdinalIgnoreCase)
+             || packet.Type.Equals("message.read", StringComparison.OrdinalIgnoreCase))
+            && packet.Data is { ValueKind: System.Text.Json.JsonValueKind.Object } readData
+            && TryReadGuidProperty(readData, "chat_room_id", out var readRoomId))
+        {
+            void ApplyRead() => ApplyIncrementalWsRead(readRoomId);
+            if (App.DispatcherQueue is { } dq && !dq.HasThreadAccess)
+            {
+                dq.TryEnqueue(ApplyRead);
+            }
+            else
+            {
+                ApplyRead();
+            }
+
+            return;
+        }
+
+        // Structural room/invite/group/deletion events fall back to debounced soft refresh.
         if (!packet.Type.StartsWith("messages.", StringComparison.OrdinalIgnoreCase) &&
             !packet.Type.StartsWith("chat.", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        if (App.DispatcherQueue is { } dq && !dq.HasThreadAccess)
+        if (App.DispatcherQueue is { } dispatcher && !dispatcher.HasThreadAccess)
         {
-            dq.TryEnqueue(ScheduleWsRefresh);
+            dispatcher.TryEnqueue(ScheduleWsRefresh);
             return;
         }
 
         ScheduleWsRefresh();
+    }
+
+    private void ApplyIncrementalWsMessage(SnChatMessage message, bool isNewMessage)
+    {
+        var index = -1;
+        for (var i = 0; i < Rooms.Count; i++)
+        {
+            if (Rooms[i].RoomId == message.ChatRoomId)
+            {
+                index = i;
+                break;
+            }
+        }
+
+        if (index < 0)
+        {
+            // Unknown room (e.g. brand-new DM or invited room): run debounced full refresh.
+            ScheduleWsRefresh();
+            return;
+        }
+
+        var row = Rooms[index];
+        var isOwn = ChatMessageNotifier.IsOwnMessage(message, _authService.CurrentAccount?.Id);
+        var isActiveRoom = _messageNotifier.ActiveRoomId is { } active && active == message.ChatRoomId;
+        var nextUnread = isNewMessage && !isOwn && !isActiveRoom
+            ? row.UnreadCount + 1
+            : row.UnreadCount;
+        var stamp = message.EditedAt ?? message.UpdatedAt ?? message.CreatedAt;
+
+        var (previewChanged, unreadChanged) = row.ApplySync(message, nextUnread, stamp);
+        if (previewChanged && index > 0)
+        {
+            Rooms.Move(index, 0);
+        }
+
+        if (unreadChanged)
+        {
+            TotalUnreadCount = SumRoomUnread();
+            NoteLocalUnreadChange();
+        }
+
+        if (previewChanged || unreadChanged)
+        {
+            _ = _cache.UpdateRoomPreviewPersistedAsync(
+                message.ChatRoomId,
+                message,
+                row.UnreadCount,
+                message.RoomSequence,
+                stamp);
+            RefreshStatusText();
+        }
+    }
+
+    private void ApplyIncrementalWsRead(Guid roomId)
+    {
+        for (var i = 0; i < Rooms.Count; i++)
+        {
+            var row = Rooms[i];
+            if (row.RoomId != roomId)
+            {
+                continue;
+            }
+
+            if (row.UnreadCount > 0)
+            {
+                row.MarkReadLocal();
+                TotalUnreadCount = SumRoomUnread();
+                NoteLocalUnreadChange();
+                _ = _cache.MarkRoomReadPersistedAsync(roomId, row.PreviewSequence);
+                RefreshStatusText();
+            }
+
+            return;
+        }
+    }
+
+    private int SumRoomUnread()
+    {
+        var total = 0;
+        for (var i = 0; i < Rooms.Count; i++)
+        {
+            total += Rooms[i].UnreadCount;
+        }
+
+        return total;
+    }
+
+    private static bool TryReadGuidProperty(System.Text.Json.JsonElement obj, string name, out Guid value)
+    {
+        if (obj.TryGetProperty(name, out var prop)
+            && prop.ValueKind == System.Text.Json.JsonValueKind.String
+            && Guid.TryParse(prop.GetString(), out value)
+            && value != Guid.Empty)
+        {
+            return true;
+        }
+
+        value = Guid.Empty;
+        return false;
     }
 
     private void ScheduleWsRefresh()
@@ -668,9 +849,17 @@ public partial class ChatViewModel : ObservableObject
                     ?? cachedRaw.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
             }
 
-            if (rooms.Count > 0 || cachedSummary is { Count: > 0 })
+            if (Rooms.Count == 0 && (rooms.Count > 0 || cachedSummary is { Count: > 0 }))
             {
-                MergeRooms(BuildItems(rooms, cachedSummary, meId));
+                var initialItems = await BoundedPriorityWorkQueue.Shared
+                    .RunAsync(WorkPriority.High, () => BuildItems(rooms, cachedSummary, meId))
+                    .ConfigureAwait(true);
+                if (!IsCurrent())
+                {
+                    return;
+                }
+
+                MergeRooms(initialItems);
             }
 
             var (summaryResult, summaryOk) = await summaryTask.ConfigureAwait(true);
@@ -687,12 +876,32 @@ public partial class ChatViewModel : ObservableObject
                     KeepLocalReads(summary);
                     if (writer is not null)
                         _cache.SetSummary(summary, expectedWriter: writer);
-                    MergeRooms(BuildItems(rooms, summary, meId));
+                    var finalItems = await BoundedPriorityWorkQueue.Shared
+                        .RunAsync(WorkPriority.High, () => BuildItems(rooms, summary, meId))
+                        .ConfigureAwait(true);
+                    if (!IsCurrent())
+                    {
+                        return;
+                    }
+
+                    MergeRooms(finalItems);
                 }
             }
             else
             {
                 summary = cachedSummary;
+                if (Rooms.Count > 0 && (rooms.Count > 0 || summary is { Count: > 0 }))
+                {
+                    var fallbackItems = await BoundedPriorityWorkQueue.Shared
+                        .RunAsync(WorkPriority.High, () => BuildItems(rooms, summary, meId))
+                        .ConfigureAwait(true);
+                    if (!IsCurrent())
+                    {
+                        return;
+                    }
+
+                    MergeRooms(fallbackItems);
+                }
             }
 
             if (!IsCurrent())
@@ -1673,15 +1882,29 @@ public partial class ChatViewModel : ObservableObject
 
     private void MergeRooms(List<ChatRoomListItem> next)
     {
-        // Build map of existing by room id
-        var existing = Rooms.ToDictionary(r => r.RoomId);
-        var wanted = next.Select(r => r.RoomId).ToHashSet();
-        for (var i = Rooms.Count - 1; i >= 0; i--)
-            if (!wanted.Contains(Rooms[i].RoomId)) Rooms.RemoveAt(i);
-        var position = 0;
-
-        foreach (var n in next)
+        // Pre-sized direct maps avoid LINQ ToDictionary / Select / ToHashSet allocations.
+        var existing = new Dictionary<Guid, ChatRoomListItem>(Rooms.Count);
+        for (var i = 0; i < Rooms.Count; i++)
         {
+            var r = Rooms[i];
+            existing[r.RoomId] = r;
+        }
+
+        var wanted = new HashSet<Guid>(next.Count);
+        for (var i = 0; i < next.Count; i++)
+        {
+            wanted.Add(next[i].RoomId);
+        }
+
+        for (var i = Rooms.Count - 1; i >= 0; i--)
+        {
+            if (!wanted.Contains(Rooms[i].RoomId)) Rooms.RemoveAt(i);
+        }
+
+        var position = 0;
+        for (var k = 0; k < next.Count; k++)
+        {
+            var n = next[k];
             if (existing.TryGetValue(n.RoomId, out var old))
             {
                 // Reuse avatar image if same url
@@ -1720,10 +1943,9 @@ public partial class ChatViewModel : ObservableObject
         Dictionary<string, ChatSummaryResponse>? summary,
         Guid? meId)
     {
-        var list = new List<ChatRoomListItem>();
-
         if (rooms.Count == 0 && summary is { Count: > 0 })
         {
+            var syntheticList = new List<ChatRoomListItem>(summary.Count);
             foreach (var (key, value) in summary)
             {
                 if (!Guid.TryParse(key, out var id))
@@ -1751,23 +1973,53 @@ public partial class ChatViewModel : ObservableObject
                         }]
                         : null,
                 };
-                list.Add(new ChatRoomListItem(synthetic, value, _imageLoader, meId));
+                syntheticList.Add(new ChatRoomListItem(synthetic, value, _imageLoader, meId));
             }
 
-            return list;
+            return syntheticList;
         }
 
-        foreach (var room in rooms.OrderByDescending(r => GetSortKey(r, summary)))
+        if (rooms.Count == 0)
         {
-            ChatSummaryResponse? s = null;
-            if (summary is not null)
-            {
-                summary.TryGetValue(room.Id.ToString(), out s);
-                s ??= summary.FirstOrDefault(kv =>
-                    string.Equals(kv.Key, room.Id.ToString("D"), StringComparison.OrdinalIgnoreCase)).Value;
-            }
+            return [];
+        }
 
-            list.Add(new ChatRoomListItem(room, s, _imageLoader, meId));
+        // Index summary once by Guid to eliminate O(R * S) Guid.ToString() allocations and linear scans.
+        Dictionary<Guid, ChatSummaryResponse>? summaryById = null;
+        if (summary is { Count: > 0 })
+        {
+            summaryById = new Dictionary<Guid, ChatSummaryResponse>(summary.Count);
+            foreach (var kv in summary)
+            {
+                if (Guid.TryParse(kv.Key, out var roomId))
+                {
+                    summaryById.TryAdd(roomId, kv.Value);
+                }
+            }
+        }
+
+        var entries = new (SnChatRoom Room, ChatSummaryResponse? Summary, DateTimeOffset SortKey)[rooms.Count];
+        for (var i = 0; i < rooms.Count; i++)
+        {
+            var room = rooms[i];
+            ChatSummaryResponse? s = null;
+            summaryById?.TryGetValue(room.Id, out s);
+            var sortKey = s?.LastMessage?.CreatedAt
+                ?? room.UpdatedAt
+                ?? room.CreatedAt
+                ?? DateTimeOffset.MinValue;
+            entries[i] = (room, s, sortKey);
+        }
+
+        if (entries.Length > 1)
+        {
+            Array.Sort(entries, static (a, b) => b.SortKey.CompareTo(a.SortKey));
+        }
+
+        var list = new List<ChatRoomListItem>(entries.Length);
+        for (var i = 0; i < entries.Length; i++)
+        {
+            list.Add(new ChatRoomListItem(entries[i].Room, entries[i].Summary, _imageLoader, meId));
         }
 
         return list;
@@ -1778,15 +2030,5 @@ public partial class ChatViewModel : ObservableObject
         // Avatars: FastWin2DImage binds AvatarUrl (GPU). No BitmapImage prefetch.
         _avatarsLoaded = true;
         return Task.CompletedTask;
-    }
-
-    private static DateTimeOffset GetSortKey(SnChatRoom room, Dictionary<string, ChatSummaryResponse>? summary)
-    {
-        if (summary is not null && summary.TryGetValue(room.Id.ToString(), out var s) && s.LastMessage?.CreatedAt is { } t)
-        {
-            return t;
-        }
-
-        return room.UpdatedAt ?? room.CreatedAt ?? DateTimeOffset.MinValue;
     }
 }

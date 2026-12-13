@@ -5,6 +5,28 @@ namespace SolarWin.Tests;
 public sealed class LeasedLruCacheTests
 {
     [Fact]
+    public void AssociatedSurfaceIsReleasedOnlyAfterLastLeaseAndBeforeBitmap()
+    {
+        var bitmap = new TrackedDisposable();
+        var released = 0;
+        using var cache = new LeasedLruCache<string, TrackedDisposable>(10, beforeDispose: value =>
+        {
+            Assert.Same(bitmap, value);
+            Assert.False(value.IsDisposed);
+            released++;
+        });
+        var first = cache.AddOrAcquire("image", bitmap, 10)!;
+        Assert.True(cache.TryAcquire("image", out var second));
+        cache.Clear();
+        first.Dispose();
+        Assert.Equal(0, released);
+        second!.Dispose();
+        second.Dispose();
+        Assert.True(bitmap.IsDisposed);
+        Assert.Equal(1, released);
+    }
+
+    [Fact]
     public void EvictionDisposesLeastRecentlyUsedUnleasedValue()
     {
         using var cache = new LeasedLruCache<string, TrackedDisposable>(20);

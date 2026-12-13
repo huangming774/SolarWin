@@ -98,16 +98,18 @@ public sealed partial class PostFeedPage : Page
 
     private async void LikePost_OnClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        if (sender is FrameworkElement { Tag: PostItemViewModel item } element)
         {
+            CompositionMotion.SpringPulse(element, peakScale: 1.2f, durationMs: 160);
             await ViewModel.ToggleLikeAsync(item).ConfigureAwait(true);
         }
     }
 
     private async void BookmarkPost_OnClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        if (sender is FrameworkElement { Tag: PostItemViewModel item } element)
         {
+            CompositionMotion.SpringPulse(element, peakScale: 1.2f, durationMs: 160);
             await ViewModel.ToggleBookmarkAsync(item).ConfigureAwait(true);
         }
     }

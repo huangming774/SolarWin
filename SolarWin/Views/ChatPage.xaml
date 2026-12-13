@@ -68,10 +68,12 @@
                             Text="{x:Bind ViewModel.WsStatusText, Mode=OneWay}" />
                     </Border>
                     <ProgressRing
+                        x:Name="ToolbarBusyRing"
+                        x:Load="{x:Bind ViewModel.ShowToolbarBusy, Mode=OneWay}"
                         Width="16"
                         Height="16"
                         VerticalAlignment="Center"
-                        IsActive="{x:Bind ViewModel.ShowToolbarBusy, Mode=OneWay}" />
+                        IsActive="True" />
                 </StackPanel>
                 <TextBlock
                     Style="{StaticResource ChatMetadataStyle}"
@@ -265,11 +267,12 @@
                 </Grid>
 
                 <Border
+                    x:Name="SelectedGroupPanel"
+                    x:Load="{x:Bind ViewModel.HasSelectedGroup, Mode=OneWay}"
                     Grid.Row="2"
                     Padding="10"
                     Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                    CornerRadius="10"
-                    Visibility="{x:Bind ViewModel.SelectedGroupPanelVisibility, Mode=OneWay}">
+                    CornerRadius="10">
                     <StackPanel Spacing="8">
                         <Grid>
                             <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="编辑所选分组" />
@@ -328,12 +331,13 @@
                     QuerySubmitted="UserSearchBox_OnQuerySubmitted"
                     Text="{x:Bind ViewModel.UserSearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 <ProgressRing
+                    x:Name="UserSearchBusyRing"
+                    x:Load="{x:Bind ViewModel.IsSearchingUsers, Mode=OneWay}"
                     Grid.Column="1"
                     Width="18"
                     Height="18"
                     VerticalAlignment="Center"
-                    IsActive="{x:Bind ViewModel.IsSearchingUsers, Mode=OneWay}"
-                    Visibility="{x:Bind ViewModel.IsSearchingUsers, Mode=OneWay}" />
+                    IsActive="True" />
             </Grid>
 
             <!-- Auxiliary panels (search results, invites, inline errors) stacked cleanly with zero row collision -->
@@ -350,10 +354,11 @@
                 </InfoBar>
 
                 <Border
+                    x:Name="UserSearchPanel"
+                    x:Load="{x:Bind ViewModel.ShowUserSearchPanel, Mode=OneWay}"
                     MaxHeight="210"
                     Padding="8"
-                    Style="{StaticResource ChatCardStyle}"
-                    Visibility="{x:Bind ViewModel.UserSearchPanelVisibility, Mode=OneWay}">
+                    Style="{StaticResource ChatCardStyle}">
                     <ListView
                         IsItemClickEnabled="True"
                         ItemClick="UserSearch_OnItemClick"
@@ -402,10 +407,11 @@
                 </Border>
 
                 <Border
+                    x:Name="MessageSearchPanel"
+                    x:Load="{x:Bind ViewModel.ShowMessageSearchPanel, Mode=OneWay}"
                     MaxHeight="280"
                     Padding="8"
-                    Style="{StaticResource ChatCardStyle}"
-                    Visibility="{x:Bind ViewModel.MessageSearchPanelVisibility, Mode=OneWay}">
+                    Style="{StaticResource ChatCardStyle}">
                     <Grid RowSpacing="6">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -466,11 +472,12 @@
                 </Border>
 
                 <Expander
+                    x:Name="PendingInvitesExpander"
+                    x:Load="{x:Bind ViewModel.HasPendingInvites, Mode=OneWay}"
                     HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Stretch"
                     CornerRadius="12"
-                    Header="待处理邀请"
-                    Visibility="{x:Bind ViewModel.PendingInvitesVisibility, Mode=OneWay}">
+                    Header="待处理邀请">
                     <ListView
                         MaxHeight="150"
                         ItemsSource="{x:Bind ViewModel.PendingInvites, Mode=OneWay}"

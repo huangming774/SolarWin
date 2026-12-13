@@ -109,11 +109,11 @@
                         Style="{StaticResource ExploreSecondaryTextStyle}"
                         Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
                         Visibility="{x:Bind ViewModel.StatusVisibility, Mode=OneWay}" />
-                    <ProgressRing
+                    <ProgressRing x:Name="IsBusyRing" x:Load="{x:Bind ViewModel.IsBusy, Mode=OneWay}"
                         Width="16"
                         Height="16"
                         VerticalAlignment="Center"
-                        IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
+                        IsActive="True" />
                 </StackPanel>
 
                 <Button
@@ -439,7 +439,7 @@
 
             <!-- 1: Publishers & Collections -->
             <ScrollViewer
-                x:Name="PublishersPanel"
+                x:Name="PublishersPanel" x:Load="False"
                 HorizontalContentAlignment="Stretch"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto"
@@ -458,7 +458,7 @@
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE721;" Style="{StaticResource ExploreSectionIconStyle}" />
                                 <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="搜索发布者" />
-                                <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsSearchingPublishers, Mode=OneWay}" />
+                                <ProgressRing x:Name="IsSearchingPublishersRing" x:Load="{x:Bind ViewModel.IsSearchingPublishers, Mode=OneWay}" Width="16" Height="16" IsActive="True" />
                             </StackPanel>
 
                             <AutoSuggestBox
@@ -693,7 +693,7 @@
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE8F4;" Style="{StaticResource ExploreSectionIconStyle}" />
                                 <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="浏览发布者合集" />
-                                <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsLoadingCollections, Mode=OneWay}" />
+                                <ProgressRing x:Name="IsLoadingCollectionsRing" x:Load="{x:Bind ViewModel.IsLoadingCollections, Mode=OneWay}" Width="16" Height="16" IsActive="True" />
                             </StackPanel>
 
                             <AutoSuggestBox
@@ -761,7 +761,7 @@
 
             <!-- 2: Stickers -->
             <ScrollViewer
-                x:Name="StickersPanel"
+                x:Name="StickersPanel" x:Load="False"
                 HorizontalContentAlignment="Stretch"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto"
@@ -780,7 +780,7 @@
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE76E;" Style="{StaticResource ExploreSectionIconStyle}" />
                                 <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="贴纸广场" />
-                                <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsSearchingStickers, Mode=OneWay}" />
+                                <ProgressRing x:Name="IsSearchingStickersRing" x:Load="{x:Bind ViewModel.IsSearchingStickers, Mode=OneWay}" Width="16" Height="16" IsActive="True" />
                             </StackPanel>
                             <TextBlock
                                 Style="{StaticResource ExploreSecondaryTextStyle}"
@@ -823,12 +823,6 @@
                                                             <StackPanel Spacing="6">
                                                                 <Grid Height="76">
                                                                     <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="8" />
-                                                                    <ProgressRing
-                                                                        Width="20"
-                                                                        Height="20"
-                                                                        HorizontalAlignment="Center"
-                                                                        VerticalAlignment="Center"
-                                                                        IsActive="{Binding IsLoading, ElementName=SearchPackIconImg, Mode=OneWay}" />
                                                                     <controls:FastWin2DImage
                                                                         x:Name="SearchPackIconImg"
                                                                         Height="76"
@@ -883,12 +877,6 @@
                                                     <StackPanel Spacing="4">
                                                         <Grid Height="68">
                                                             <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="6" />
-                                                            <ProgressRing
-                                                                Width="18"
-                                                                Height="18"
-                                                                HorizontalAlignment="Center"
-                                                                VerticalAlignment="Center"
-                                                                IsActive="{Binding IsLoading, ElementName=HitStickerImg, Mode=OneWay}" />
                                                             <controls:FastWin2DImage
                                                                 x:Name="HitStickerImg"
                                                                 Height="68"
@@ -934,7 +922,7 @@
                                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <FontIcon Glyph="&#xE8B9;" Style="{StaticResource ExploreSectionIconStyle}" />
                                     <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="{x:Bind ViewModel.OpenPackTitle, Mode=OneWay}" />
-                                    <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsLoadingPack, Mode=OneWay}" />
+                                    <ProgressRing x:Name="IsLoadingPackRing" x:Load="{x:Bind ViewModel.IsLoadingPack, Mode=OneWay}" Width="16" Height="16" IsActive="True" />
                                 </StackPanel>
                                 <Button
                                     Grid.Column="1"
@@ -965,12 +953,6 @@
                                             <StackPanel Spacing="4">
                                                 <Grid Height="68">
                                                     <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="6" />
-                                                    <ProgressRing
-                                                        Width="18"
-                                                        Height="18"
-                                                        HorizontalAlignment="Center"
-                                                        VerticalAlignment="Center"
-                                                        IsActive="{Binding IsLoading, ElementName=OpenPackStickerImg, Mode=OneWay}" />
                                                     <controls:FastWin2DImage
                                                         x:Name="OpenPackStickerImg"
                                                         Height="68"
@@ -1034,12 +1016,6 @@
                                             <StackPanel Spacing="6">
                                                 <Grid Height="76">
                                                     <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="8" />
-                                                    <ProgressRing
-                                                        Width="20"
-                                                        Height="20"
-                                                        HorizontalAlignment="Center"
-                                                        VerticalAlignment="Center"
-                                                        IsActive="{Binding IsLoading, ElementName=PackIconImg, Mode=OneWay}" />
                                                     <controls:FastWin2DImage
                                                         x:Name="PackIconImg"
                                                         Height="76"
@@ -1083,7 +1059,7 @@
 
             <!-- 3: Bookmarks, Drafts & Subscriptions -->
             <ScrollViewer
-                x:Name="LibraryPanel"
+                x:Name="LibraryPanel" x:Load="False"
                 HorizontalContentAlignment="Stretch"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto"
@@ -1373,7 +1349,7 @@
 
             <!-- 4: Awards & Sponsorship -->
             <ScrollViewer
-                x:Name="SupportPanel"
+                x:Name="SupportPanel" x:Load="False"
                 HorizontalContentAlignment="Stretch"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto"
@@ -1483,7 +1459,7 @@
                                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                     <FontIcon Glyph="&#xE81C;" Style="{StaticResource ExploreSectionIconStyle}" />
                                     <TextBlock Style="{StaticResource ExploreSectionTitleStyle}" Text="近期打赏记录" />
-                                    <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsLoadingAwards, Mode=OneWay}" />
+                                    <ProgressRing x:Name="IsLoadingAwardsRing" x:Load="{x:Bind ViewModel.IsLoadingAwards, Mode=OneWay}" Width="16" Height="16" IsActive="True" />
                                 </StackPanel>
                                 <Button
                                     Grid.Column="1"

@@ -78,7 +78,7 @@ public partial class PostsViewModel : ObservableObject
         };
     }
 
-    public ObservableCollection<PostItemViewModel> Items { get; } = [];
+    public RangeObservableCollection<PostItemViewModel> Items { get; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmpty))]
@@ -390,6 +390,8 @@ public partial class PostsViewModel : ObservableObject
         return true;
     }
 
+    public bool HasPendingMedia => PendingAttachments.Count > 0;
+
     public Microsoft.UI.Xaml.Visibility PendingAttachmentsVisibility =>
         PendingAttachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -509,8 +511,21 @@ public partial class PostsViewModel : ObservableObject
             }
 
             if (generation != _loadGeneration) return;
-            Items.Clear();
-            AppendPostsSafe(loaded);
+            var prepared = await ForAccountAsync(
+                PostPrepPipeline.PrepareFeedBatchAsync(
+                    loaded,
+                    existingIds: null,
+                    maxCount: MaxFeedItems,
+                    topLevelOnly: true,
+                    requireNonEmptyId: true,
+                    takeTailWhenOverMax: true,
+                    priority: WorkPriority.High,
+                    cancellationToken: ct),
+                accountVersion).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            if (generation != _loadGeneration) return;
+
+            Items.ReplaceAll(MaterializeFeedItems(prepared));
             if (Items.Count == 0) _emptyFeedRefresh.MarkLoaded();
             StatusText = FormatStatusText();
         }
@@ -567,7 +582,23 @@ public partial class PostsViewModel : ObservableObject
             ct.ThrowIfCancellationRequested();
             if (generation != _loadGeneration) return;
 
-            AppendPostsSafe(list);
+            var existingIds = SnapshotExistingIds();
+            var prepared = await ForAccountAsync(
+                PostPrepPipeline.PrepareFeedBatchAsync(
+                    list,
+                    existingIds: existingIds,
+                    maxCount: MaxFeedItems,
+                    topLevelOnly: true,
+                    requireNonEmptyId: true,
+                    takeTailWhenOverMax: false,
+                    priority: WorkPriority.Normal,
+                    cancellationToken: ct),
+                accountVersion).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            if (generation != _loadGeneration) return;
+
+            await Items.AppendWindowAsync(MaterializeFeedItems(prepared), MaxFeedItems, ct);
+            if (generation != _loadGeneration) return;
             StatusText = FormatStatusText();
         }
         catch (OperationCanceledException)
@@ -679,8 +710,20 @@ public partial class PostsViewModel : ObservableObject
         return true;
     }
 
-    private static int CountTopLevelPosts(IEnumerable<SnPost> posts)
-        => posts.Count(p => p.Id != Guid.Empty && p.RepliedPostId is null && p.RepliedPost is null);
+    private static int CountTopLevelPosts(IReadOnlyList<SnPost> posts)
+    {
+        var count = 0;
+        for (var i = 0; i < posts.Count; i++)
+        {
+            var p = posts[i];
+            if (p.Id != Guid.Empty && p.RepliedPostId is null && p.RepliedPost is null)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
 
     private string FormatStatusText()
     {
@@ -744,47 +787,37 @@ public partial class PostsViewModel : ObservableObject
         OnPropertyChanged(nameof(EmptyMessage));
     }
 
-    private void AppendPostsSafe(IEnumerable<SnPost> posts)
+    private HashSet<Guid> SnapshotExistingIds()
     {
-        foreach (var post in posts)
+        var seen = new HashSet<Guid>(Items.Count);
+        for (var i = 0; i < Items.Count; i++)
         {
-            if (post.Id == Guid.Empty)
+            var id = Items[i].Post.Id;
+            if (id != Guid.Empty)
             {
-                continue;
+                seen.Add(id);
             }
+        }
 
-            // The main feed is for top-level posts. Replies belong to the post
-            // detail view's dedicated replies section.
-            if (post.RepliedPostId is not null || post.RepliedPost is not null)
-            {
-                continue;
-            }
+        return seen;
+    }
 
-            // Avoid duplicates when mixing timeline + public fallbacks
-            if (Items.Any(i => i.Post.Id == post.Id))
-            {
-                continue;
-            }
-
+    private IEnumerable<PostItemViewModel> MaterializeFeedItems(IReadOnlyList<PreparedPostData> prepared)
+    {
+        for (var i = 0; i < prepared.Count; i++)
+        {
+            PostItemViewModel card;
             try
             {
-                Items.Add(new PostItemViewModel(post, _imageLoader));
+                card = new PostItemViewModel(prepared[i], _imageLoader);
             }
             catch
             {
                 // One bad card must not wipe the whole feed.
+                continue;
             }
-        }
 
-        TrimFeedWindow();
-    }
-
-    /// <summary>Keep at most <see cref="MaxFeedItems"/> cards; drop from the top (older).</summary>
-    private void TrimFeedWindow()
-    {
-        while (Items.Count > MaxFeedItems)
-        {
-            Items.RemoveAt(0);
+            yield return card;
         }
     }
 
@@ -899,6 +932,7 @@ public partial class PostsViewModel : ObservableObject
         OnPropertyChanged(nameof(ComposerCounterText));
         OnPropertyChanged(nameof(IsComposerEnabled));
         OnPropertyChanged(nameof(CanAddAttachments));
+        OnPropertyChanged(nameof(HasPendingMedia));
         OnPropertyChanged(nameof(PendingAttachmentsVisibility));
         OnPropertyChanged(nameof(PendingAttachmentSummary));
         OnPropertyChanged(nameof(PendingAttachmentSummaryVisibility));

@@ -54,14 +54,15 @@ public sealed partial class SphereExplorePage : Page
         HeaderContainer.Padding = new Thickness(horizontal, compact ? 12 : 16, horizontal, 10);
         var panelPadding = new Thickness(horizontal, 4, horizontal, 32);
         DiscoverContent.Padding = panelPadding;
-        PublishersContent.Padding = panelPadding;
-        StickersContent.Padding = panelPadding;
-        LibraryContent.Padding = panelPadding;
-        SupportContent.Padding = panelPadding;
+        if (PublishersContent is not null) PublishersContent.Padding = panelPadding;
+        if (StickersContent is not null) StickersContent.Padding = panelPadding;
+        if (LibraryContent is not null) LibraryContent.Padding = panelPadding;
+        if (SupportContent is not null) SupportContent.Padding = panelPadding;
 
         SetTwoColumnGrid(TagsCategoriesGrid, TagsCol, CategoriesCol, CategoriesCard, stack: width < 780);
-        SetTwoColumnGrid(MonetizeGrid, AwardCol, SponsorCol, SponsorCard, stack: width < 720);
+        if (MonetizeGrid is not null) SetTwoColumnGrid(MonetizeGrid, AwardCol, SponsorCol, SponsorCard, stack: width < 720);
 
+        if (CreatePublisherGrid is null) return;
         if (width < 660)
         {
             CreatePublisherGrid.ColumnSpacing = 0;
@@ -114,11 +115,26 @@ public sealed partial class SphereExplorePage : Page
     private void ExploreSelectorBar_OnSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         var tag = sender.SelectedItem?.Tag as string ?? "0";
-        DiscoverPanel.Visibility = tag == "0" ? Visibility.Visible : Visibility.Collapsed;
-        PublishersPanel.Visibility = tag == "1" ? Visibility.Visible : Visibility.Collapsed;
-        StickersPanel.Visibility = tag == "2" ? Visibility.Visible : Visibility.Collapsed;
-        LibraryPanel.Visibility = tag == "3" ? Visibility.Visible : Visibility.Collapsed;
-        SupportPanel.Visibility = tag == "4" ? Visibility.Visible : Visibility.Collapsed;
+        var (tabIndex, section) = tag switch
+        {
+            "1" => (1, nameof(PublishersPanel)),
+            "2" => (2, nameof(StickersPanel)),
+            "3" => (3, nameof(LibraryPanel)),
+            "4" => (4, nameof(SupportPanel)),
+            _ => (0, nameof(DiscoverPanel)),
+        };
+        // FindName materializes this tab on first use. Keep its form fields and scroll position.
+        if (FindName(section) is not ScrollViewer selected) return;
+        foreach (var panel in new[] { DiscoverPanel, PublishersPanel, StickersPanel, LibraryPanel, SupportPanel })
+        {
+            if (panel is not null) panel.Visibility = ReferenceEquals(panel, selected)
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+        UpdateResponsiveLayout(ActualWidth);
+        if (IsLoaded)
+        {
+            _ = ViewModel.EnsureTabLoadedAsync(tabIndex);
+        }
     }
 
     private void ErrorInfoBar_OnCloseButtonClick(InfoBar sender, object args)

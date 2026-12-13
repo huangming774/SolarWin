@@ -5,9 +5,17 @@ namespace SolarWin.Helpers;
 /// <summary>
 /// Parse API list payloads that may be a bare array or wrapped object
 /// (Solian web: data / items / rooms for /messager/chat).
+/// Supports streaming UTF-8 <see cref="Stream"/> and <see cref="ReadOnlyMemory{T}"/> overloads
+/// to avoid allocating large intermediate UTF-16 response strings.
 /// </summary>
 public static class JsonListParser
 {
+    private static readonly string[] ListEnvelopeProperties =
+    [
+        "data", "items", "rooms", "results", "content", "files", "messages",
+        "notifications", "posts", "events",
+    ];
+
     public static List<T> ParseList<T>(string json)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -16,8 +24,44 @@ public static class JsonListParser
         }
 
         using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
+        return ParseListFromRoot<T>(doc.RootElement);
+    }
 
+    public static List<T> ParseList<T>(ReadOnlyMemory<byte> utf8Json)
+    {
+        if (IsBlankUtf8(utf8Json.Span))
+        {
+            return [];
+        }
+
+        using var doc = JsonDocument.Parse(utf8Json);
+        return ParseListFromRoot<T>(doc.RootElement);
+    }
+
+    public static async Task<List<T>> ParseListAsync<T>(
+        Stream utf8Json,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(utf8Json);
+        if (utf8Json.CanSeek && utf8Json.Length == 0)
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = await JsonDocument.ParseAsync(utf8Json, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            return ParseListFromRoot<T>(doc.RootElement);
+        }
+        catch (JsonException) when (utf8Json.CanSeek && utf8Json.Position == 0)
+        {
+            return [];
+        }
+    }
+
+    private static List<T> ParseListFromRoot<T>(JsonElement root)
+    {
         if (root.ValueKind == JsonValueKind.Array)
         {
             // Lenient: one bad item must not drop the whole sticker/pack list.
@@ -26,13 +70,10 @@ public static class JsonListParser
 
         if (root.ValueKind == JsonValueKind.Object)
         {
-            foreach (var prop in new[]
-                     {
-                         "data", "items", "rooms", "results", "content", "files", "messages",
-                         "notifications", "posts", "events",
-                     })
+            for (var i = 0; i < ListEnvelopeProperties.Length; i++)
             {
-                if (root.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array)
+                if (root.TryGetProperty(ListEnvelopeProperties[i], out var arr)
+                    && arr.ValueKind == JsonValueKind.Array)
                 {
                     return DeserializeArrayLenient<T>(arr);
                 }
@@ -50,12 +91,12 @@ public static class JsonListParser
     /// </summary>
     public static List<T> DeserializeArrayLenient<T>(JsonElement array)
     {
-        var list = new List<T>();
         if (array.ValueKind != JsonValueKind.Array)
         {
-            return list;
+            return [];
         }
 
+        var list = new List<T>(array.GetArrayLength());
         foreach (var el in array.EnumerateArray())
         {
             try
@@ -87,7 +128,22 @@ public static class JsonListParser
         }
 
         using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
+        return ParseStringKeyDictionaryFromRoot<TValue>(doc.RootElement);
+    }
+
+    public static Dictionary<string, TValue> ParseStringKeyDictionary<TValue>(ReadOnlyMemory<byte> utf8Json)
+    {
+        if (IsBlankUtf8(utf8Json.Span))
+        {
+            throw new JsonException("Expected a non-empty summary response.");
+        }
+
+        using var doc = JsonDocument.Parse(utf8Json);
+        return ParseStringKeyDictionaryFromRoot<TValue>(doc.RootElement);
+    }
+
+    private static Dictionary<string, TValue> ParseStringKeyDictionaryFromRoot<TValue>(JsonElement root)
+    {
         if (root.ValueKind != JsonValueKind.Object)
         {
             throw new JsonException("Expected a summary object.");
@@ -112,5 +168,18 @@ public static class JsonListParser
         }
 
         return map;
+    }
+
+    private static bool IsBlankUtf8(ReadOnlySpan<byte> bytes)
+    {
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            if (bytes[i] > (byte)' ')
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

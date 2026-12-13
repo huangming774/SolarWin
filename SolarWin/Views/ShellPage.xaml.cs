@@ -202,9 +202,7 @@ public sealed partial class ShellPage : Page
             return;
         }
 
-        var navigated = parameter is null
-            ? ContentFrame.Navigate(pageType, null, new SuppressNavigationTransitionInfo())
-            : ContentFrame.Navigate(pageType, parameter);
+        var navigated = ContentFrame.Navigate(pageType, parameter, new SuppressNavigationTransitionInfo());
         if (!navigated)
         {
             return;
@@ -248,6 +246,21 @@ public sealed partial class ShellPage : Page
     private void ContentFrame_OnNavigated(object sender, NavigationEventArgs e)
     {
         NavView.IsBackEnabled = ContentFrame.CanGoBack;
+
+        // Unified GPU Composition transitions: chat room slides in horizontally (180ms),
+        // top-level pages fade + lift subtly (160ms).
+        if (e.Content is UIElement pageElement)
+        {
+            if (e.SourcePageType == typeof(ChatDetailPage))
+            {
+                CompositionMotion.SlideFadeIn(pageElement, fromX: 28f, fromY: 0f, durationMs: 180);
+            }
+            else
+            {
+                CompositionMotion.SlideFadeIn(pageElement, fromX: 0f, fromY: 10f, durationMs: 160);
+            }
+        }
+
         // Back and dashboard shortcuts also change the selected tab. Do not navigate twice.
         if (e.SourcePageType == typeof(SettingsPage))
         {
@@ -385,6 +398,7 @@ public sealed partial class ShellPage : Page
             _ => InfoBarSeverity.Informational,
         };
         ToastBar.IsOpen = true;
+        CompositionMotion.SlideFadeIn(ToastBar, fromX: 0f, fromY: -14f, durationMs: 180);
 
         _toastTimer?.Stop();
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
@@ -421,9 +435,14 @@ public sealed partial class ShellPage : Page
     {
         if (_incomingCalls.HasIncoming && _incomingCalls.Current is { } info)
         {
+            var wasCollapsed = IncomingCallBanner.Visibility != Visibility.Visible;
             IncomingCallBanner.Visibility = Visibility.Visible;
             IncomingCallerText.Text = info.DisplayTitle;
             IncomingRoomText.Text = info.DisplaySubtitle;
+            if (wasCollapsed)
+            {
+                CompositionMotion.SlideFadeIn(IncomingCallBanner, fromX: 0f, fromY: -16f, durationMs: 180);
+            }
         }
         else
         {

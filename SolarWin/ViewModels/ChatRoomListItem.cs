@@ -370,17 +370,30 @@ public partial class ChatRoomListItem : ObservableObject
             return room.Name!;
         }
 
-        if (room.Members is { Count: > 0 })
+        if (room.Members is { Count: > 0 } members)
         {
-            var names = room.Members
-                .Select(m => m.Nick ?? m.Username ?? m.Account?.Nick ?? m.Account?.Name)
-                .Where(n => !string.IsNullOrWhiteSpace(n))
-                .Take(3)
-                .ToArray();
-            if (names.Length > 0)
+            string? first = null;
+            string? second = null;
+            string? third = null;
+            var count = 0;
+            for (var i = 0; i < members.Count && count < 3; i++)
             {
-                return string.Join("、", names!);
+                var m = members[i];
+                var n = m.Nick ?? m.Username ?? m.Account?.Nick ?? m.Account?.Name;
+                if (string.IsNullOrWhiteSpace(n))
+                {
+                    continue;
+                }
+
+                if (count == 0) first = n;
+                else if (count == 1) second = n;
+                else third = n;
+                count++;
             }
+
+            if (count == 1) return first!;
+            if (count == 2) return $"{first}、{second}";
+            if (count == 3) return $"{first}、{second}、{third}";
         }
 
         return "未命名会话";

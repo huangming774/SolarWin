@@ -18,6 +18,7 @@ public sealed partial class ChatDataCenterPage : Page
         NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<ChatDataCenterViewModel>();
         InitializeComponent();
+        ViewModel.UpdateTheme(ActualTheme == ElementTheme.Dark);
         Loaded += Page_OnLoaded;
         Unloaded += Page_OnUnloaded;
     }
@@ -35,6 +36,9 @@ public sealed partial class ChatDataCenterPage : Page
 
     private async void Page_OnLoaded(object sender, RoutedEventArgs e)
     {
+        ActualThemeChanged -= Page_OnActualThemeChanged;
+        ActualThemeChanged += Page_OnActualThemeChanged;
+        ViewModel.UpdateTheme(ActualTheme == ElementTheme.Dark);
         try
         {
             if (ViewModel.InitializeCommand.CanExecute(null))
@@ -60,8 +64,12 @@ public sealed partial class ChatDataCenterPage : Page
         }
     }
 
+    private void Page_OnActualThemeChanged(FrameworkElement sender, object args)
+        => ViewModel.UpdateTheme(ActualTheme == ElementTheme.Dark);
+
     private void Page_OnUnloaded(object sender, RoutedEventArgs e)
     {
+        ActualThemeChanged -= Page_OnActualThemeChanged;
         if (Frame is { IsLoaded: true }) ViewModel.SuspendLayout();
         else ViewModel.Close();
     }

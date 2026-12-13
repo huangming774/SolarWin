@@ -3,6 +3,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using LiveKit.Proto;
 using LiveKit.Rtc;
 using Microsoft.Graphics.Canvas;
+using SolarWin.Helpers;
 using Windows.Foundation;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
@@ -18,6 +19,7 @@ namespace SolarWin.Services;
 internal sealed class ScreenCapturePublisher : IAsyncDisposable
 {
     private const int TargetFrameIntervalMs = 80;
+    private const int StaticFrameKeepAliveIntervalMs = 1000;
     private readonly VideoSource _source;
     private readonly int _outW;
     private readonly int _outH;
@@ -28,10 +30,17 @@ internal sealed class ScreenCapturePublisher : IAsyncDisposable
     private GraphicsCaptureItem? _item;
     private Direct3D11CaptureFramePool? _framePool;
     private GraphicsCaptureSession? _session;
-    private byte[]? _pixelBytes;
-    private Windows.Storage.Streams.IBuffer? _pixelBuffer;
-    private VideoFrame? _videoFrame;
+    // Double-buffered CPU readback slots for zero-copy SIMD static-frame diffing.
+    private byte[]? _pixelBytesA;
+    private byte[]? _pixelBytesB;
+    private Windows.Storage.Streams.IBuffer? _pixelBufferA;
+    private Windows.Storage.Streams.IBuffer? _pixelBufferB;
+    private VideoFrame? _videoFrameA;
+    private VideoFrame? _videoFrameB;
+    private bool _useBufferA = true;
+    private bool _hasPreviousFrame;
     private long _lastFrameTick;
+    private long _lastSentTick;
     private int _processingFrame;
 
     public ScreenCapturePublisher(VideoSource source, int outWidth = 960, int outHeight = 540)
@@ -54,9 +63,16 @@ internal sealed class ScreenCapturePublisher : IAsyncDisposable
             _direct3DDevice = CreateDirect3DDevice();
             _canvasDevice = CanvasDevice.CreateFromDirect3D11Device(_direct3DDevice);
             _scaledFrame = new CanvasRenderTarget(_canvasDevice, _outW, _outH, 96);
-            _pixelBytes = new byte[checked(_outW * _outH * 4)];
-            _pixelBuffer = _pixelBytes.AsBuffer();
-            _videoFrame = new VideoFrame(_outW, _outH, VideoBufferType.Bgra, _pixelBytes);
+            var frameBytes = checked(_outW * _outH * 4);
+            _pixelBytesA = new byte[frameBytes];
+            _pixelBytesB = new byte[frameBytes];
+            _pixelBufferA = _pixelBytesA.AsBuffer();
+            _pixelBufferB = _pixelBytesB.AsBuffer();
+            _videoFrameA = new VideoFrame(_outW, _outH, VideoBufferType.Bgra, _pixelBytesA);
+            _videoFrameB = new VideoFrame(_outW, _outH, VideoBufferType.Bgra, _pixelBytesB);
+            _useBufferA = true;
+            _hasPreviousFrame = false;
+            _lastSentTick = 0;
             _item = CreatePrimaryMonitorItem();
             _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
                 _direct3DDevice,
@@ -103,10 +119,17 @@ internal sealed class ScreenCapturePublisher : IAsyncDisposable
             ownsProcessingGate = true;
             lock (_resourceGate)
             {
+                var currentBytes = _useBufferA ? _pixelBytesA : _pixelBytesB;
+                var previousBytes = _useBufferA ? _pixelBytesB : _pixelBytesA;
+                var currentBuffer = _useBufferA ? _pixelBufferA : _pixelBufferB;
+                var currentFrame = _useBufferA ? _videoFrameA : _videoFrameB;
+
                 if (_canvasDevice is null
                     || _scaledFrame is null
-                    || _pixelBuffer is null
-                    || _videoFrame is null)
+                    || currentBytes is null
+                    || previousBytes is null
+                    || currentBuffer is null
+                    || currentFrame is null)
                 {
                     return;
                 }
@@ -124,11 +147,26 @@ internal sealed class ScreenCapturePublisher : IAsyncDisposable
                 }
 
                 // LiveKit's current FFI has no texture-handle input, so this is the sole GPU -> CPU boundary.
-                // Read into one reusable WinRT buffer and reuse the VideoFrame wrapper instead
-                // of allocating a 960 x 540 x 4 byte array (~2 MiB) for every callback.
-                _scaledFrame.GetPixelBytes(_pixelBuffer);
-                _source.CaptureFrame(_videoFrame);
+                // Read into the active double-buffer slot and SIMD-compare against the last sent frame;
+                // completely static frames are throttled down to a 1 fps keepalive without re-encoding.
+                _scaledFrame.GetPixelBytes(currentBuffer);
                 Interlocked.Exchange(ref _lastFrameTick, now);
+
+                if (PcmAudioSimd.ShouldSkipStaticFrame(
+                        currentBytes,
+                        previousBytes,
+                        _hasPreviousFrame,
+                        now,
+                        _lastSentTick,
+                        StaticFrameKeepAliveIntervalMs))
+                {
+                    return;
+                }
+
+                _source.CaptureFrame(currentFrame);
+                _hasPreviousFrame = true;
+                _lastSentTick = now;
+                _useBufferA = !_useBufferA;
             }
         }
         catch
@@ -160,9 +198,15 @@ internal sealed class ScreenCapturePublisher : IAsyncDisposable
         _scaledFrame = null;
         _canvasDevice = null;
         _direct3DDevice = null;
-        _pixelBuffer = null;
-        _pixelBytes = null;
-        _videoFrame = null;
+        _pixelBufferA = null;
+        _pixelBufferB = null;
+        _pixelBytesA = null;
+        _pixelBytesB = null;
+        _videoFrameA = null;
+        _videoFrameB = null;
+        _useBufferA = true;
+        _hasPreviousFrame = false;
+        _lastSentTick = 0;
         Interlocked.Exchange(ref _processingFrame, 0);
     }
 

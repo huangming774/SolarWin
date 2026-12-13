@@ -533,21 +533,14 @@ public partial class ProfileViewModel : ObservableObject
             return;
         }
 
-        try
-        {
-            OfflineCache.SetJson(
-                CheckInCacheKey(accountId),
-                new CachedDailyCheckIn
-                {
-                    LocalDate = DateTime.Now.ToString("yyyy-MM-dd"),
-                    Result = result,
-                },
-                CheckInCacheTtl);
-        }
-        catch
-        {
-            // A cache write must never make check-in fail.
-        }
+        OfflineCache.SetJsonInBackground(
+            CheckInCacheKey(accountId),
+            new CachedDailyCheckIn
+            {
+                LocalDate = DateTime.Now.ToString("yyyy-MM-dd"),
+                Result = result,
+            },
+            CheckInCacheTtl);
     }
 
     private static string CheckInCacheKey(Guid accountId) => $"{CheckInCacheKeyPrefix}{accountId:N}";

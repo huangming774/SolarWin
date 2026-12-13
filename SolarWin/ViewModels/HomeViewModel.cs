@@ -93,6 +93,38 @@ public partial class HomeViewModel : ObservableObject
     [ObservableProperty]
     public partial int SelectedSectionIndex { get; set; }
 
+    // Latch non-default Pivot tabs on first visit so initial HomePage load skips ~600 lines of XAML.
+    [ObservableProperty]
+    public partial bool IsPeopleSectionLoaded { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsFriendsSectionLoaded { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsRealmsSectionLoaded { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsGrowthSectionLoaded { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsCalendarSectionLoaded { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsTicketsSectionLoaded { get; set; }
+
+    partial void OnSelectedSectionIndexChanged(int value)
+    {
+        switch (value)
+        {
+            case 1: IsPeopleSectionLoaded = true; break;
+            case 2: IsFriendsSectionLoaded = true; break;
+            case 3: IsRealmsSectionLoaded = true; break;
+            case 4: IsGrowthSectionLoaded = true; break;
+            case 5: IsCalendarSectionLoaded = true; break;
+            case 6: IsTicketsSectionLoaded = true; break;
+        }
+    }
+
     [ObservableProperty]
     public partial string SearchQuery { get; set; } = string.Empty;
 

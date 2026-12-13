@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+using SolarWin.Helpers;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
@@ -10,17 +10,10 @@ namespace SolarWin.Controls;
 public sealed partial class CodeSnippetCard : UserControl
 {
     private const int MaxRenderedCharacters = 100_000;
-    private const int MaxHighlightedCharacters = 24_000;
-    private const int MaxHighlightedTokens = 1_200;
-
-    private static readonly Regex TokenRegex = new(
-        @"(?<comment>//[^\r\n]*|/\*[\s\S]*?\*/|#[^\r\n]*)"
-        + @"|(?<string>""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)"
-        + @"|(?<number>\b(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?)\b)"
-        + @"|(?<keyword>\b(?:abstract|async|await|base|bool|break|case|catch|class|const|continue|def|delete|do|double|else|enum|export|extends|false|finally|float|for|foreach|from|function|if|implements|import|in|int|interface|internal|is|let|namespace|new|null|object|of|override|package|private|protected|public|readonly|record|return|sealed|select|static|string|struct|switch|this|throw|true|try|typeof|using|var|virtual|void|while|with|yield)\b)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-
-    private static readonly Brush PlainBrush = BrushFromArgb(0xFF, 0xD7, 0xDE, 0xE9);
+    private CancellationTokenSource? _highlight;
+    private string? _displayedCode;
+    private bool _highlightComplete;
+    private static readonly Brush TransparentBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     private static readonly Brush KeywordBrush = BrushFromArgb(0xFF, 0xC6, 0x78, 0xDD);
     private static readonly Brush StringBrush = BrushFromArgb(0xFF, 0x98, 0xC3, 0x79);
     private static readonly Brush NumberBrush = BrushFromArgb(0xFF, 0xD1, 0x9A, 0x66);
@@ -29,7 +22,8 @@ public sealed partial class CodeSnippetCard : UserControl
     public CodeSnippetCard()
     {
         InitializeComponent();
-        RenderCode();
+        Loaded += (_, _) => RenderCode();
+        Unloaded += (_, _) => CancelHighlight();
     }
 
     public static readonly DependencyProperty CodeProperty = DependencyProperty.Register(
@@ -58,74 +52,84 @@ public sealed partial class CodeSnippetCard : UserControl
 
     private static void OnSnippetChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
-        if (sender is CodeSnippetCard card && card.CodeText is not null)
-        {
-            card.RenderCode();
-        }
+        if (sender is CodeSnippetCard { IsLoaded: true } card) card.RenderCode();
+    }
+
+    private void CancelHighlight()
+    {
+        _highlight?.Cancel();
+        _highlight = null;
     }
 
     private void RenderCode()
     {
-        if (CodeText is null || LanguageLabel is null)
-        {
-            return;
-        }
-
         LanguageLabel.Text = FormatLanguage(CodeLanguage);
+        if (_displayedCode == Code && (_highlightComplete || _highlight is not null)) return;
+        CancelHighlight();
+        _displayedCode = Code;
+        _highlightComplete = false;
         CopyButton.Content = "复制";
-        CodeText.Blocks.Clear();
+        var raw = string.IsNullOrEmpty(Code) ? " " : Code;
+        var clipped = raw.Length > MaxRenderedCharacters ? raw[..MaxRenderedCharacters] : raw;
+        var source = clipped.AsSpan().Contains('\t') ? clipped.Replace("\t", "    ") : clipped;
+        if (raw.Length > MaxRenderedCharacters)
+            source += "\n\n… 仅显示前 100,000 个字符，复制按钮仍会复制完整代码。";
 
-        var paragraph = new Paragraph { Margin = new Thickness(0) };
-        var rawSource = string.IsNullOrEmpty(Code) ? " " : Code;
-        var wasTruncated = rawSource.Length > MaxRenderedCharacters;
-        var source = (wasTruncated ? rawSource[..MaxRenderedCharacters] : rawSource)
-            .Replace("\t", "    ");
-        if (wasTruncated)
-        {
-            source += "\n\n… 代码过长，卡片仅显示前 100,000 个字符；复制按钮仍会复制完整代码。";
-        }
+        CodeText.TextHighlighters.Clear();
+        CodeText.Text = source;
+        _highlight = new CancellationTokenSource();
+        _ = HighlightAsync(source, _highlight);
+    }
 
-        if (source.Length > MaxHighlightedCharacters)
+    private async Task HighlightAsync(string source, CancellationTokenSource request)
+    {
+        try
         {
-            // Keep the full visible text selectable, but avoid thousands of Run elements.
-            paragraph.Inlines.Add(CreateRun(source, PlainBrush));
-            CodeText.Blocks.Add(paragraph);
-            return;
-        }
+            var token = request.Token;
+            var spans = await Task.Run(() => CodeHighlighting.Tokenize(source, token), token);
+            if (!ReferenceEquals(request, _highlight) || !IsLoaded) return;
 
-        var cursor = 0;
-        var tokenCount = 0;
-        foreach (Match match in TokenRegex.Matches(source))
-        {
-            if (tokenCount++ >= MaxHighlightedTokens)
+            // Four color ranges share a single selectable text layout without LINQ GroupBy allocations.
+            TextHighlighter?[] buckets = new TextHighlighter?[4];
+            for (var i = 0; i < spans.Count; i++)
             {
-                paragraph.Inlines.Add(CreateRun(source[cursor..], PlainBrush));
-                cursor = source.Length;
-                break;
+                var span = spans[i];
+                var slot = (int)span.Color;
+                var highlighter = buckets[slot];
+                if (highlighter is null)
+                {
+                    highlighter = new TextHighlighter
+                    {
+                        Background = TransparentBrush,
+                        Foreground = span.Color switch
+                        {
+                            CodeHighlighting.Kind.Comment => CommentBrush,
+                            CodeHighlighting.Kind.String => StringBrush,
+                            CodeHighlighting.Kind.Number => NumberBrush,
+                            _ => KeywordBrush,
+                        },
+                    };
+                    buckets[slot] = highlighter;
+                }
+
+                highlighter.Ranges.Add(new TextRange { StartIndex = span.Start, Length = span.Length });
             }
 
-            if (match.Index > cursor)
+            for (var i = 0; i < buckets.Length; i++)
             {
-                paragraph.Inlines.Add(CreateRun(source[cursor..match.Index], PlainBrush));
+                if (buckets[i] is { } highlighter)
+                {
+                    CodeText.TextHighlighters.Add(highlighter);
+                }
             }
-
-            var brush = match.Groups["comment"].Success
-                ? CommentBrush
-                : match.Groups["string"].Success
-                    ? StringBrush
-                    : match.Groups["number"].Success
-                        ? NumberBrush
-                        : KeywordBrush;
-            paragraph.Inlines.Add(CreateRun(match.Value, brush));
-            cursor = match.Index + match.Length;
+            _highlightComplete = true;
         }
-
-        if (cursor < source.Length)
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        finally
         {
-            paragraph.Inlines.Add(CreateRun(source[cursor..], PlainBrush));
+            if (ReferenceEquals(_highlight, request)) _highlight = null;
+            request.Dispose();
         }
-
-        CodeText.Blocks.Add(paragraph);
     }
 
     private void CopyButton_OnClick(object sender, RoutedEventArgs e)
@@ -136,12 +140,6 @@ public sealed partial class CodeSnippetCard : UserControl
         Clipboard.Flush();
         CopyButton.Content = "已复制";
     }
-
-    private static Run CreateRun(string text, Brush foreground) => new()
-    {
-        Text = text,
-        Foreground = foreground,
-    };
 
     private static string FormatLanguage(string? language)
     {

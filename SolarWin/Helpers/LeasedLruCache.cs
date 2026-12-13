@@ -15,13 +15,15 @@ internal sealed class LeasedLruCache<TKey, TValue> : IDisposable
     private readonly Dictionary<TKey, Entry> _entries;
     private readonly LinkedList<Entry> _lru = [];
     private readonly long _maxBytes;
+    private readonly Action<TValue>? _beforeDispose;
     private bool _disposed;
     private long _totalBytes;
 
-    public LeasedLruCache(long maxBytes, IEqualityComparer<TKey>? comparer = null)
+    public LeasedLruCache(long maxBytes, IEqualityComparer<TKey>? comparer = null, Action<TValue>? beforeDispose = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
         _maxBytes = maxBytes;
+        _beforeDispose = beforeDispose;
         _entries = new Dictionary<TKey, Entry>(comparer);
     }
 
@@ -126,7 +128,7 @@ internal sealed class LeasedLruCache<TKey, TValue> : IDisposable
             disposal = DetachValue(entry);
         }
 
-        disposal?.Dispose();
+        if (disposal is not null) DisposeValue(disposal);
         return true;
     }
 
@@ -237,7 +239,7 @@ internal sealed class LeasedLruCache<TKey, TValue> : IDisposable
                 entry.Value = null;
             }
         }
-        disposal?.Dispose();
+        if (disposal is not null) DisposeValue(disposal);
     }
 
     private bool TryGetValue(Entry entry, out TValue? value)
@@ -264,7 +266,14 @@ internal sealed class LeasedLruCache<TKey, TValue> : IDisposable
         }
     }
 
-    private static void DisposeAll(List<TValue>? values)
+    // Called outside the cache lock, after the last active lease is released.
+    private void DisposeValue(TValue value)
+    {
+        try { _beforeDispose?.Invoke(value); }
+        finally { value.Dispose(); }
+    }
+
+    private void DisposeAll(List<TValue>? values)
     {
         if (values is null)
         {
@@ -273,7 +282,7 @@ internal sealed class LeasedLruCache<TKey, TValue> : IDisposable
 
         foreach (var value in values)
         {
-            value.Dispose();
+            DisposeValue(value);
         }
     }
 

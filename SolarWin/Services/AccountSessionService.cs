@@ -84,8 +84,8 @@ public sealed class AccountSessionService : IAccountSessionService
             PersistProfiles_NoLock();
         }
 
-        // Offline cache me
-        OfflineCache.SetJson($"account_me_{account.Id:N}", account, TimeSpan.FromDays(14));
+        // Offline cache me (offload NTFS write off UI/sign-in critical path).
+        OfflineCache.SetJsonInBackground($"account_me_{account.Id:N}", account, TimeSpan.FromDays(14));
 
         // Local SQLite bind + background migrate; start write pump (Phase 1–2).
         _accountDb.Bind(account.Id);

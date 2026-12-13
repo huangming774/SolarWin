@@ -135,7 +135,6 @@ public partial class ChatDetailViewModel : ObservableObject
         });
         HookVoiceRecorder();
         HookRealtimeCallEvents();
-        _realtimeCall.RefreshDeviceLists();
     }
 
     private void HookVoiceRecorder()
@@ -281,7 +280,10 @@ public partial class ChatDetailViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PendingImageVisibility))]
+    [NotifyPropertyChangedFor(nameof(HasPendingImage))]
     public partial double PendingImagePanelOpacity { get; set; }
+
+    public bool HasPendingImage => PendingImagePanelOpacity > 0.5;
 
     public Microsoft.UI.Xaml.Visibility PendingImageVisibility =>
         PendingImagePanelOpacity > 0.5
@@ -388,6 +390,22 @@ public partial class ChatDetailViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CallPanelVisibility))]
     public partial bool IsCallPanelOpen { get; set; }
+
+    partial void OnIsCallPanelOpenChanged(bool value)
+    {
+        // This also covers joining an incoming call without clicking the toolbar.
+        if (value) _ = RefreshCallDevicesAsync();
+    }
+
+    private async Task RefreshCallDevicesAsync()
+    {
+        try { await _realtimeCall.RefreshDeviceListsAsync().ConfigureAwait(true); }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Call] Device enumeration failed: {ex.Message}");
+            if (IsCallPanelOpen) _toast.Error("无法获取通话设备列表");
+        }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(InCallControlsVisibility))]
@@ -943,14 +961,26 @@ public partial class ChatDetailViewModel : ObservableObject
         if (snapshot.Count == 0 || IsStaleLoad(generation, roomId, cancellationToken)) return;
 
         await DecryptMessagesAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        if (IsStaleLoad(generation, roomId, cancellationToken)) return;
+
+        var prepared = await MessagePrepPipeline
+            .PrepareBatchAsync(snapshot, WorkPriority.High, cancellationToken)
+            .ConfigureAwait(false);
         await RunOnUiWorkAsync(async () =>
         {
-            foreach (var message in snapshot)
+            for (var i = 0; i < snapshot.Count; i++)
             {
+                var message = snapshot[i];
                 if (IsStaleLoad(generation, roomId, cancellationToken)) return;
                 var index = FindMessageIndex(item => message.Id != Guid.Empty && item.Message.Id == message.Id);
                 if (index < 0 || string.IsNullOrEmpty(message.Content)) continue;
-                var merged = UpdateMessageAt(index, message, ChatMessageSource.Ws);
+                var merged = await UpdateMessageAtAsync(
+                    index,
+                    message,
+                    ChatMessageSource.Ws,
+                    precomputed: prepared[i],
+                    precomputedFor: message,
+                    cancellationToken: cancellationToken).ConfigureAwait(true);
                 if (writer is not null && !IsStaleLoad(generation, roomId, cancellationToken))
                 {
                     await _cache.UpsertRoomMessageAsync(roomId, merged, expectedWriter: writer);
@@ -1140,7 +1170,9 @@ public partial class ChatDetailViewModel : ObservableObject
         page.Add(target);
         page.AddRange(newer);
 
-        var items = BuildMessageItems(page, currentAccountId);
+        var prepared = await BoundedPriorityWorkQueue.Shared
+            .RunAsync(WorkPriority.High, () => MessagePrepPipeline.PrepareBatch(page), localCt)
+            .ConfigureAwait(false);
         var localHitFullPage = older.Count >= halfWindow;
 
         await RunOnUiAsync(() =>
@@ -1150,6 +1182,7 @@ public partial class ChatDetailViewModel : ObservableObject
                 return;
             }
 
+            var items = BuildMessageItems(page, prepared, currentAccountId);
             Messages.ReplaceAll(items);
             _knownMessageIds.Clear();
             foreach (var entry in items)
@@ -1253,7 +1286,8 @@ public partial class ChatDetailViewModel : ObservableObject
             }
 
             // Phase 4: L1 → SQLite newest page → instant paint; REST soft-refresh calibrates.
-            var paintedLocal = TryPaintMessagesFromCache();
+            var paintedLocal = await TryPaintMessagesFromCacheAsync(roomId, generation, ct, currentAccountId)
+                .ConfigureAwait(false);
             if (!paintedLocal)
             {
                 paintedLocal = await TryPaintMessagesFromSqliteAsync(roomId, generation, ct, currentAccountId)
@@ -1301,6 +1335,14 @@ public partial class ChatDetailViewModel : ObservableObject
                     return;
                 }
 
+                var prepared = await BoundedPriorityWorkQueue.Shared
+                    .RunAsync(WorkPriority.High, () => MessagePrepPipeline.PrepareBatch(ordered), ct)
+                    .ConfigureAwait(false);
+                if (IsStaleLoad(generation, roomId, ct))
+                {
+                    return;
+                }
+
                 await RunOnUiWorkAsync(async () =>
                 {
                     if (IsStaleLoad(generation, roomId, ct))
@@ -1312,12 +1354,12 @@ public partial class ChatDetailViewModel : ObservableObject
                     var appended = false;
                     if (hasLocalMessages)
                     {
-                        // Merge the page with existing local messages.
-                        appended = await CalibrateFirstPageFromServerAsync(ordered, batch.Count, roomId, generation, ct);
+                        // Merge the page with existing local messages (reusing background-prepared payloads).
+                        appended = await CalibrateFirstPageFromServerAsync(ordered, prepared, batch.Count, roomId, generation, ct);
                     }
                     else
                     {
-                        var items = BuildMessageItems(ordered, currentAccountId);
+                        var items = BuildMessageItems(ordered, prepared, currentAccountId);
                         ApplyMessagePage(items, batch.Count, hasMore: batch.Count >= PageSize, replace: true);
                     }
 
@@ -1427,6 +1469,14 @@ public partial class ChatDetailViewModel : ObservableObject
             return false;
         }
 
+        var prepared = await BoundedPriorityWorkQueue.Shared
+            .RunAsync(WorkPriority.High, () => MessagePrepPipeline.PrepareBatch(ordered), cancellationToken)
+            .ConfigureAwait(false);
+        if (IsStaleLoad(generation, roomId, cancellationToken))
+        {
+            return false;
+        }
+
         var painted = false;
         await RunOnUiAsync(() =>
         {
@@ -1442,7 +1492,7 @@ public partial class ChatDetailViewModel : ObservableObject
                 return;
             }
 
-            var items = BuildMessageItems(ordered, currentAccountId);
+            var items = BuildMessageItems(ordered, prepared, currentAccountId);
             ApplyMessagePage(
                 items,
                 paintedCount: ordered.Count,
@@ -1477,6 +1527,7 @@ public partial class ChatDetailViewModel : ObservableObject
     /// </summary>
     private async Task<bool> CalibrateFirstPageFromServerAsync(
         IReadOnlyList<SnChatMessage> ordered,
+        PreparedMessageText[] prepared,
         int batchCount,
         Guid roomId,
         int generation,
@@ -1484,10 +1535,14 @@ public partial class ChatDetailViewModel : ObservableObject
     {
         // Adopt this page in the UI. The caller submits the page as one cache operation.
         var appended = false;
-        foreach (var msg in ordered)
+        for (var i = 0; i < ordered.Count; i++)
         {
             if (IsStaleLoad(generation, roomId, cancellationToken)) return false;
-            appended |= await AddMessageInternalAsync(msg, persist: false, source: ChatMessageSource.Api);
+            appended |= await AddMessageInternalAsync(
+                ordered[i],
+                persist: false,
+                source: ChatMessageSource.Api,
+                precomputed: i < prepared.Length ? prepared[i] : null);
         }
 
         if (IsStaleLoad(generation, roomId, cancellationToken)) return false;
@@ -4209,9 +4264,17 @@ public partial class ChatDetailViewModel : ObservableObject
             }
 
             // 3) Normalize + paint (dedupe by id; no duplicate bubbles).
-                var ordered = NormalizeOrder(merged);
-                await DecryptMessagesAsync(ordered, ct).ConfigureAwait(false);
+            var ordered = NormalizeOrder(merged);
+            await DecryptMessagesAsync(ordered, ct).ConfigureAwait(false);
 
+            if (IsStaleLoad(generation, roomId, ct))
+            {
+                return;
+            }
+
+            var prepared = await BoundedPriorityWorkQueue.Shared
+                .RunAsync(WorkPriority.High, () => MessagePrepPipeline.PrepareBatch(ordered), ct)
+                .ConfigureAwait(false);
             if (IsStaleLoad(generation, roomId, ct))
             {
                 return;
@@ -4225,7 +4288,7 @@ public partial class ChatDetailViewModel : ObservableObject
                     return;
                 }
 
-                var older = BuildMessageItems(ordered, currentAccountId);
+                var older = BuildMessageItems(ordered, prepared, currentAccountId);
                 var fresh = new List<MessageItemViewModel>(older.Count);
                 foreach (var item in older)
                 {
@@ -4497,6 +4560,9 @@ public partial class ChatDetailViewModel : ObservableObject
 
                 var ordered = NormalizeOrder(newer as List<SnChatMessage> ?? newer.ToList());
                 await DecryptMessagesAsync(ordered, ct).ConfigureAwait(false);
+                var prepared = await BoundedPriorityWorkQueue.Shared
+                    .RunAsync(WorkPriority.High, () => MessagePrepPipeline.PrepareBatch(ordered), ct)
+                    .ConfigureAwait(false);
 
                 await RunOnUiAsync(() =>
                 {
@@ -4505,7 +4571,7 @@ public partial class ChatDetailViewModel : ObservableObject
                         return;
                     }
 
-                    var items = BuildMessageItems(ordered, currentAccountId);
+                    var items = BuildMessageItems(ordered, prepared, currentAccountId);
                     var fresh = new List<MessageItemViewModel>(items.Count);
                     foreach (var item in items)
                     {
@@ -5352,6 +5418,14 @@ public partial class ChatDetailViewModel : ObservableObject
             return;
         }
 
+        var prepared = await MessagePrepPipeline
+            .PrepareBatchAsync(ordered, WorkPriority.High, cancellationToken)
+            .ConfigureAwait(false);
+        if (IsStaleLoad(generation, roomId, cancellationToken))
+        {
+            return;
+        }
+
         await RunOnUiWorkAsync(async () =>
         {
             if (IsStaleLoad(generation, roomId, cancellationToken))
@@ -5360,9 +5434,13 @@ public partial class ChatDetailViewModel : ObservableObject
             }
 
             var appended = false;
-            foreach (var message in ordered)
+            for (var i = 0; i < ordered.Count; i++)
             {
-                appended |= await AddMessageInternalAsync(message, persist: false, source: ChatMessageSource.Api);
+                appended |= await AddMessageInternalAsync(
+                    ordered[i],
+                    persist: false,
+                    source: ChatMessageSource.Api,
+                    precomputed: i < prepared.Length ? prepared[i] : null);
             }
             if (appended)
             {
@@ -5394,13 +5472,38 @@ public partial class ChatDetailViewModel : ObservableObject
         bool playSendAnimation = false,
         bool persist = true,
         IChatAccountWriter? expectedWriter = null,
-        ChatMessageSource source = ChatMessageSource.Ws)
+        ChatMessageSource source = ChatMessageSource.Ws,
+        PreparedMessageText? precomputed = null)
     {
         var currentId = _authService.CurrentAccount?.Id;
         var targetRoom = message.ChatRoomId != Guid.Empty ? message.ChatRoomId : RoomId;
         if (currentId != _roomAccountId || targetRoom != RoomId)
         {
             return false;
+        }
+
+        // Fast sync inline path for short plain text; offload heavy/code/link/sticker messages
+        // off the UI thread BEFORE reconciling indexes so concurrent socket events cannot race.
+        PreparedMessageText prepared;
+        if (precomputed is { } supplied)
+        {
+            prepared = supplied;
+        }
+        else if (MessagePrepPipeline.CanPrepareSynchronously(message))
+        {
+            prepared = MessagePrepPipeline.PrepareSingle(message);
+        }
+        else
+        {
+            prepared = await MessagePrepPipeline
+                .PrepareSingleAsync(message, WorkPriority.High)
+                .ConfigureAwait(true);
+
+            currentId = _authService.CurrentAccount?.Id;
+            if (currentId != _roomAccountId || targetRoom != RoomId)
+            {
+                return false;
+            }
         }
 
         // Reconcile before constructing a bubble. The socket and a catch-up page often carry
@@ -5416,12 +5519,17 @@ public partial class ChatDetailViewModel : ObservableObject
         var appended = false;
         if (index >= 0)
         {
-            message = UpdateMessageAt(index, message, source);
+            message = await UpdateMessageAtAsync(
+                index,
+                message,
+                source,
+                precomputed: prepared,
+                precomputedFor: message).ConfigureAwait(true);
         }
         else if (!known && (!_hasDetachedNewer || playSendAnimation))
         {
             if (message.Id != Guid.Empty) _knownMessageIds.Add(message.Id);
-            var item = new MessageItemViewModel(message, currentId, _imageLoader, playSendAnimation);
+            var item = new MessageItemViewModel(message, currentId, _imageLoader, prepared, playSendAnimation);
             var insertAt = Messages.Count;
             if (message.RoomSequence > 0)
             {
@@ -5444,8 +5552,19 @@ public partial class ChatDetailViewModel : ObservableObject
         return appended;
     }
 
-    private SnChatMessage UpdateMessageAt(int index, SnChatMessage message, ChatMessageSource source)
+    private async Task<SnChatMessage> UpdateMessageAtAsync(
+        int index,
+        SnChatMessage message,
+        ChatMessageSource source,
+        PreparedMessageText? precomputed = null,
+        SnChatMessage? precomputedFor = null,
+        CancellationToken cancellationToken = default)
     {
+        if ((uint)index >= (uint)Messages.Count)
+        {
+            return message;
+        }
+
         var existing = Messages[index];
         var current = existing.Message;
         var merged = ChatMessageMapper.MergeExistingMessage(current, message, source);
@@ -5456,7 +5575,50 @@ public partial class ChatDetailViewModel : ObservableObject
         if (!existing.TryApplyUpdate(merged, accountId))
         {
             // A real edit, retraction or changed attachment only invalidates this one row.
-            var replacement = new MessageItemViewModel(merged, accountId, _imageLoader, existing.TakePendingSendAnimation());
+            PreparedMessageText prepared;
+            if (precomputed is { } supplied
+                && precomputedFor is not null
+                && MessagePrepPipeline.MatchesPreparedSource(precomputedFor, merged))
+            {
+                prepared = supplied;
+            }
+            else if (MessagePrepPipeline.CanPrepareSynchronously(merged))
+            {
+                prepared = MessagePrepPipeline.PrepareSingle(merged);
+            }
+            else
+            {
+                var targetRoom = RoomId;
+                prepared = await MessagePrepPipeline
+                    .PrepareSingleAsync(merged, WorkPriority.High, cancellationToken)
+                    .ConfigureAwait(true);
+
+                accountId = _authService.CurrentAccount?.Id;
+                if (accountId != _roomAccountId || targetRoom != RoomId)
+                {
+                    return merged;
+                }
+
+                // Re-locate the target row after yielding off the UI thread.
+                if ((uint)index >= (uint)Messages.Count || !ReferenceEquals(Messages[index], existing))
+                {
+                    index = FindMessageIndex(item => ReferenceEquals(item, existing)
+                        || (merged.Id != Guid.Empty && item.MessageId == merged.Id));
+                    if (index < 0)
+                    {
+                        return merged;
+                    }
+
+                    existing = Messages[index];
+                }
+            }
+
+            var replacement = new MessageItemViewModel(
+                merged,
+                accountId,
+                _imageLoader,
+                prepared,
+                existing.TakePendingSendAnimation());
             replacement.CopyResolvedStickersFrom(existing);
             Messages[index] = replacement;
             if (replacement.NeedsStickerLookup) QueueStickerLookup();
@@ -5505,47 +5667,84 @@ public partial class ChatDetailViewModel : ObservableObject
         _cache.UpdateRoomSyncCursor(RoomId, _lastSyncTimestamp, _lastSyncMessageId);
     }
 
-    private bool TryPaintMessagesFromCache()
+    private async Task<bool> TryPaintMessagesFromCacheAsync(
+        Guid roomId,
+        int generation,
+        CancellationToken cancellationToken,
+        Guid? currentAccountId)
     {
-        if (!_cache.TryGetRoomMessages(RoomId, out var entry) || entry.Messages.Count == 0)
+        if (!_cache.TryGetRoomMessages(roomId, out var entry) || entry.Messages.Count == 0)
         {
             return false;
         }
 
-        // Never dump the entire historical cache onto the UI — keep one page.
+        // Never dump the entire historical cache onto the UI — slice one page without LINQ.
         var source = entry.Messages;
-        IReadOnlyList<SnChatMessage> window = source.Count <= PageSize
-            ? source
-            : source.Skip(Math.Max(0, source.Count - PageSize)).ToList();
+        var start = Math.Max(0, source.Count - PageSize);
+        var count = source.Count - start;
+        IReadOnlyList<SnChatMessage> window;
+        if (start == 0)
+        {
+            window = source;
+        }
+        else
+        {
+            var slice = new SnChatMessage[count];
+            for (var i = 0; i < count; i++)
+            {
+                slice[i] = source[start + i];
+            }
 
-        var currentId = _authService.CurrentAccount?.Id;
-        var items = BuildMessageItems(window, currentId);
-        ApplyMessagePage(
-            items,
-            paintedCount: window.Count,
-            hasMore: entry.HasMore || source.Count > PageSize,
-            replace: true);
+            window = slice;
+        }
 
-        // Preserve server-side pagination cursor from cache when available.
-        _offset = entry.Offset > 0 ? entry.Offset : Math.Max(window.Count, source.Count);
-        _lastSyncTimestamp = entry.LastSyncTimestamp;
-        _lastSyncMessageId = entry.LastSyncMessageId;
-        return true;
+        var prepared = await MessagePrepPipeline
+            .PrepareBatchAsync(window, WorkPriority.High, cancellationToken)
+            .ConfigureAwait(false);
+        if (IsStaleLoad(generation, roomId, cancellationToken))
+        {
+            return false;
+        }
+
+        var painted = false;
+        await RunOnUiAsync(() =>
+        {
+            if (IsStaleLoad(generation, roomId, cancellationToken))
+            {
+                return;
+            }
+
+            var items = BuildMessageItems(window, prepared, currentAccountId);
+            ApplyMessagePage(
+                items,
+                paintedCount: window.Count,
+                hasMore: entry.HasMore || source.Count > PageSize,
+                replace: true);
+
+            // Preserve server-side pagination cursor from cache when available.
+            _offset = entry.Offset > 0 ? entry.Offset : Math.Max(window.Count, source.Count);
+            _lastSyncTimestamp = entry.LastSyncTimestamp;
+            _lastSyncMessageId = entry.LastSyncMessageId;
+            painted = true;
+        }).ConfigureAwait(false);
+
+        return painted;
     }
 
     /// <summary>
-    /// Must run on the UI thread: MessageItemViewModel may assign cached BitmapImage
-    /// (WinRT apartment affinity) and bindable ObservableObject properties.
+    /// Must run on the UI thread: binds precomputed <see cref="PreparedMessageText"/>
+    /// payloads into lightweight <see cref="MessageItemViewModel"/> rows.
     /// </summary>
     private List<MessageItemViewModel> BuildMessageItems(
         IReadOnlyList<SnChatMessage> messages,
+        PreparedMessageText[] prepared,
         Guid? currentAccountId)
     {
         var items = new List<MessageItemViewModel>(messages.Count);
         var loader = _imageLoader;
-        foreach (var msg in messages)
+        for (var i = 0; i < messages.Count; i++)
         {
-            items.Add(new MessageItemViewModel(msg, currentAccountId, loader));
+            items.Add(new MessageItemViewModel(messages[i], currentAccountId, loader, prepared[i]));
         }
 
         return items;
@@ -5646,7 +5845,11 @@ public partial class ChatDetailViewModel : ObservableObject
             return;
         }
 
-        var list = Messages.Select(m => m.Message).ToList();
+        var list = new List<SnChatMessage>(Messages.Count);
+        for (var i = 0; i < Messages.Count; i++)
+        {
+            list.Add(Messages[i].Message);
+        }
         // L1 snapshot for instant re-entry; SQLite is updated incrementally elsewhere.
         _cache.SetRoomMessages(
             RoomId,
@@ -6007,15 +6210,63 @@ public partial class ChatDetailViewModel : ObservableObject
 
         if (firstKey > lastKey)
         {
-            return batch.AsEnumerable().Reverse().ToList();
+            batch.Reverse();
+            return batch;
         }
 
-        if (batch.Any(m => m.RoomSequence != 0))
+        var hasSequence = false;
+        for (var i = 0; i < batch.Count; i++)
         {
-            return batch.OrderBy(m => m.RoomSequence).ThenBy(m => m.CreatedAt).ToList();
+            if (batch[i].RoomSequence != 0)
+            {
+                hasSequence = true;
+                break;
+            }
         }
 
-        return batch.OrderBy(m => m.CreatedAt).ToList();
+        // Fast path: SQLite/API pages are typically already in ascending order — avoid any sort work.
+        var sorted = true;
+        if (hasSequence)
+        {
+            for (var i = 1; i < batch.Count; i++)
+            {
+                var cmp = CompareBySequenceThenCreatedAt(batch[i - 1], batch[i]);
+                if (cmp > 0)
+                {
+                    sorted = false;
+                    break;
+                }
+            }
+
+            if (!sorted)
+            {
+                batch.Sort(CompareBySequenceThenCreatedAt);
+            }
+        }
+        else
+        {
+            for (var i = 1; i < batch.Count; i++)
+            {
+                if (Nullable.Compare(batch[i - 1].CreatedAt, batch[i].CreatedAt) > 0)
+                {
+                    sorted = false;
+                    break;
+                }
+            }
+
+            if (!sorted)
+            {
+                batch.Sort(static (a, b) => Nullable.Compare(a.CreatedAt, b.CreatedAt));
+            }
+        }
+
+        return batch;
+    }
+
+    private static int CompareBySequenceThenCreatedAt(SnChatMessage a, SnChatMessage b)
+    {
+        var seqCmp = a.RoomSequence.CompareTo(b.RoomSequence);
+        return seqCmp != 0 ? seqCmp : Nullable.Compare(a.CreatedAt, b.CreatedAt);
     }
 }
 

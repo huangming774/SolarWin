@@ -20,17 +20,28 @@ public partial class PostItemViewModel : ObservableObject
     /// </summary>
     public const string DefaultLikeSymbol = "thumb_up";
 
+    private static readonly List<string> EmptyUrlList = [];
+    private static readonly PostImagePreviewItem[] EmptyPreviewList = [];
+
     public PostItemViewModel(
         SnPost post,
         DysonFileImageLoader? imageLoader = null,
         bool bindCachedImages = true)
+        : this(PostPrepPipeline.PrepareSingle(post), imageLoader, bindCachedImages)
     {
-        // imageLoader / bindCachedImages retained for call-site compatibility; posts path uses URLs + GpuImage.
+    }
+
+    internal PostItemViewModel(
+        PreparedPostData prepared,
+        DysonFileImageLoader? imageLoader = null,
+        bool bindCachedImages = true)
+    {
+        // imageLoader / bindCachedImages retained for call-site compatibility; posts path uses URLs + FastWin2DImage.
         _ = imageLoader;
         _ = bindCachedImages;
-        Post = post;
-        Id = post.Id;
-        ApplyPost(post);
+        Post = prepared.Post;
+        Id = prepared.Post.Id;
+        ApplyPrepared(prepared);
     }
 
     public SnPost Post { get; private set; }
@@ -77,25 +88,8 @@ public partial class PostItemViewModel : ObservableObject
 
     public Visibility ContentVisibility => HasContent ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>Compact single-line title fallback for pickers and summary cards.</summary>
-    public string DisplayHeadline
-    {
-        get
-        {
-            if (HasTitle)
-            {
-                return Title;
-            }
-
-            if (HasContent)
-            {
-                var line = ContentText.Replace("\r", " ").Replace("\n", " ").Trim();
-                return line.Length <= 48 ? line : line[..48] + "…";
-            }
-
-            return string.IsNullOrWhiteSpace(AuthorName) ? "未命名帖子" : $"{AuthorName} 的帖子";
-        }
-    }
+    /// <summary>Compact single-line title fallback for pickers and summary cards (precomputed in ApplyPost).</summary>
+    public string DisplayHeadline { get; private set; } = string.Empty;
 
     public string PickerLabel =>
         string.IsNullOrWhiteSpace(AuthorName)
@@ -146,6 +140,9 @@ public partial class PostItemViewModel : ObservableObject
 
     public bool CanInteract => !IsInteractionBusy;
 
+    public bool Unliked => !IsLiked;
+    public bool Unbookmarked => !IsBookmarked;
+
     public Visibility LikedVisibility => IsLiked ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility UnlikedVisibility => IsLiked ? Visibility.Collapsed : Visibility.Visible;
@@ -169,17 +166,21 @@ public partial class PostItemViewModel : ObservableObject
     public string BookmarkLabel => IsBookmarked ? "已收藏" : "收藏";
 
     /// <summary>List/feed decode URLs (thumbnail preferred).</summary>
-    public List<string> ImageUrls { get; private set; } = [];
+    public List<string> ImageUrls { get; private set; } = EmptyUrlList;
 
     /// <summary>Full-resolution attachment URLs for detail / lightbox.</summary>
-    public List<string> FullImageUrls { get; private set; } = [];
+    public List<string> FullImageUrls { get; private set; } = EmptyUrlList;
 
     /// <summary>Up to 4 preview tiles for multi-image grids in feed cards.</summary>
-    public IReadOnlyList<PostImagePreviewItem> PreviewImages { get; private set; } = [];
+    public IReadOnlyList<PostImagePreviewItem> PreviewImages { get; private set; } = EmptyPreviewList;
 
     public string? FirstImageUrl => ImageUrls.Count > 0 ? ImageUrls[0] : null;
 
     public bool HasImages { get; private set; }
+
+    public bool HasSingleImage => ImageUrls.Count == 1;
+    public bool HasMultipleImages => ImageUrls.Count > 1;
+    public double FirstImageAspectRatio { get; private set; } = 16d / 9;
 
     public Visibility ImagesVisibility => HasImages ? Visibility.Visible : Visibility.Collapsed;
 
@@ -227,6 +228,7 @@ public partial class PostItemViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(LikeLabel));
         OnPropertyChanged(nameof(LikedVisibility));
+        OnPropertyChanged(nameof(Unliked));
         OnPropertyChanged(nameof(UnlikedVisibility));
     }
 
@@ -255,6 +257,7 @@ public partial class PostItemViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(BookmarkLabel));
         OnPropertyChanged(nameof(BookmarkedVisibility));
+        OnPropertyChanged(nameof(Unbookmarked));
         OnPropertyChanged(nameof(UnbookmarkedVisibility));
     }
 
@@ -326,6 +329,9 @@ public partial class PostItemViewModel : ObservableObject
         OnPropertyChanged(nameof(HasImages));
         OnPropertyChanged(nameof(ImagesVisibility));
         OnPropertyChanged(nameof(SingleImageVisibility));
+        OnPropertyChanged(nameof(HasSingleImage));
+        OnPropertyChanged(nameof(HasMultipleImages));
+        OnPropertyChanged(nameof(FirstImageAspectRatio));
         OnPropertyChanged(nameof(MultiImageVisibility));
         OnPropertyChanged(nameof(ExtraImagesText));
         OnPropertyChanged(nameof(HasExtraImages));
@@ -343,8 +349,10 @@ public partial class PostItemViewModel : ObservableObject
         OnPropertyChanged(nameof(ReplyCountText));
         OnPropertyChanged(nameof(BookmarkLabel));
         OnPropertyChanged(nameof(LikedVisibility));
+        OnPropertyChanged(nameof(Unliked));
         OnPropertyChanged(nameof(UnlikedVisibility));
         OnPropertyChanged(nameof(BookmarkedVisibility));
+        OnPropertyChanged(nameof(Unbookmarked));
         OnPropertyChanged(nameof(UnbookmarkedVisibility));
     }
 
@@ -382,92 +390,70 @@ public partial class PostItemViewModel : ObservableObject
         => PostItemHandleRules.LooksLikeAccountHandle(value);
 
     private void ApplyPost(SnPost post)
+        => ApplyPrepared(PostPrepPipeline.PrepareSingle(post));
+
+    private void ApplyPrepared(PreparedPostData data)
     {
-        var publisher = post.Publisher;
-        AuthorName = publisher?.Nick ?? publisher?.Name ?? "未知发布者";
-        AuthorHandle = string.IsNullOrWhiteSpace(publisher?.Name) ? string.Empty : $"@{publisher.Name}";
-        PublisherName = publisher?.Name;
-        // Only passport account handle — never fall back to Nick / Chinese display name.
-        AuthorAccountName = publisher?.Account?.Name;
-        AuthorAccountId = publisher?.AccountId ?? publisher?.Account?.Id;
-        if (string.IsNullOrWhiteSpace(AuthorAccountName) && publisher?.Account is { Name: { } accName })
-        {
-            AuthorAccountName = accName;
-        }
+        AuthorName = data.AuthorName;
+        AuthorHandle = data.AuthorHandle;
+        PublisherName = data.PublisherName;
+        AuthorAccountName = data.AuthorAccountName;
+        AuthorAccountId = data.AuthorAccountId;
+        AvatarUrl = data.AvatarUrl;
+        HasAvatar = data.HasAvatar;
 
-        if (!string.IsNullOrWhiteSpace(AuthorAccountName)
-            && !PostItemHandleRules.LooksLikeAccountHandle(AuthorAccountName))
-        {
-            AuthorAccountName = null;
-        }
+        Title = data.Title;
+        HasTitle = data.HasTitle;
+        ContentText = data.ContentText;
+        DisplayHeadline = data.DisplayHeadline;
 
-        AvatarUrl = CloudFileUrlHelper.Resolve(publisher?.Picture)
-            ?? CloudFileUrlHelper.Resolve(publisher?.Account?.Profile?.Picture);
-        HasAvatar = !string.IsNullOrWhiteSpace(AvatarUrl);
+        ForwardedAuthor = data.ForwardedAuthor;
+        ForwardedContent = data.ForwardedContent;
+        ForwardedText = data.ForwardedText;
 
-        Title = post.Title?.Trim() ?? string.Empty;
-        HasTitle = !string.IsNullOrWhiteSpace(Title);
-        ContentText = PostPresentationRules.NormalizeContent(post.Content, post.Description);
-
-        ForwardedAuthor = string.Empty;
-        ForwardedContent = string.Empty;
-        ForwardedText = null;
-        if (post.ForwardedPost is { } forwarded)
-        {
-            var fwdAuthor = forwarded.Publisher?.Nick ?? forwarded.Publisher?.Name ?? "未知";
-            var fwdContent = PostPresentationRules.TruncatePreview(
-                PostPresentationRules.NormalizeContent(forwarded.Content, forwarded.Description),
-                maxLength: 200);
-            ForwardedAuthor = fwdAuthor;
-            ForwardedContent = fwdContent;
-            ForwardedText = string.IsNullOrEmpty(fwdContent)
-                ? $"转发自 {fwdAuthor}"
-                : $"转发自 {fwdAuthor}：{fwdContent}";
-        }
-
-        TimeText = FormatTime(post.PublishedAt ?? post.CreatedAt);
-        RepliesCount = post.RepliesCount;
-        BoostCount = post.BoostCount;
-        Upvotes = post.Upvotes;
-        IsBookmarked = post.IsBookmarked;
-        IsLiked = HasReaction(post, DefaultLikeSymbol) || HasAnyPositiveReaction(post);
+        TimeText = data.TimeText;
+        RepliesCount = data.RepliesCount;
+        BoostCount = data.BoostCount;
+        Upvotes = data.Upvotes;
+        IsBookmarked = data.IsBookmarked;
+        IsLiked = data.IsLiked;
         // Boosted state is not returned on SnPost; UI may set IsBoosted after local action.
         RefreshStatsText();
 
-        // Feed cards prefer thumbnail URLs when the gateway embeds them (faster list paint).
-        ImageUrls = (post.Attachments ?? [])
-            .Where(CloudFileUrlHelper.IsLikelyImage)
-            .Select(CloudFileUrlHelper.ResolveListImage)
-            .Where(u => !string.IsNullOrWhiteSpace(u))
-            .Cast<string>()
-            .ToList();
-        FullImageUrls = (post.Attachments ?? [])
-            .Where(CloudFileUrlHelper.IsLikelyImage)
-            .Select(CloudFileUrlHelper.Resolve)
-            .Where(u => !string.IsNullOrWhiteSpace(u))
-            .Cast<string>()
-            .ToList();
-        HasImages = ImageUrls.Count > 0;
-        PreviewImages = PostPresentationRules.BuildPreviewTiles(ImageUrls, FullImageUrls)
-            .Select(tile => new PostImagePreviewItem(
-                tile.Index,
-                tile.TotalCount,
-                tile.ThumbnailUrl,
-                tile.FullUrl,
-                tile.OverflowLabel,
-                tile.HasOverflow ? Visibility.Visible : Visibility.Collapsed))
-            .ToList();
+        ImageUrls = data.ImageUrls;
+        FullImageUrls = data.FullImageUrls;
+        HasImages = data.HasImages;
+        FirstImageAspectRatio = data.FirstImageAspectRatio;
+        if (data.PreviewTiles.Count > 0)
+        {
+            var tiles = data.PreviewTiles;
+            var preview = new PostImagePreviewItem[tiles.Count];
+            for (var i = 0; i < tiles.Count; i++)
+            {
+                var tile = tiles[i];
+                preview[i] = new PostImagePreviewItem(
+                    tile.Index,
+                    tile.TotalCount,
+                    tile.ThumbnailUrl,
+                    tile.FullUrl,
+                    tile.OverflowLabel,
+                    tile.HasOverflow ? Visibility.Visible : Visibility.Collapsed);
+            }
 
-        ExtraImagesText = ImageUrls.Count > 1 ? $"+{ImageUrls.Count - 1}" : string.Empty;
-        HasExtraImages = ImageUrls.Count > 1;
+            PreviewImages = preview;
+        }
+        else
+        {
+            PreviewImages = EmptyPreviewList;
+        }
 
-        var video = (post.Attachments ?? []).FirstOrDefault(CloudFileUrlHelper.IsLikelyVideo);
-        VideoSourceKey = video is null
-            ? null
-            : CloudFileUrlHelper.ResolveFileId(video) ?? CloudFileUrlHelper.Resolve(video);
-        VideoName = video?.Name ?? "视频";
-        VideoMimeType = video?.MimeType ?? string.Empty;
-        if (video is null)
+        ExtraImagesText = data.ExtraImagesText;
+        HasExtraImages = data.HasExtraImages;
+
+        VideoSourceKey = data.VideoSourceKey;
+        VideoName = data.VideoName;
+        VideoMimeType = data.VideoMimeType;
+        if (data.VideoSourceKey is null)
         {
             VideoThumbnailPath = null;
         }
@@ -479,46 +465,10 @@ public partial class PostItemViewModel : ObservableObject
     }
 
     private static bool HasReaction(SnPost post, string symbol)
-    {
-        if (post.ReactionsMade is null)
-        {
-            return false;
-        }
-
-        return post.ReactionsMade.TryGetValue(symbol, out var made) && made;
-    }
+        => PostPrepPipeline.HasReaction(post, symbol);
 
     private static bool HasAnyPositiveReaction(SnPost post)
-    {
-        if (post.ReactionsMade is null)
-        {
-            return false;
-        }
-
-        return post.ReactionsMade.Any(kv => kv.Value);
-    }
-
-    private static string FormatTime(DateTimeOffset? time)
-    {
-        if (time is null)
-        {
-            return string.Empty;
-        }
-
-        var local = time.Value.ToLocalTime();
-        var now = DateTimeOffset.Now;
-        if (local.Date == now.Date)
-        {
-            return local.ToString("HH:mm");
-        }
-
-        if (local.Year == now.Year)
-        {
-            return local.ToString("MM-dd HH:mm");
-        }
-
-        return local.ToString("yyyy-MM-dd");
-    }
+        => PostPrepPipeline.HasAnyPositiveReaction(post);
 }
 
 /// <summary>One image tile inside a multi-image feed card preview grid.</summary>

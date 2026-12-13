@@ -139,13 +139,17 @@ public partial class MainViewModel : ObservableObject
         try
         {
             var accountId = _authService.CurrentAccount?.Id;
-            if (accountId is { } id
-                && id != Guid.Empty
-                && OfflineCache.TryGetJson<SnAccount>(GetShellProfileCacheKey(id), out var cached)
-                && cached?.Id == id)
+            if (accountId is { } id && id != Guid.Empty)
             {
-                ApplyAccount(cached);
-                return;
+                var (found, cached) = await OfflineCache
+                    .TryGetJsonAsync<SnAccount>(GetShellProfileCacheKey(id))
+                    .ConfigureAwait(true);
+                if (accountId != _authService.CurrentAccount?.Id || !_authService.IsAuthenticated) return;
+                if (found && cached?.Id == id)
+                {
+                    ApplyAccount(cached);
+                    return;
+                }
             }
 
             StatusText = "同步中…";
@@ -163,17 +167,10 @@ public partial class MainViewModel : ObservableObject
             ApplyAccount(me);
             if (me.Id != Guid.Empty)
             {
-                try
-                {
-                    OfflineCache.SetJson(
-                        GetShellProfileCacheKey(me.Id),
-                        me,
-                        ShellProfileCacheDuration);
-                }
-                catch
-                {
-                    // Profile display must not fail when the optional disk cache is unavailable.
-                }
+                OfflineCache.SetJsonInBackground(
+                    GetShellProfileCacheKey(me.Id),
+                    me,
+                    ShellProfileCacheDuration);
             }
 
             await RefreshNotificationBadgeAsync().ConfigureAwait(true);

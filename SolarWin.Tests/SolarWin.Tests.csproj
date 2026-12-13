@@ -50,6 +50,17 @@
     <Compile Include="..\SolarWin\Helpers\TrustedMediaOrigin.cs" Link="Helpers\TrustedMediaOrigin.cs" />
     <Compile Include="..\SolarWin\Helpers\ViewModelRaceOwnership.cs" Link="Helpers\ViewModelRaceOwnership.cs" />
     <Compile Include="..\SolarWin\Helpers\NavigationRefresh.cs" Link="Helpers\NavigationRefresh.cs" />
+    <Compile Include="..\SolarWin\Helpers\RangeObservableCollection.cs" Link="Helpers\RangeObservableCollection.cs" />
+    <Compile Include="..\SolarWin\Helpers\CodeHighlighting.cs" Link="Helpers\CodeHighlighting.cs" />
+    <Compile Include="..\SolarWin\Helpers\MessageTextScanner.cs" Link="Helpers\MessageTextScanner.cs" />
+    <Compile Include="..\SolarWin\Helpers\MessagePrepPipeline.cs" Link="Helpers\MessagePrepPipeline.cs" />
+    <Compile Include="..\SolarWin\Helpers\PostPrepPipeline.cs" Link="Helpers\PostPrepPipeline.cs" />
+    <Compile Include="..\SolarWin\Helpers\BoundedPriorityWorkQueue.cs" Link="Helpers\BoundedPriorityWorkQueue.cs" />
+    <Compile Include="..\SolarWin\Helpers\ImageDecodePolicy.cs" Link="Helpers\ImageDecodePolicy.cs" />
+    <Compile Include="..\SolarWin\Helpers\SimdBoxHitTest.cs" Link="Helpers\SimdBoxHitTest.cs" />
+    <Compile Include="..\SolarWin\Helpers\PcmAudioSimd.cs" Link="Helpers\PcmAudioSimd.cs" />
+    <Compile Include="..\SolarWin\Helpers\HtmlMetadataParser.cs" Link="Helpers\HtmlMetadataParser.cs" />
+    <Compile Include="..\SolarWin\Helpers\MediaAspectRatio.cs" Link="Helpers\MediaAspectRatio.cs" />
     <Compile Include="..\SolarWin\Helpers\ListReconciliation.cs" Link="Helpers\ListReconciliation.cs" />
     <Compile Include="..\SolarWin\Helpers\DeepLinkParser.cs" Link="Helpers\DeepLinkParser.cs" />
     <Compile Include="..\SolarWin\Helpers\JsonListParser.cs" Link="Helpers\JsonListParser.cs" />
@@ -88,6 +99,8 @@
     <Compile Include="..\SolarWin\Data\Entities\ChatMessageSource.cs" Link="Data\Entities\ChatMessageSource.cs" />
     <Compile Include="..\SolarWin\Models\Enums.cs" Link="Models\Enums.cs" />
     <Compile Include="..\SolarWin\Models\SnChatMessage.cs" Link="Models\SnChatMessage.cs" />
+    <Compile Include="..\SolarWin\Models\SnPost.cs" Link="Models\SnPost.cs" />
+    <Compile Include="..\SolarWin\Models\SnPublisher.cs" Link="Models\SnPublisher.cs" />
     <Compile Include="..\SolarWin\Models\SnChatRoom.cs" Link="Models\SnChatRoom.cs" />
     <Compile Include="..\SolarWin\Models\SnCloudFile.cs" Link="Models\SnCloudFile.cs" />
     <Compile Include="..\SolarWin\Models\SnAccount.cs" Link="Models\SnAccount.cs" />

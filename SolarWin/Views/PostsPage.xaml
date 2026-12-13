@@ -80,11 +80,11 @@
                         VerticalAlignment="Center"
                         Style="{StaticResource PostMetadataStyle}"
                         Text="{x:Bind ViewModel.StatusText, Mode=OneWay}" />
-                    <ProgressRing
+                    <ProgressRing x:Name="ShowToolbarBusyRing" x:Load="{x:Bind ViewModel.ShowToolbarBusy, Mode=OneWay}"
                         Width="16"
                         Height="16"
                         VerticalAlignment="Center"
-                        IsActive="{x:Bind ViewModel.ShowToolbarBusy, Mode=OneWay}" />
+                        IsActive="True" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -159,7 +159,7 @@
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"
                 CornerRadius="10"
-                Visibility="{x:Bind ViewModel.SearchBannerVisibility, Mode=OneWay}">
+                x:Name="SearchBanner" x:Load="{x:Bind ViewModel.HasActiveSearch, Mode=OneWay}">
                 <Grid ColumnSpacing="10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -218,7 +218,7 @@
                 </ListView.ItemContainerTransitions>
                 <ListView.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <ItemsStackPanel CacheLength="2.0" />
+                        <ItemsStackPanel CacheLength="1.5" ItemsUpdatingScrollMode="KeepItemsInView" />
                     </ItemsPanelTemplate>
                 </ListView.ItemsPanel>
                 <ListView.ItemContainerStyle>
@@ -276,6 +276,7 @@
                                                 Height="40"
                                                 CornerRadius="20"
                                                 DecodeWidth="96"
+                                                PauseWhenOffscreen="False"
                                                 ShowPlaceholder="False"
                                                 Source="{x:Bind AvatarUrl}"
                                                 Stretch="UniformToFill" />
@@ -314,7 +315,7 @@
                                     Text="{x:Bind Title}"
                                     TextTrimming="CharacterEllipsis"
                                     TextWrapping="Wrap"
-                                    Visibility="{x:Bind TitleVisibility}" />
+                                    x:Name="CardTitle" x:Load="{x:Bind HasTitle, Mode=OneWay}" />
 
                                 <!-- Body (collapsed when empty/whitespace) -->
                                 <TextBlock
@@ -324,7 +325,7 @@
                                     Text="{x:Bind ContentText}"
                                     TextTrimming="CharacterEllipsis"
                                     TextWrapping="Wrap"
-                                    Visibility="{x:Bind ContentVisibility}" />
+                                    x:Name="CardContent" x:Load="{x:Bind HasContent, Mode=OneWay}" />
 
                                 <!-- Quoted / Forwarded post -->
                                 <Border
@@ -333,7 +334,7 @@
                                     BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
                                     BorderThickness="3,0,0,0"
                                     CornerRadius="8"
-                                    Visibility="{x:Bind ForwardedVisibility}">
+                                    x:Name="CardForwarded" x:Load="{x:Bind HasForwarded, Mode=OneWay}">
                                     <StackPanel Spacing="4">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <FontIcon
@@ -370,7 +371,7 @@
                                     Click="PostImage_OnClick"
                                     Tag="{x:Bind}"
                                     ToolTipService.ToolTip="点击放大"
-                                    Visibility="{x:Bind SingleImageVisibility}">
+                                    x:Name="CardSingleImage" x:Load="{x:Bind HasSingleImage, Mode=OneWay}">
                                     <Border
                                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                         BorderThickness="1"
@@ -381,7 +382,8 @@
                                             HorizontalAlignment="Left"
                                             CornerRadius="9"
                                             DecodeWidth="640"
-                                            Source="{x:Bind FirstImageUrl}"
+                                            ReservedAspectRatio="{x:Bind FirstImageAspectRatio, Mode=OneWay}"
+                                            Source="{x:Bind FirstImageUrl, Mode=OneWay}"
                                             Stretch="Uniform" />
                                     </Border>
                                 </Button>
@@ -391,7 +393,7 @@
                                     MaxWidth="640"
                                     HorizontalAlignment="Stretch"
                                     ItemsSource="{x:Bind PreviewImages}"
-                                    Visibility="{x:Bind MultiImageVisibility}">
+                                    x:Name="CardMultiImage" x:Load="{x:Bind HasMultipleImages, Mode=OneWay}">
                                     <ItemsRepeater.Layout>
                                         <UniformGridLayout
                                             ItemsStretch="Fill"
@@ -457,7 +459,7 @@
                                     Click="PostVideo_OnClick"
                                     Loaded="PostVideo_OnLoaded"
                                     Tag="{x:Bind}"
-                                    Visibility="{x:Bind VideoVisibility}"
+                                    x:Name="CardVideo" x:Load="{x:Bind HasVideo, Mode=OneWay}"
                                     AutomationProperties.Name="播放视频"
                                     ToolTipService.ToolTip="播放视频">
                                     <Border
@@ -531,7 +533,7 @@
                                                 <StackPanel
                                                     Orientation="Horizontal"
                                                     Spacing="6"
-                                                    Visibility="{x:Bind UnlikedVisibility, Mode=OneWay}">
+                                                    x:Name="CardUnliked" x:Load="{x:Bind Unliked, Mode=OneWay}">
                                                     <FontIcon
                                                         FontSize="14"
                                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -543,7 +545,7 @@
                                                 <StackPanel
                                                     Orientation="Horizontal"
                                                     Spacing="6"
-                                                    Visibility="{x:Bind LikedVisibility, Mode=OneWay}">
+                                                    x:Name="CardLiked" x:Load="{x:Bind IsLiked, Mode=OneWay}">
                                                     <FontIcon
                                                         FontSize="14"
                                                         Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
@@ -602,7 +604,7 @@
                                                 <StackPanel
                                                     Orientation="Horizontal"
                                                     Spacing="6"
-                                                    Visibility="{x:Bind UnbookmarkedVisibility, Mode=OneWay}">
+                                                    x:Name="CardUnbookmarked" x:Load="{x:Bind Unbookmarked, Mode=OneWay}">
                                                     <FontIcon
                                                         FontSize="14"
                                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -614,7 +616,7 @@
                                                 <StackPanel
                                                     Orientation="Horizontal"
                                                     Spacing="6"
-                                                    Visibility="{x:Bind BookmarkedVisibility, Mode=OneWay}">
+                                                    x:Name="CardBookmarked" x:Load="{x:Bind IsBookmarked, Mode=OneWay}">
                                                     <FontIcon
                                                         FontSize="14"
                                                         Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
@@ -666,10 +668,10 @@
                                 Command="{x:Bind ViewModel.LoadMoreCommand}"
                                 Content="加载更多"
                                 Style="{StaticResource PostsButtonStyle}" />
-                            <ProgressRing
+                            <ProgressRing x:Name="IsLoadingMoreRing" x:Load="{x:Bind ViewModel.IsLoadingMore, Mode=OneWay}"
                                 Width="18"
                                 Height="18"
-                                IsActive="{x:Bind ViewModel.IsLoadingMore, Mode=OneWay}" />
+                                IsActive="True" />
                         </StackPanel>
                         <TextBlock
                             HorizontalAlignment="Center"
@@ -713,6 +715,7 @@
         <!-- Post Composer Dialog -->
         <ContentDialog
             x:Name="ComposerDialog"
+            x:Load="False"
             Grid.RowSpan="2"
             CloseButtonText="取消"
             DefaultButton="Primary"
@@ -781,7 +784,7 @@
                 <StackPanel
                     Grid.Row="2"
                     Spacing="6"
-                    Visibility="{x:Bind ViewModel.PendingAttachmentsVisibility, Mode=OneWay}">
+                    x:Name="PendingMedia" x:Load="{x:Bind ViewModel.HasPendingMedia, Mode=OneWay}">
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -877,7 +880,7 @@
                     Maximum="1"
                     Minimum="0"
                     Value="{x:Bind ViewModel.UploadProgress, Mode=OneWay}"
-                    Visibility="{x:Bind ViewModel.UploadProgressVisibility, Mode=OneWay}" />
+                    x:Name="UploadIndicator" x:Load="{x:Bind ViewModel.IsUploadingImage, Mode=OneWay}" />
 
                 <Grid Grid.Row="4" ColumnSpacing="6">
                     <Grid.ColumnDefinitions>
@@ -925,11 +928,11 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock FontSize="17" FontWeight="SemiBold" Text="贴纸" />
-                                        <ProgressRing
+                                        <ProgressRing x:Name="IsPostStickerLoadingRing" x:Load="{x:Bind ViewModel.IsPostStickerLoading, Mode=OneWay}"
                                             Grid.Column="1"
                                             Width="20"
                                             Height="20"
-                                            IsActive="{x:Bind ViewModel.IsPostStickerLoading, Mode=OneWay}" />
+                                            IsActive="True" />
                                     </Grid>
                                     <ComboBox
                                         Grid.Row="1"
@@ -989,12 +992,12 @@
                             <TextBlock Text="贴纸" />
                         </StackPanel>
                     </Button>
-                    <ProgressRing
+                    <ProgressRing x:Name="IsPostingRing" x:Load="{x:Bind ViewModel.IsPosting, Mode=OneWay}"
                         Grid.Column="4"
                         Width="20"
                         Height="20"
                         VerticalAlignment="Center"
-                        IsActive="{x:Bind ViewModel.IsPosting, Mode=OneWay}" />
+                        IsActive="True" />
                 </Grid>
             </Grid>
         </ContentDialog>

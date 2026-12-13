@@ -17,6 +17,8 @@ public partial class SphereExploreViewModel : ObservableObject
     private readonly ISolarApiClient _api;
     private readonly IToastService _toast;
     private readonly DysonFileImageLoader _imageLoader;
+    private readonly bool[] _tabLoaded = new bool[5];
+    private int _activeTabIndex;
     internal NavigationRefresh RefreshOnEntry { get; } = new(TimeSpan.FromMinutes(1));
 
     public SphereExploreViewModel(
@@ -29,22 +31,22 @@ public partial class SphereExploreViewModel : ObservableObject
         _imageLoader = imageLoader;
     }
 
-    public ObservableCollection<SocialListItemViewModel> MyPublishers { get; } = [];
-    public ObservableCollection<SocialListItemViewModel> SearchPublishers { get; } = [];
-    public ObservableCollection<SocialListItemViewModel> PublisherInvites { get; } = [];
-    public ObservableCollection<SocialListItemViewModel> PublisherSubscriptions { get; } = [];
-    public ObservableCollection<SocialListItemViewModel> PostSubscriptions { get; } = [];
-    public ObservableCollection<PostItemViewModel> Bookmarks { get; } = [];
-    public ObservableCollection<PostItemViewModel> Drafts { get; } = [];
-    public ObservableCollection<PostItemViewModel> Featured { get; } = [];
-    public ObservableCollection<SocialListItemViewModel> Tags { get; } = [];
-    public ObservableCollection<SocialListItemViewModel> Categories { get; } = [];
-    public ObservableCollection<SocialListItemViewModel> Collections { get; } = [];
-    public ObservableCollection<StickerPackItemViewModel> StickerPacks { get; } = [];
-    public ObservableCollection<StickerPackItemViewModel> StickerSearch { get; } = [];
-    public ObservableCollection<StickerItemViewModel> StickerSearchHits { get; } = [];
-    public ObservableCollection<StickerItemViewModel> OpenPackStickers { get; } = [];
-    public ObservableCollection<SocialListItemViewModel> Awards { get; } = [];
+    public RangeObservableCollection<SocialListItemViewModel> MyPublishers { get; } = [];
+    public RangeObservableCollection<SocialListItemViewModel> SearchPublishers { get; } = [];
+    public RangeObservableCollection<SocialListItemViewModel> PublisherInvites { get; } = [];
+    public RangeObservableCollection<SocialListItemViewModel> PublisherSubscriptions { get; } = [];
+    public RangeObservableCollection<SocialListItemViewModel> PostSubscriptions { get; } = [];
+    public RangeObservableCollection<PostItemViewModel> Bookmarks { get; } = [];
+    public RangeObservableCollection<PostItemViewModel> Drafts { get; } = [];
+    public RangeObservableCollection<PostItemViewModel> Featured { get; } = [];
+    public RangeObservableCollection<SocialListItemViewModel> Tags { get; } = [];
+    public RangeObservableCollection<SocialListItemViewModel> Categories { get; } = [];
+    public RangeObservableCollection<SocialListItemViewModel> Collections { get; } = [];
+    public RangeObservableCollection<StickerPackItemViewModel> StickerPacks { get; } = [];
+    public RangeObservableCollection<StickerPackItemViewModel> StickerSearch { get; } = [];
+    public RangeObservableCollection<StickerItemViewModel> StickerSearchHits { get; } = [];
+    public RangeObservableCollection<StickerItemViewModel> OpenPackStickers { get; } = [];
+    public RangeObservableCollection<SocialListItemViewModel> Awards { get; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRefresh))]
@@ -244,10 +246,27 @@ public partial class SphereExploreViewModel : ObservableObject
     partial void OnIsLoadingPackChanged(bool value) => OnPropertyChanged(nameof(OpenPackEmptyVisibility));
     partial void OnIsLoadingAwardsChanged(bool value) => OnPropertyChanged(nameof(AwardsEmptyVisibility));
 
-    [RelayCommand]
-    private async Task LoadAsync()
+    public Task EnsureTabLoadedAsync(int tabIndex)
     {
-        if (IsBusy)
+        _activeTabIndex = Math.Clamp(tabIndex, 0, _tabLoaded.Length - 1);
+        if (_tabLoaded[_activeTabIndex])
+        {
+            return Task.CompletedTask;
+        }
+
+        return LoadTabCoreAsync(_activeTabIndex, forceRefresh: false);
+    }
+
+    [RelayCommand]
+    private Task LoadAsync()
+    {
+        Array.Clear(_tabLoaded);
+        return LoadTabCoreAsync(_activeTabIndex, forceRefresh: true);
+    }
+
+    private async Task LoadTabCoreAsync(int tabIndex, bool forceRefresh)
+    {
+        if (IsBusy && forceRefresh)
         {
             return;
         }
@@ -258,22 +277,44 @@ public partial class SphereExploreViewModel : ObservableObject
             ErrorMessage = null;
             var failures = new List<string>();
 
-            Func<Task>[] sections =
-            [
-                () => SafeCollectAsync(LoadPublishersAsync, failures),
-                () => SafeCollectAsync(LoadSubscriptionsAsync, failures),
-                () => SafeCollectAsync(LoadBookmarksAsync, failures),
-                () => SafeCollectAsync(LoadDraftsAndFeaturedAsync, failures),
-                () => SafeCollectAsync(LoadTagsCategoriesAsync, failures),
-                () => SafeCollectAsync(LoadStickersAsync, failures),
-            ];
-            await AsyncConcurrencyHelper.RunAsync(4, sections).ConfigureAwait(true);
+            Func<Task>[] sections = tabIndex switch
+            {
+                1 => [() => SafeCollectAsync(LoadPublishersAsync, failures)],
+                2 => [() => SafeCollectAsync(LoadStickersAsync, failures)],
+                3 =>
+                [
+                    () => SafeCollectAsync(LoadBookmarksAsync, failures),
+                    () => SafeCollectAsync(LoadDraftsAsync, failures),
+                    () => SafeCollectAsync(LoadSubscriptionsAsync, failures),
+                ],
+                4 => Featured.Count == 0 || forceRefresh
+                    ? [() => SafeCollectAsync(LoadFeaturedAsync, failures)]
+                    : [],
+                _ =>
+                [
+                    () => SafeCollectAsync(LoadFeaturedAsync, failures),
+                    () => SafeCollectAsync(LoadTagsCategoriesAsync, failures),
+                ],
+            };
+
+            if (sections.Length > 0)
+            {
+                await AsyncConcurrencyHelper.RunAsync(3, sections).ConfigureAwait(true);
+            }
 
             if (failures.Count > 0)
             {
                 ErrorMessage = $"部分内容加载失败（{failures.Count} 项）：{failures[0]}";
             }
-            if (failures.Count < sections.Length) RefreshOnEntry.MarkLoaded();
+
+            if (sections.Length == 0 || failures.Count < sections.Length)
+            {
+                _tabLoaded[tabIndex] = true;
+                if (tabIndex == 0)
+                {
+                    RefreshOnEntry.MarkLoaded();
+                }
+            }
 
             StatusText = $"更新于 {DateTime.Now:HH:mm}";
         }
@@ -389,40 +430,56 @@ public partial class SphereExploreViewModel : ObservableObject
     private async Task LoadBookmarksAsync()
     {
         var list = await _api.GetBookmarkedPostsAsync(take: 40).ConfigureAwait(true);
-        ReplaceAll(Bookmarks, list.Select(post => new PostItemViewModel(post, _imageLoader)));
+        var prepared = await PostPrepPipeline.PrepareFeedBatchAsync(
+            list,
+            topLevelOnly: false,
+            requireNonEmptyId: false,
+            takeTailWhenOverMax: false,
+            priority: WorkPriority.Normal).ConfigureAwait(true);
+        ReplaceAll(Bookmarks, MaterializePostItems(prepared));
         NotifyBookmarkProperties();
     }
 
-    private async Task LoadDraftsAndFeaturedAsync()
+    private async Task LoadDraftsAsync()
     {
-        var draftsTask = FetchSectionAsync(() => _api.GetDraftPostsAsync(take: 30));
-        var featuredTask = FetchSectionAsync(() => _api.GetFeaturedPostsAsync());
-        await Task.WhenAll(draftsTask, featuredTask).ConfigureAwait(true);
+        var drafts = await _api.GetDraftPostsAsync(take: 30).ConfigureAwait(true);
+        var prepared = await PostPrepPipeline.PrepareFeedBatchAsync(
+            drafts,
+            topLevelOnly: false,
+            requireNonEmptyId: false,
+            takeTailWhenOverMax: false,
+            priority: WorkPriority.Normal).ConfigureAwait(true);
+        ReplaceAll(Drafts, MaterializePostItems(prepared));
+        NotifyDraftAndFeaturedProperties();
+    }
 
-        var (drafts, draftsError) = await draftsTask.ConfigureAwait(true);
-        if (drafts is not null)
+    private async Task LoadFeaturedAsync()
+    {
+        var featured = await _api.GetFeaturedPostsAsync().ConfigureAwait(true);
+        var prepared = await PostPrepPipeline.PrepareFeedBatchAsync(
+            featured,
+            topLevelOnly: false,
+            requireNonEmptyId: false,
+            takeTailWhenOverMax: false,
+            priority: WorkPriority.High).ConfigureAwait(true);
+        var prevSelectedId = SelectedAwardPost?.Id;
+        ReplaceAll(Featured, MaterializePostItems(prepared));
+        if (prevSelectedId is { } id && id != Guid.Empty)
         {
-            ReplaceAll(Drafts, drafts.Select(post => new PostItemViewModel(post, _imageLoader)));
-            NotifyDraftAndFeaturedProperties();
+            SelectedAwardPost = Featured.FirstOrDefault(p => p.Id == id);
+        }
+        NotifyDraftAndFeaturedProperties();
+    }
+
+    private PostItemViewModel[] MaterializePostItems(IReadOnlyList<PreparedPostData> prepared)
+    {
+        var items = new PostItemViewModel[prepared.Count];
+        for (var i = 0; i < prepared.Count; i++)
+        {
+            items[i] = new PostItemViewModel(prepared[i], _imageLoader);
         }
 
-        var (featured, featuredError) = await featuredTask.ConfigureAwait(true);
-        if (featured is not null)
-        {
-            var prevSelectedId = SelectedAwardPost?.Id;
-            ReplaceAll(Featured, featured.Select(post => new PostItemViewModel(post, _imageLoader)));
-            if (prevSelectedId is { } id && id != Guid.Empty)
-            {
-                SelectedAwardPost = Featured.FirstOrDefault(p => p.Id == id);
-            }
-            NotifyDraftAndFeaturedProperties();
-        }
-
-        var err = featuredError ?? draftsError;
-        if (err is not null)
-        {
-            throw err;
-        }
+        return items;
     }
 
     private async Task LoadTagsCategoriesAsync()
@@ -1171,14 +1228,8 @@ public partial class SphereExploreViewModel : ObservableObject
         OnPropertyChanged(nameof(AwardsEmptyHint));
     }
 
-    private static void ReplaceAll<T>(ObservableCollection<T> target, IEnumerable<T> items)
-    {
-        target.Clear();
-        foreach (var item in items)
-        {
-            target.Add(item);
-        }
-    }
+    private static void ReplaceAll<T>(RangeObservableCollection<T> target, IEnumerable<T> items)
+        => target.ReplaceAll(items);
 
     private static SocialListItemViewModel ToPublisherItem(SnPublisher p)
     {

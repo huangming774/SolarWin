@@ -221,26 +221,28 @@
                                         </Button>
                                     </Grid>
                                     <TextBlock Text="{x:Bind ViewModel.FriendsStatus, Mode=OneWay}" Visibility="{x:Bind ViewModel.StatusVisibility(ViewModel.FriendsStatus), Mode=OneWay}" Style="{StaticResource HomeSectionCaptionStyle}" />
-                                    <GridView ItemsSource="{x:Bind ViewModel.OnlineFriends}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnlineFriend_OnItemClick" ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                                        <GridView.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <ItemsWrapGrid Orientation="Horizontal" />
-                                            </ItemsPanelTemplate>
-                                        </GridView.ItemsPanel>
-                                        <GridView.ItemTemplate>
+                                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.OnlineFriends}">
+                                        <ItemsRepeater.Layout>
+                                            <UniformGridLayout MinItemWidth="76" MinItemHeight="84" Orientation="Horizontal" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
                                             <DataTemplate x:DataType="vm:HomeFriendItem">
-                                                <StackPanel Width="76" Spacing="6" Padding="2,4">
-                                                    <Grid Width="52" Height="52">
-                                                        <Ellipse Fill="{ThemeResource HomeSoftAccentBrush}" />
-                                                        <TextBlock Text="{x:Bind Initials}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="20" />
-                                                        <controls:FastWin2DImage Source="{x:Bind AvatarUrl}" CornerRadius="26" DecodeWidth="104" ShowPlaceholder="False" Stretch="UniformToFill" />
-                                                        <Ellipse Width="12" Height="12" Fill="{ThemeResource SystemFillColorSuccessBrush}" Stroke="{ThemeResource DashboardCardBrush}" StrokeThickness="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
-                                                    </Grid>
-                                                    <TextBlock Text="{x:Bind Name}" FontSize="12" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" MaxWidth="72" />
-                                                </StackPanel>
+                                                <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0"
+                                                        Background="Transparent" BorderThickness="0" CornerRadius="8"
+                                                        Click="OnlineFriend_OnClick" Tag="{x:Bind}" AutomationProperties.Name="{x:Bind Name}">
+                                                    <StackPanel Width="76" Spacing="6" Padding="2,4">
+                                                        <Grid Width="52" Height="52">
+                                                            <Ellipse Fill="{ThemeResource HomeSoftAccentBrush}" />
+                                                            <TextBlock Text="{x:Bind Initials}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="20" />
+                                                            <controls:FastWin2DImage Source="{x:Bind AvatarUrl}" PauseWhenOffscreen="False" CornerRadius="26" DecodeWidth="104" ShowPlaceholder="False" Stretch="UniformToFill" />
+                                                            <Ellipse Width="12" Height="12" Fill="{ThemeResource SystemFillColorSuccessBrush}" Stroke="{ThemeResource DashboardCardBrush}" StrokeThickness="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
+                                                        </Grid>
+                                                        <TextBlock Text="{x:Bind Name}" FontSize="12" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" MaxWidth="72" />
+                                                    </StackPanel>
+                                                </Button>
                                             </DataTemplate>
-                                        </GridView.ItemTemplate>
-                                    </GridView>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource DashboardCardStyle}">
@@ -250,36 +252,40 @@
                                         <TextBlock Text="最近聊天" Style="{StaticResource HomeSectionTitleStyle}" />
                                     </StackPanel>
                                     <TextBlock Text="{x:Bind ViewModel.ChatsStatus, Mode=OneWay}" Visibility="{x:Bind ViewModel.StatusVisibility(ViewModel.ChatsStatus), Mode=OneWay}" Style="{StaticResource HomeSectionCaptionStyle}" />
-                                    <ListView ItemsSource="{x:Bind ViewModel.RecentChats}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="RecentChat_OnItemClick" ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                                        <ListView.ItemTemplate>
+                                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.RecentChats}">
+                                        <ItemsRepeater.ItemTemplate>
                                             <DataTemplate x:DataType="vm:ChatRoomListItem">
-                                                <Grid Padding="0,8" ColumnSpacing="12">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="44" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Grid Width="44" Height="44">
-                                                        <Ellipse Fill="{ThemeResource HomeSoftAccentBrush}" />
-                                                        <TextBlock Text="{x:Bind Initials}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" />
-                                                        <controls:FastWin2DImage Source="{x:Bind AvatarUrl}" CornerRadius="22" DecodeWidth="96" ShowPlaceholder="False" Stretch="UniformToFill" />
-                                                    </Grid>
-                                                    <Grid Grid.Column="1" RowSpacing="4">
-                                                        <Grid.RowDefinitions>
-                                                            <RowDefinition Height="Auto" />
-                                                            <RowDefinition Height="Auto" />
-                                                        </Grid.RowDefinitions>
+                                                <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0"
+                                                        Background="Transparent" BorderThickness="0" CornerRadius="8"
+                                                        Click="RecentChat_OnClick" Tag="{x:Bind}" AutomationProperties.Name="{x:Bind Name}">
+                                                    <Grid Padding="0,8" ColumnSpacing="12">
                                                         <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="44" />
                                                             <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Grid.Column="1" Text="{x:Bind LastMessageTime, Mode=OneWay}" FontSize="11" Opacity="0.55" Margin="6,2,0,0" />
-                                                        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{x:Bind LastMessagePreview, Mode=OneWay}" FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
+                                                        <Grid Width="44" Height="44">
+                                                            <Ellipse Fill="{ThemeResource HomeSoftAccentBrush}" />
+                                                            <TextBlock Text="{x:Bind Initials}" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18" />
+                                                            <controls:FastWin2DImage Source="{x:Bind AvatarUrl}" PauseWhenOffscreen="False" CornerRadius="22" DecodeWidth="96" ShowPlaceholder="False" Stretch="UniformToFill" />
+                                                        </Grid>
+                                                        <Grid Grid.Column="1" RowSpacing="4">
+                                                            <Grid.RowDefinitions>
+                                                                <RowDefinition Height="Auto" />
+                                                                <RowDefinition Height="Auto" />
+                                                            </Grid.RowDefinitions>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Grid.Column="1" Text="{x:Bind LastMessageTime, Mode=OneWay}" FontSize="11" Opacity="0.55" Margin="6,2,0,0" />
+                                                            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{x:Bind LastMessagePreview, Mode=OneWay}" FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
+                                                        </Grid>
                                                     </Grid>
-                                                </Grid>
+                                                </Button>
                                             </DataTemplate>
-                                        </ListView.ItemTemplate>
-                                    </ListView>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -459,7 +465,7 @@
             </PivotItem>
             <!-- 找人 -->
             <PivotItem Header="找人">
-                <ScrollViewer Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="PeopleSectionRoot" x:Load="{x:Bind ViewModel.IsPeopleSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
                     <StackPanel HorizontalAlignment="Stretch" Spacing="16">
                         <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
@@ -585,7 +591,7 @@
 
             <!-- 好友 -->
             <PivotItem Header="好友">
-                <ScrollViewer Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="FriendsSectionRoot" x:Load="{x:Bind ViewModel.IsFriendsSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
                     <StackPanel HorizontalAlignment="Stretch" Spacing="16">
                         <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
@@ -698,7 +704,7 @@
 
             <!-- 领域 -->
             <PivotItem Header="领域">
-                <ScrollViewer Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="RealmsSectionRoot" x:Load="{x:Bind ViewModel.IsRealmsSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
                     <StackPanel HorizontalAlignment="Stretch" Spacing="16">
                         <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
@@ -866,7 +872,7 @@
 
             <!-- 成长 -->
             <PivotItem Header="成长">
-                <ScrollViewer Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="GrowthSectionRoot" x:Load="{x:Bind ViewModel.IsGrowthSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
                     <StackPanel HorizontalAlignment="Stretch" Spacing="16">
                         <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
@@ -885,11 +891,8 @@
                             </Grid>
                         </Border>
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="徽章墙" />
-                        <ListView
-                            MaxHeight="160"
-                            ItemsSource="{x:Bind ViewModel.Badges, Mode=OneWay}"
-                            SelectionMode="None">
-                            <ListView.ItemTemplate>
+                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.Badges, Mode=OneWay}">
+                            <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="vm:SocialListItemViewModel">
                                     <Grid Padding="4,8" ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
@@ -909,23 +912,23 @@
                                             Content="设为展示" />
                                     </Grid>
                                 </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
 
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Board" />
-                        <ListView MaxHeight="120" ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.BoardItems, Mode=OneWay}" SelectionMode="None" />
+                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.BoardItems, Mode=OneWay}" />
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="经验流水" />
-                        <ListView MaxHeight="160" ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.LevelingRecords, Mode=OneWay}" SelectionMode="None" />
+                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.LevelingRecords, Mode=OneWay}" />
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="积分流水" />
-                        <ListView MaxHeight="160" ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.CreditRecords, Mode=OneWay}" SelectionMode="None" />
+                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.CreditRecords, Mode=OneWay}" />
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="成就" />
-                        <ListView MaxHeight="180" ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.Achievements, Mode=OneWay}" SelectionMode="None" />
+                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.Achievements, Mode=OneWay}" />
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="任务" />
-                        <ListView MaxHeight="160" ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.Quests, Mode=OneWay}" SelectionMode="None" />
+                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.Quests, Mode=OneWay}" />
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="奖励发放" />
-                        <ListView MaxHeight="120" ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.Grants, Mode=OneWay}" SelectionMode="None" />
+                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.Grants, Mode=OneWay}" />
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="动作日志" />
-                        <ListView MaxHeight="140" ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.ActionLogs, Mode=OneWay}" SelectionMode="None" />
+                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.ActionLogs, Mode=OneWay}" />
                     </StackPanel>
                     </Grid>
                 </ScrollViewer>
@@ -933,7 +936,7 @@
 
             <!-- 日历 -->
             <PivotItem Header="日历">
-                <ScrollViewer Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="CalendarSectionRoot" x:Load="{x:Bind ViewModel.IsCalendarSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
                     <StackPanel HorizontalAlignment="Stretch" Spacing="16">
                         <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
@@ -964,11 +967,8 @@
                             </Grid>
                         </Border>
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="日程" />
-                        <ListView
-                            MaxHeight="220"
-                            ItemsSource="{x:Bind ViewModel.CalendarEvents, Mode=OneWay}"
-                            SelectionMode="None">
-                            <ListView.ItemTemplate>
+                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.CalendarEvents, Mode=OneWay}">
+                            <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="vm:SocialListItemViewModel">
                                     <Grid Padding="4,8" ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
@@ -988,12 +988,12 @@
                                             Content="删除" />
                                     </Grid>
                                 </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="倒计时" />
-                        <ListView MaxHeight="160" ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.CountdownItems, Mode=OneWay}" SelectionMode="None" />
+                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.CountdownItems, Mode=OneWay}" />
                         <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="纪念日" />
-                        <ListView MaxHeight="120" ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.NotableDays, Mode=OneWay}" SelectionMode="None" />
+                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.NotableDays, Mode=OneWay}" />
                     </StackPanel>
                     </Grid>
                 </ScrollViewer>
@@ -1001,7 +1001,7 @@
 
             <!-- 工单 -->
             <PivotItem Header="工单">
-                <ScrollViewer Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="TicketsSectionRoot" x:Load="{x:Bind ViewModel.IsTicketsSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
                     <StackPanel HorizontalAlignment="Stretch" Spacing="16">
                         <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
@@ -1043,7 +1043,7 @@
                             <StackPanel Spacing="10">
                                 <TextBlock Style="{StaticResource HomeSectionTitleStyle}"
                                     Text="{x:Bind ViewModel.TicketDetailTitle, Mode=OneWay}" TextWrapping="Wrap" />
-                                <ListView MaxHeight="240" SelectionMode="None"
+                                <ItemsRepeater
                                     ItemTemplate="{StaticResource SocialRowTemplate}"
                                     ItemsSource="{x:Bind ViewModel.TicketMessages}" />
                                 <TextBox PlaceholderText="回复工单" AcceptsReturn="True" TextWrapping="Wrap"
