@@ -23,6 +23,7 @@ public sealed partial class PostFeedPage : Page
         _toast = App.Services.GetRequiredService<IToastService>();
         _imageLoader = App.Services.GetRequiredService<DysonFileImageLoader>();
         InitializeComponent();
+        _ = new SolarWin.Controls.ListImagePrefetch(PostList, ViewModel.Items, _imageLoader);
         ViewModel.OpenPost += OnOpenPost;
         SizeChanged += OnPageSizeChanged;
         Unloaded += OnUnloaded;

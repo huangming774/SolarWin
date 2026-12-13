@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.DependencyInjection;
@@ -55,7 +56,7 @@ public partial class ChatViewModel : ObservableObject
         _roomStore = roomStore;
         _imageLoader = imageLoader;
         _authService.AuthenticationStateChanged += OnAuthStateChanged;
-        Rooms.CollectionChanged += (_, _) => NotifyRoomCollectionState();
+        Rooms.CollectionChanged += OnRoomsChanged;
         Groups.CollectionChanged += (_, _) => OnPropertyChanged(nameof(GroupsEmptyVisibility));
         BindCacheToAccount();
     }
@@ -304,6 +305,47 @@ public partial class ChatViewModel : ObservableObject
     [RelayCommand]
     private void ClearSelectedGroup() => SelectedGroup = null;
 
+    private readonly Dictionary<Guid, ChatRoomListItem> _roomById = [];
+    private int _roomUnreadTotal;
+    private bool _hasRoomItems;
+
+    private void AdjustUnread(int delta) => _roomUnreadTotal += delta;
+
+    private void TrackRoom(ChatRoomListItem row)
+    {
+        _roomById.Add(row.RoomId, row);
+        _roomUnreadTotal += row.UnreadCount;
+        row.UnreadDelta += AdjustUnread;
+    }
+
+    private void OnRoomsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Move) return;
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            foreach (var row in _roomById.Values) row.UnreadDelta -= AdjustUnread;
+            _roomById.Clear();
+            _roomUnreadTotal = 0;
+            foreach (var row in Rooms) TrackRoom(row);
+        }
+        else
+        {
+            if (e.OldItems is not null)
+                foreach (ChatRoomListItem row in e.OldItems)
+                {
+                    row.UnreadDelta -= AdjustUnread;
+                    _roomUnreadTotal -= row.UnreadCount;
+                    _roomById.Remove(row.RoomId);
+                }
+            if (e.NewItems is not null)
+                foreach (ChatRoomListItem row in e.NewItems) TrackRoom(row);
+        }
+
+        if (_hasRoomItems == (Rooms.Count != 0)) return;
+        _hasRoomItems = Rooms.Count != 0;
+        NotifyRoomCollectionState();
+    }
+
     private void NotifyRoomCollectionState()
     {
         OnPropertyChanged(nameof(ShowEmptyState));
@@ -517,24 +559,12 @@ public partial class ChatViewModel : ObservableObject
 
     private void ApplyIncrementalWsMessage(SnChatMessage message, bool isNewMessage)
     {
-        var index = -1;
-        for (var i = 0; i < Rooms.Count; i++)
+        if (!_roomById.TryGetValue(message.ChatRoomId, out var row))
         {
-            if (Rooms[i].RoomId == message.ChatRoomId)
-            {
-                index = i;
-                break;
-            }
-        }
-
-        if (index < 0)
-        {
-            // Unknown room (e.g. brand-new DM or invited room): run debounced full refresh.
             ScheduleWsRefresh();
             return;
         }
 
-        var row = Rooms[index];
         var isOwn = ChatMessageNotifier.IsOwnMessage(message, _authService.CurrentAccount?.Id);
         var isActiveRoom = _messageNotifier.ActiveRoomId is { } active && active == message.ChatRoomId;
         var nextUnread = isNewMessage && !isOwn && !isActiveRoom
@@ -543,14 +573,15 @@ public partial class ChatViewModel : ObservableObject
         var stamp = message.EditedAt ?? message.UpdatedAt ?? message.CreatedAt;
 
         var (previewChanged, unreadChanged) = row.ApplySync(message, nextUnread, stamp);
-        if (previewChanged && index > 0)
+        if (previewChanged && !ReferenceEquals(Rooms[0], row))
         {
-            Rooms.Move(index, 0);
+            var index = Rooms.IndexOf(row);
+            if (index > 0) Rooms.Move(index, 0);
         }
 
         if (unreadChanged)
         {
-            TotalUnreadCount = SumRoomUnread();
+            TotalUnreadCount = _roomUnreadTotal;
             NoteLocalUnreadChange();
         }
 
@@ -568,36 +599,12 @@ public partial class ChatViewModel : ObservableObject
 
     private void ApplyIncrementalWsRead(Guid roomId)
     {
-        for (var i = 0; i < Rooms.Count; i++)
-        {
-            var row = Rooms[i];
-            if (row.RoomId != roomId)
-            {
-                continue;
-            }
-
-            if (row.UnreadCount > 0)
-            {
-                row.MarkReadLocal();
-                TotalUnreadCount = SumRoomUnread();
-                NoteLocalUnreadChange();
-                _ = _cache.MarkRoomReadPersistedAsync(roomId, row.PreviewSequence);
-                RefreshStatusText();
-            }
-
-            return;
-        }
-    }
-
-    private int SumRoomUnread()
-    {
-        var total = 0;
-        for (var i = 0; i < Rooms.Count; i++)
-        {
-            total += Rooms[i].UnreadCount;
-        }
-
-        return total;
+        if (!_roomById.TryGetValue(roomId, out var row) || row.UnreadCount == 0) return;
+        row.MarkReadLocal();
+        TotalUnreadCount = _roomUnreadTotal;
+        NoteLocalUnreadChange();
+        _ = _cache.MarkRoomReadPersistedAsync(roomId, row.PreviewSequence);
+        RefreshStatusText();
     }
 
     private static bool TryReadGuidProperty(System.Text.Json.JsonElement obj, string name, out Guid value)
@@ -714,7 +721,7 @@ public partial class ChatViewModel : ObservableObject
             }
             else
             {
-                TotalUnreadCount = Rooms.Sum(r => r.UnreadCount);
+                TotalUnreadCount = _roomUnreadTotal;
             }
 
             if (_cache.TryGetInvites(out var invites) && invites.Count > 0)
@@ -819,7 +826,7 @@ public partial class ChatViewModel : ObservableObject
                         StatusText = "内存缓存会话列表";
                     }
                 }
-                else if (await _cache.HydrateRoomsFromDiskAsync().ConfigureAwait(false)
+                else if (await _cache.HydrateRoomsFromDiskAsync().ConfigureAwait(true)
                          && IsCurrent()
                          && _cache.TryGetRooms(out var disk)
                          && disk.Count > 0)
@@ -994,7 +1001,7 @@ public partial class ChatViewModel : ObservableObject
         {
             await _api.MarkChatRoomReadAsync(roomId.ToString()).ConfigureAwait(true);
             if (_authService.CurrentAccount?.Id != accountId || !ReferenceEquals(_cache.CaptureWriter(), writer)) return;
-            Rooms.FirstOrDefault(room => room.RoomId == roomId)?.ClearReadMark(readVersion);
+            _roomById.GetValueOrDefault(roomId)?.ClearReadMark(readVersion);
             NoteLocalUnreadChange();
         }
         catch
@@ -1007,7 +1014,7 @@ public partial class ChatViewModel : ObservableObject
 
     public async Task<int> MarkRoomReadLocalAsync(Guid roomId)
     {
-        var item = Rooms.FirstOrDefault(r => r.RoomId == roomId);
+        var item = _roomById.GetValueOrDefault(roomId);
         var lastSeq = item?.PreviewSequence ?? 0L;
         if (_cache.TryGetRoomMessages(roomId, out var entry) && entry.Messages.Count > 0)
         {
@@ -1016,7 +1023,7 @@ public partial class ChatViewModel : ObservableObject
 
         NoteLocalUnreadChange();
         var version = item?.MarkReadLocal() ?? 0;
-        TotalUnreadCount = Rooms.Sum(r => r.UnreadCount);
+        TotalUnreadCount = _roomUnreadTotal;
         // Phase 6: single-row SQLite UPDATE (not whole JSON rewrite).
         await _cache.MarkRoomReadPersistedAsync(roomId, lastSeq);
         RefreshStatusText();
@@ -1078,7 +1085,7 @@ public partial class ChatViewModel : ObservableObject
                 }
             }
 
-            TotalUnreadCount = Rooms.Sum(room => room.UnreadCount);
+            TotalUnreadCount = _roomUnreadTotal;
             _cache.TotalUnread = TotalUnreadCount;
             RefreshStatusText();
             _toast.Success("已全部标为已读");
@@ -1125,7 +1132,10 @@ public partial class ChatViewModel : ObservableObject
             }).ConfigureAwait(true);
 
             NewGroupName = string.Empty;
-            Rooms.Insert(0, new ChatRoomListItem(room, null, _imageLoader, _authService.CurrentAccount?.Id));
+            if (!_roomById.TryGetValue(room.Id, out var existing))
+                Rooms.Insert(0, new ChatRoomListItem(room, null, _imageLoader, _authService.CurrentAccount?.Id));
+            else if (!ReferenceEquals(Rooms[0], existing))
+                Rooms.Move(Rooms.IndexOf(existing), 0);
             // Keep singleton API cache in sync with UI
             if (_cache.TryGetRooms(out var cachedRooms))
             {
@@ -1309,7 +1319,7 @@ public partial class ChatViewModel : ObservableObject
             room.Name = displayName;
         }
 
-        var item = Rooms.FirstOrDefault(r => r.RoomId == room.Id);
+        var item = _roomById.GetValueOrDefault(room.Id);
         if (item is null)
         {
             item = new ChatRoomListItem(room, null, _imageLoader, _authService.CurrentAccount?.Id);
@@ -1452,7 +1462,7 @@ public partial class ChatViewModel : ObservableObject
 
     private void ApplyUnreadTotal(int serverTotal, bool serverOk, int revisionAtRequest)
     {
-        var sum = Rooms.Sum(room => room.UnreadCount);
+        var sum = _roomUnreadTotal;
         if (serverOk && !LocalUnreadMoved(revisionAtRequest))
         {
             TotalUnreadCount = serverTotal;
@@ -1519,7 +1529,7 @@ public partial class ChatViewModel : ObservableObject
     {
         if (TotalUnreadCount <= 0)
         {
-            TotalUnreadCount = Rooms.Sum(r => r.UnreadCount);
+            TotalUnreadCount = _roomUnreadTotal;
         }
 
         StatusText = PendingInviteCount > 0
@@ -1614,7 +1624,7 @@ public partial class ChatViewModel : ObservableObject
             {
                 foreach (var s in sync.Summaries)
                 {
-                    var row = Rooms.FirstOrDefault(r => r.RoomId == s.RoomId);
+                    var row = _roomById.GetValueOrDefault(s.RoomId);
                     if (row is null)
                     {
                         continue;
@@ -1637,12 +1647,12 @@ public partial class ChatViewModel : ObservableObject
                     }
                 }
 
-                TotalUnreadCount = Rooms.Sum(r => r.UnreadCount);
+                TotalUnreadCount = _roomUnreadTotal;
                 _cache.TotalUnread = TotalUnreadCount;
             }
             else if (gen == _loadGeneration && LocalUnreadMoved(unreadRevision))
             {
-                TotalUnreadCount = Rooms.Sum(r => r.UnreadCount);
+                TotalUnreadCount = _roomUnreadTotal;
                 _cache.TotalUnread = TotalUnreadCount;
             }
         }
@@ -1711,11 +1721,7 @@ public partial class ChatViewModel : ObservableObject
             IsBusy = true;
             var rooms = await _api.GetRealmChatRoomsAsync(slug).ConfigureAwait(true);
             var meId = _authService.CurrentAccount?.Id;
-            Rooms.Clear();
-            foreach (var room in rooms)
-            {
-                Rooms.Add(new ChatRoomListItem(room, null, _imageLoader, meId));
-            }
+            MergeRooms(rooms.Select(room => new ChatRoomListItem(room, null, _imageLoader, meId)).ToList());
 
             StatusText = $"Realm «{slug}» · {Rooms.Count} 个聊天";
             _toast.Success($"已加载 Realm 聊天 {Rooms.Count}");
@@ -1882,57 +1888,37 @@ public partial class ChatViewModel : ObservableObject
 
     private void MergeRooms(List<ChatRoomListItem> next)
     {
-        // Pre-sized direct maps avoid LINQ ToDictionary / Select / ToHashSet allocations.
-        var existing = new Dictionary<Guid, ChatRoomListItem>(Rooms.Count);
-        for (var i = 0; i < Rooms.Count; i++)
-        {
-            var r = Rooms[i];
-            existing[r.RoomId] = r;
-        }
-
         var wanted = new HashSet<Guid>(next.Count);
-        for (var i = 0; i < next.Count; i++)
-        {
-            wanted.Add(next[i].RoomId);
-        }
-
+        foreach (var row in next) wanted.Add(row.RoomId);
         for (var i = Rooms.Count - 1; i >= 0; i--)
-        {
             if (!wanted.Contains(Rooms[i].RoomId)) Rooms.RemoveAt(i);
-        }
 
         var position = 0;
-        for (var k = 0; k < next.Count; k++)
+        foreach (var incoming in next)
         {
-            var n = next[k];
-            if (existing.TryGetValue(n.RoomId, out var old))
+            // Some snapshots contain the same room via multiple groups.
+            if (!wanted.Remove(incoming.RoomId)) continue;
+            if (!_roomById.TryGetValue(incoming.RoomId, out var current))
             {
-                // Reuse avatar image if same url
-                if (old.AvatarImage is not null
-                    && string.Equals(old.AvatarUrl, n.AvatarUrl, StringComparison.OrdinalIgnoreCase))
-                {
-                    n.SetAuthenticatedAvatar(old.AvatarImage);
-                }
+                Rooms.Insert(position++, incoming);
+                continue;
             }
 
-            var index = -1;
-            for (var i = position; i < Rooms.Count; i++)
-                if (Rooms[i].RoomId == n.RoomId) { index = i; break; }
-            if (index < 0) Rooms.Insert(position, n);
+            if (!ReferenceEquals(Rooms[position], current))
+                Rooms.Move(Rooms.IndexOf(current), position);
+            if (current.Name == incoming.Name && current.AvatarUrl == incoming.AvatarUrl
+                && current.Description == incoming.Description)
+            {
+                current.MergeSnapshotFrom(incoming);
+                current.RefreshRoom(incoming.Room);
+            }
             else
             {
-                if (index != position) Rooms.Move(index, position);
-                var current = Rooms[position];
-                if (current.Name == n.Name && current.AvatarUrl == n.AvatarUrl && current.Description == n.Description)
-                {
-                    current.MergeSnapshotFrom(n);
-                    current.RefreshRoom(n.Room);
-                }
-                else
-                {
-                    n.KeepLocalStateFrom(current);
-                    Rooms[position] = n;
-                }
+                if (current.AvatarImage is not null
+                    && string.Equals(current.AvatarUrl, incoming.AvatarUrl, StringComparison.OrdinalIgnoreCase))
+                    incoming.SetAuthenticatedAvatar(current.AvatarImage);
+                incoming.KeepLocalStateFrom(current);
+                Rooms[position] = incoming;
             }
             position++;
         }

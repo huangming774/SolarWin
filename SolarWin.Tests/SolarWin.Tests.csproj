@@ -57,6 +57,9 @@
     <Compile Include="..\SolarWin\Helpers\PostPrepPipeline.cs" Link="Helpers\PostPrepPipeline.cs" />
     <Compile Include="..\SolarWin\Helpers\BoundedPriorityWorkQueue.cs" Link="Helpers\BoundedPriorityWorkQueue.cs" />
     <Compile Include="..\SolarWin\Helpers\ImageDecodePolicy.cs" Link="Helpers\ImageDecodePolicy.cs" />
+    <Compile Include="..\SolarWin\Helpers\ImageLoadRegistry.cs" Link="Helpers\ImageLoadRegistry.cs" />
+    <Compile Include="..\SolarWin\Helpers\ScrollPrediction.cs" Link="Helpers\ScrollPrediction.cs" />
+    <Compile Include="..\SolarWin\Helpers\RoomSendQueue.cs" Link="Helpers\RoomSendQueue.cs" />
     <Compile Include="..\SolarWin\Helpers\SimdBoxHitTest.cs" Link="Helpers\SimdBoxHitTest.cs" />
     <Compile Include="..\SolarWin\Helpers\PcmAudioSimd.cs" Link="Helpers\PcmAudioSimd.cs" />
     <Compile Include="..\SolarWin\Helpers\HtmlMetadataParser.cs" Link="Helpers\HtmlMetadataParser.cs" />

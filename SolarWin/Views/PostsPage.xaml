@@ -207,7 +207,6 @@
                 HorizontalAlignment="Stretch"
                 AutomationProperties.Name="帖子列表"
                 Background="Transparent"
-                ContainerContentChanging="PostList_OnContainerContentChanging"
                 IsItemClickEnabled="True"
                 ItemClick="PostList_OnItemClick"
                 ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"

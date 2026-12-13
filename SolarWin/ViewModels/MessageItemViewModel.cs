@@ -328,15 +328,23 @@ public partial class MessageItemViewModel : ObservableObject
         DeliveryStatusText = "重试中";
     }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPending))]
+    [NotifyPropertyChangedFor(nameof(SentVisibility))]
+    [NotifyPropertyChangedFor(nameof(PendingVisibility))]
+    private partial bool WasAccepted { get; set; }
+
     public void MarkDelivered()
     {
         IsSendFailed = false;
+        WasAccepted = true;
         DeliveryStatusText = "已送达";
     }
 
     public void MarkRead()
     {
         IsSendFailed = false;
+        WasAccepted = true;
         DeliveryStatusText = "已读";
     }
 
@@ -344,7 +352,7 @@ public partial class MessageItemViewModel : ObservableObject
 
     public Visibility OtherChromeVisibility => IsMine ? Visibility.Collapsed : Visibility.Visible;
 
-    public Visibility PendingVisibility => IsPending && !IsSendFailed ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PendingVisibility => ShowPending ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>
     /// Set to <c>true</c> by <c>ChatDetailPage</c> right after a search-jump scroll, cleared
@@ -360,7 +368,7 @@ public partial class MessageItemViewModel : ObservableObject
 
     public Brush HighlightOverlay => HighlightOverlayBrush;
 
-    public Visibility SentVisibility => IsMine && !IsPending ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SentVisibility => IsMine && (!IsPending || WasAccepted) ? Visibility.Visible : Visibility.Collapsed;
 
     public CornerRadius BubbleCornerRadius => IsMine
         ? new CornerRadius(16, 16, 4, 16)
@@ -473,7 +481,7 @@ public partial class MessageItemViewModel : ObservableObject
     }
     public bool HasPlainText => HasText && !HasCode;
     public bool HasThreadReplies => ThreadCountBadgeVisibility == Visibility.Visible;
-    public bool ShowPending => IsPending && !IsSendFailed;
+    public bool ShowPending => IsPending && !WasAccepted && !IsSendFailed;
 
     public double TextOpacity { get; set; }
 
