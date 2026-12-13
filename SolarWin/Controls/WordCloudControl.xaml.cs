@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using SolarWin.Helpers;
 using SolarWin.Models.Analytics;
 using Windows.Foundation;
 using Windows.UI;
@@ -24,6 +25,11 @@ public sealed partial class WordCloudControl : UserControl
     private readonly DispatcherTimer _resizeDebounce;
     private readonly List<WordCloudItem> _items = [];
     private readonly List<RenderedWord> _rendered = [];
+    // Structure-of-Arrays (SoA) bounds for SIMD Vector<float> pointer hit-testing.
+    private float[] _hitLefts = [];
+    private float[] _hitTops = [];
+    private float[] _hitRights = [];
+    private float[] _hitBottoms = [];
     private INotifyCollectionChanged? _observableItems;
     private double _lastRequestedWidth;
     private double _lastRequestedHeight;
@@ -167,6 +173,29 @@ public sealed partial class WordCloudControl : UserControl
                 rotated,
                 (float)h));
         }
+
+        SyncHitTestBuffers();
+    }
+
+    private void SyncHitTestBuffers()
+    {
+        var count = _rendered.Count;
+        if (_hitLefts.Length < count)
+        {
+            _hitLefts = new float[count];
+            _hitTops = new float[count];
+            _hitRights = new float[count];
+            _hitBottoms = new float[count];
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            var bounds = _rendered[i].Bounds;
+            _hitLefts[i] = (float)bounds.X;
+            _hitTops[i] = (float)bounds.Y;
+            _hitRights[i] = (float)(bounds.X + bounds.Width);
+            _hitBottoms[i] = (float)(bounds.Y + bounds.Height);
+        }
     }
 
     private void CloudCanvas_OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
@@ -247,17 +276,14 @@ public sealed partial class WordCloudControl : UserControl
     }
 
     private int HitTest(Point point)
-    {
-        for (var i = _rendered.Count - 1; i >= 0; i--)
-        {
-            if (_rendered[i].Bounds.Contains(point))
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
+        => SimdBoxHitTest.FindTopmostContaining(
+            (float)point.X,
+            (float)point.Y,
+            _hitLefts,
+            _hitTops,
+            _hitRights,
+            _hitBottoms,
+            _rendered.Count);
 
     private void ClearHover()
     {

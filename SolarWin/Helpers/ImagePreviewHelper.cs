@@ -466,6 +466,13 @@ public static class ImagePreviewHelper
         }
         void OnClose(object sender, RoutedEventArgs args) => completion.TrySetResult();
 
+        void OnCardLoaded(object sender, RoutedEventArgs args)
+        {
+            CompositionMotion.FadeIn(overlay, durationMs: 180);
+            CompositionMotion.ScaleFadeIn(card, fromScale: 0.92f, durationMs: 220);
+        }
+
+        card.Loaded += OnCardLoaded;
         viewer.SizeChanged += OnViewerSizeChanged;
         windowRoot.ActualThemeChanged += OnThemeChanged;
         overlay.Unloaded += OnUnloaded;
@@ -480,6 +487,7 @@ public static class ImagePreviewHelper
         }
         finally
         {
+            card.Loaded -= OnCardLoaded;
             viewer.SizeChanged -= OnViewerSizeChanged;
             windowRoot.ActualThemeChanged -= OnThemeChanged;
             overlay.Unloaded -= OnUnloaded;

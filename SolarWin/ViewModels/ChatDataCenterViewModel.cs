@@ -1,7 +1,9 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LiveChartsCore;
+using LiveChartsCore.Drawing;
 using LiveChartsCore.Kernel.Sketches;
+using LiveChartsCore.Painting;
 using LiveChartsCore.SkiaSharpView;
 using LiveChartsCore.SkiaSharpView.Painting;
 using Microsoft.UI.Dispatching;
@@ -24,6 +26,8 @@ public partial class ChatDataCenterViewModel : ObservableObject
         new(0x63, 0x66, 0xF1), new(0x14, 0xB8, 0xA6),
     ];
 
+    private static readonly SKTypeface? ChartTypeface = SKFontManager.Default.MatchCharacter('周');
+
     private readonly IChatAnalyticsService _analytics;
     private readonly IAuthService _auth;
     private readonly IAccountSessionService _sessions;
@@ -33,8 +37,11 @@ public partial class ChatDataCenterViewModel : ObservableObject
     private CancellationTokenSource? _wordLayoutCts;
     private readonly CancellationTokenSource _lifetimeCts = new();
     private IReadOnlyList<WordFrequencyItem> _wordFrequencies = [];
+    private IReadOnlyList<MessageTrendPoint> _lastTrendPoints = [];
+    private IReadOnlyList<HourlyActivityPoint> _lastHourlyPoints = [];
     private int _refreshVersion;
     private readonly NavigationRefresh _refreshOnEntry = new(TimeSpan.FromMinutes(2));
+    private bool _isDarkTheme;
     private bool _disposed;
 
     public ChatDataCenterViewModel(
@@ -54,6 +61,7 @@ public partial class ChatDataCenterViewModel : ObservableObject
         EndDate = new DateTimeOffset(today, TimeZoneInfo.Local.GetUtcOffset(today));
         CurrentUserId = ResolveCurrentUserId();
         SelectedGranularity = TrendGranularity.Day;
+        RefreshTooltipPaints();
     }
 
     public ObservableRangeCollection<ActivityHeatmapCell> HeatmapCells { get; } = [];
@@ -161,6 +169,32 @@ public partial class ChatDataCenterViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool HasWordCloudData { get; set; }
+
+    [ObservableProperty]
+    public partial Paint? ChartTooltipTextPaint { get; set; }
+
+    [ObservableProperty]
+    public partial Paint? ChartTooltipBackgroundPaint { get; set; }
+
+    public void UpdateTheme(bool isDark)
+    {
+        if (_isDarkTheme == isDark && ChartTooltipTextPaint is not null)
+        {
+            return;
+        }
+
+        _isDarkTheme = isDark;
+        RefreshTooltipPaints();
+        if (_lastTrendPoints.Count > 0)
+        {
+            ApplyTrend(_lastTrendPoints);
+        }
+
+        if (_lastHourlyPoints.Count > 0)
+        {
+            ApplyHourly(_lastHourlyPoints);
+        }
+    }
 
     [RelayCommand]
     private async Task InitializeAsync()
@@ -370,10 +404,41 @@ public partial class ChatDataCenterViewModel : ObservableObject
         HasHeatmapData = cells.Any(static x => x.MessageCount > 0);
     }
 
+    private void RefreshTooltipPaints()
+    {
+        ChartTooltipTextPaint = new SolidColorPaint(
+            _isDarkTheme ? new SKColor(0xF3, 0xF5, 0xF8) : new SKColor(0x1F, 0x24, 0x2D))
+        {
+            SKTypeface = ChartTypeface,
+        };
+        ChartTooltipBackgroundPaint = new SolidColorPaint(
+            _isDarkTheme ? new SKColor(0x23, 0x27, 0x30, 0xEE) : new SKColor(0xFF, 0xFF, 0xFF, 0xF2));
+    }
+
+    private SolidColorPaint CreateLabelPaint()
+        => new(_isDarkTheme ? new SKColor(0xC2, 0xC9, 0xD6) : new SKColor(0x5A, 0x64, 0x72))
+        {
+            SKTypeface = ChartTypeface,
+        };
+
+    private SolidColorPaint CreateSeparatorPaint()
+        => new(_isDarkTheme ? new SKColor(0xFF, 0xFF, 0xFF, 0x22) : new SKColor(0x00, 0x00, 0x00, 0x1A), 1);
+
+    internal static int ComputeTrendAxisStep(int pointCount)
+        => pointCount <= 10 ? 1
+            : pointCount <= 20 ? 2
+            : pointCount <= 45 ? 5
+            : (int)Math.Ceiling(pointCount / 7.0);
+
     private void ApplyTrend(IReadOnlyList<MessageTrendPoint> points)
     {
+        _lastTrendPoints = points;
         var values = points.Select(static x => (double)x.MessageCount).ToArray();
         var color = ChartPalette[0];
+        var labelPaint = CreateLabelPaint();
+        var separatorPaint = CreateSeparatorPaint();
+        var maxCount = points.Count == 0 ? 0L : points.Max(static x => x.MessageCount);
+
         MessageTrendSeries =
         [
             new LineSeries<double>
@@ -381,10 +446,10 @@ public partial class ChatDataCenterViewModel : ObservableObject
                 Name = "消息数",
                 Values = values,
                 GeometrySize = points.Count > 90 ? 0 : 6,
-                LineSmoothness = 0.35,
+                LineSmoothness = 0,
                 Stroke = new SolidColorPaint(color, 2),
                 Fill = new SolidColorPaint(new SKColor(color.Red, color.Green, color.Blue, 45)),
-                XToolTipLabelFormatter = point => points[Math.Clamp(point.Index, 0, points.Count - 1)].Label,
+                XToolTipLabelFormatter = point => points.Count == 0 ? string.Empty : points[Math.Clamp(point.Index, 0, points.Count - 1)].Label,
                 YToolTipLabelFormatter = point => $"{point.Model:N0} 条消息",
             },
         ];
@@ -393,21 +458,37 @@ public partial class ChatDataCenterViewModel : ObservableObject
             new Axis
             {
                 Labels = points.Select(static x => x.Label).ToArray(),
-                MinStep = 1,
-                ForceStepToMin = true,
-                LabelsRotation = points.Count > 60 ? 45 : points.Count > 30 ? 25 : 0,
+                MinStep = ComputeTrendAxisStep(points.Count),
+                ForceStepToMin = false,
+                LabelsRotation = 0,
+                TextSize = 12,
+                Padding = new Padding(6, 8, 6, 4),
+                LabelsPaint = labelPaint,
+                SeparatorsPaint = null,
             },
         ];
         MessageTrendYAxes =
         [
-            new Axis { MinLimit = 0, MinStep = 1, Labeler = static value => Math.Max(0, value).ToString("0") },
+            new Axis
+            {
+                MinLimit = 0,
+                MaxLimit = maxCount is > 0 and <= 4 ? maxCount + 1 : null,
+                MinStep = 1,
+                TextSize = 12,
+                LabelsPaint = labelPaint,
+                SeparatorsPaint = separatorPaint,
+                Labeler = static value => Math.Max(0, value).ToString("0"),
+            },
         ];
         HasTrendData = points.Any(static x => x.MessageCount > 0);
     }
 
     private void ApplyHourly(IReadOnlyList<HourlyActivityPoint> points)
     {
+        _lastHourlyPoints = points;
         var color = ChartPalette[4];
+        var labelPaint = CreateLabelPaint();
+        var separatorPaint = CreateSeparatorPaint();
         // LiveCharts2 2.0.5 has no RadarSeries. A closed PolarLineSeries is the supported approximation.
         HourlyActivitySeries =
         [
@@ -432,9 +513,22 @@ public partial class ChatDataCenterViewModel : ObservableObject
                 MaxLimit = 24,
                 MinStep = 1,
                 ForceStepToMin = true,
+                TextSize = 12,
+                LabelsPaint = labelPaint,
+                SeparatorsPaint = separatorPaint,
             },
         ];
-        HourlyRadiusAxes = [new PolarAxis { MinLimit = 0, MinStep = 1 }];
+        HourlyRadiusAxes =
+        [
+            new PolarAxis
+            {
+                MinLimit = 0,
+                MinStep = 1,
+                TextSize = 12,
+                LabelsPaint = labelPaint,
+                SeparatorsPaint = separatorPaint,
+            },
+        ];
         HasHourlyData = points.Any(static x => x.MessageCount > 0);
     }
 

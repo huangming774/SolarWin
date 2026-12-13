@@ -39,7 +39,7 @@ public partial class PostFeedViewModel : ObservableObject
         _imageLoader = imageLoader;
     }
 
-    public ObservableCollection<PostItemViewModel> Items { get; } = [];
+    public RangeObservableCollection<PostItemViewModel> Items { get; } = [];
 
     [ObservableProperty]
     public partial string Title { get; set; } = "帖子流";
@@ -217,15 +217,17 @@ public partial class PostFeedViewModel : ObservableObject
 
             var list = await FetchPageAsync(ct).ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
-            Items.Clear();
-            foreach (var post in list)
-            {
-                if (post.RepliedPostId is null && post.RepliedPost is null)
-                {
-                    Items.Add(new PostItemViewModel(post, _imageLoader));
-                }
-            }
-
+            var prepared = await PostPrepPipeline.PrepareFeedBatchAsync(
+                list,
+                existingIds: null,
+                maxCount: MaxFeedItems,
+                topLevelOnly: true,
+                requireNonEmptyId: false,
+                takeTailWhenOverMax: true,
+                priority: WorkPriority.High,
+                cancellationToken: ct).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            Items.ReplaceAll(MaterializeFeedItems(prepared));
             StatusText = Items.Count > 0 ? $"{Items.Count} 条" : string.Empty;
             await RefreshSubscribeStateAsync(ct).ConfigureAwait(true);
         }
@@ -364,15 +366,18 @@ public partial class PostFeedViewModel : ObservableObject
             IsLoadingMore = true;
             var list = await FetchPageAsync(ct).ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
-            foreach (var post in list)
-            {
-                if (post.RepliedPostId is null && post.RepliedPost is null)
-                {
-                    Items.Add(new PostItemViewModel(post, _imageLoader));
-                }
-            }
-
-            TrimFeedWindow();
+            var prepared = await PostPrepPipeline.PrepareFeedBatchAsync(
+                list,
+                existingIds: null,
+                maxCount: MaxFeedItems,
+                topLevelOnly: true,
+                requireNonEmptyId: false,
+                takeTailWhenOverMax: false,
+                priority: WorkPriority.Normal,
+                cancellationToken: ct).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            await Items.AppendWindowAsync(MaterializeFeedItems(prepared), MaxFeedItems, ct);
+            ct.ThrowIfCancellationRequested();
             StatusText = $"{Items.Count} 条";
         }
         catch (OperationCanceledException)
@@ -404,15 +409,11 @@ public partial class PostFeedViewModel : ObservableObject
         }
     }
 
-    /// <summary>Keep at most <see cref="MaxFeedItems"/> cards; drop from the top (older).</summary>
-    private void TrimFeedWindow()
+    private IEnumerable<PostItemViewModel> MaterializeFeedItems(IReadOnlyList<PreparedPostData> prepared)
     {
-        while (Items.Count > MaxFeedItems)
+        for (var i = 0; i < prepared.Count; i++)
         {
-            var old = Items[0];
-            old.AvatarImage = null;
-            old.FirstImage = null;
-            Items.RemoveAt(0);
+            yield return new PostItemViewModel(prepared[i], _imageLoader);
         }
     }
 

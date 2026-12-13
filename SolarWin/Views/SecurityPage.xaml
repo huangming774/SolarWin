@@ -45,11 +45,8 @@
                 Style="{StaticResource CaptionTextBlockStyle}"
                 Text="其他设备请求登录或需要应用内确认时，可在此批准 / 拒绝。"
                 TextWrapping="WrapWholeWords" />
-            <ListView
-                IsItemClickEnabled="False"
-                ItemsSource="{x:Bind ViewModel.PendingChallenges, Mode=OneWay}"
-                SelectionMode="None">
-                <ListView.ItemTemplate>
+            <ItemsRepeater ItemsSource="{x:Bind ViewModel.PendingChallenges, Mode=OneWay}">
+                <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="vm:PendingChallengeRowViewModel">
                         <Grid Padding="0,8" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -79,8 +76,8 @@
                             </StackPanel>
                         </Grid>
                     </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
 
             <!-- Devices -->
             <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="登录设备" />
@@ -95,12 +92,10 @@
                     Command="{x:Bind ViewModel.SaveCurrentDeviceLabelCommand}"
                     Content="保存" />
             </StackPanel>
-            <ListView
+            <ItemsRepeater
                 x:Name="DevicesList"
-                IsItemClickEnabled="False"
-                ItemsSource="{x:Bind ViewModel.Devices, Mode=OneWay}"
-                SelectionMode="None">
-                <ListView.ItemTemplate>
+                ItemsSource="{x:Bind ViewModel.Devices, Mode=OneWay}">
+                <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="vm:DeviceRowViewModel">
                         <Grid Padding="0,8" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -133,16 +128,13 @@
                             </StackPanel>
                         </Grid>
                     </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
 
             <!-- Sessions -->
             <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="会话" />
-            <ListView
-                IsItemClickEnabled="False"
-                ItemsSource="{x:Bind ViewModel.Sessions, Mode=OneWay}"
-                SelectionMode="None">
-                <ListView.ItemTemplate>
+            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Sessions, Mode=OneWay}">
+                <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="vm:SessionRowViewModel">
                         <Grid Padding="0,8" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -163,8 +155,8 @@
                                 Tag="{x:Bind}" />
                         </Grid>
                     </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
 
             <!-- Factors -->
             <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="认证因素（MFA）" />
@@ -173,11 +165,8 @@
                 Style="{StaticResource CaptionTextBlockStyle}"
                 Text="可启用、禁用或删除已有因素。"
                 TextWrapping="WrapWholeWords" />
-            <ListView
-                IsItemClickEnabled="False"
-                ItemsSource="{x:Bind ViewModel.Factors, Mode=OneWay}"
-                SelectionMode="None">
-                <ListView.ItemTemplate>
+            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Factors, Mode=OneWay}">
+                <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="vm:FactorRowViewModel">
                         <Grid Padding="0,8" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -207,8 +196,8 @@
                             </StackPanel>
                         </Grid>
                     </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
 
             <!-- Contacts -->
             <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="联系方式" />
@@ -231,11 +220,8 @@
                     Command="{x:Bind ViewModel.CreateContactCommand}"
                     Content="添加" />
             </StackPanel>
-            <ListView
-                IsItemClickEnabled="False"
-                ItemsSource="{x:Bind ViewModel.Contacts, Mode=OneWay}"
-                SelectionMode="None">
-                <ListView.ItemTemplate>
+            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Contacts, Mode=OneWay}">
+                <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="vm:ContactRowViewModel">
                         <Grid Padding="0,8" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -275,16 +261,13 @@
                             </StackPanel>
                         </Grid>
                     </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
 
             <!-- Authorized apps -->
             <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="已授权应用" />
-            <ListView
-                IsItemClickEnabled="False"
-                ItemsSource="{x:Bind ViewModel.AuthorizedApps, Mode=OneWay}"
-                SelectionMode="None">
-                <ListView.ItemTemplate>
+            <ItemsRepeater ItemsSource="{x:Bind ViewModel.AuthorizedApps, Mode=OneWay}">
+                <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="vm:AppRowViewModel">
                         <Grid Padding="0,8" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -305,8 +288,8 @@
                                 Tag="{x:Bind}" />
                         </Grid>
                     </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
 
             <!-- API keys -->
             <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="API 密钥" />
@@ -326,11 +309,8 @@
                 IsTextSelectionEnabled="True"
                 Text="{x:Bind ViewModel.LastCreatedApiKeySecret, Mode=OneWay}"
                 TextWrapping="Wrap" />
-            <ListView
-                IsItemClickEnabled="False"
-                ItemsSource="{x:Bind ViewModel.ApiKeys, Mode=OneWay}"
-                SelectionMode="None">
-                <ListView.ItemTemplate>
+            <ItemsRepeater ItemsSource="{x:Bind ViewModel.ApiKeys, Mode=OneWay}">
+                <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="vm:ApiKeyRowViewModel">
                         <Grid Padding="0,8" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -356,16 +336,13 @@
                             </StackPanel>
                         </Grid>
                     </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
 
             <!-- Connections -->
             <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="第三方连接" />
-            <ListView
-                IsItemClickEnabled="False"
-                ItemsSource="{x:Bind ViewModel.Connections, Mode=OneWay}"
-                SelectionMode="None">
-                <ListView.ItemTemplate>
+            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Connections, Mode=OneWay}">
+                <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="vm:ConnectionRowViewModel">
                         <Grid Padding="0,8" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -391,8 +368,8 @@
                             </StackPanel>
                         </Grid>
                     </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
         </StackPanel>
     </ScrollViewer>
 </Page>

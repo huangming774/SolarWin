@@ -200,8 +200,9 @@ public sealed partial class PostsPage : Page
 
     private async void OpenComposer_OnClick(object sender, RoutedEventArgs e)
     {
-        ComposerDialog.XamlRoot = XamlRoot;
-        await ComposerDialog.ShowAsync();
+        if (FindName(nameof(ComposerDialog)) is not ContentDialog dialog) return;
+        dialog.XamlRoot = XamlRoot;
+        await dialog.ShowAsync();
     }
 
     private void ComposerDialog_OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
@@ -410,16 +411,18 @@ public sealed partial class PostsPage : Page
 
     private async void LikePost_OnClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        if (sender is FrameworkElement { Tag: PostItemViewModel item } element)
         {
+            CompositionMotion.SpringPulse(element, peakScale: 1.2f, durationMs: 160);
             await ViewModel.ToggleLikeAsync(item).ConfigureAwait(true);
         }
     }
 
     private async void BookmarkPost_OnClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        if (sender is FrameworkElement { Tag: PostItemViewModel item } element)
         {
+            CompositionMotion.SpringPulse(element, peakScale: 1.2f, durationMs: 160);
             await ViewModel.ToggleBookmarkAsync(item).ConfigureAwait(true);
         }
     }

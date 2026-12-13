@@ -31,6 +31,11 @@ public sealed partial class ChatDetailPage : Page
     private bool _forceBottomScroll;
     private MessageItemViewModel? _historyAnchor;
     private double _historyAnchorY;
+    private bool _anchorScrollRequested;
+    private readonly DispatcherTimer _hideActions = new() { Interval = TimeSpan.FromMilliseconds(130) };
+    private FrameworkElement? _hoveredRow;
+    private Button[]? _hoverButtons;
+    private readonly Windows.Foundation.Size[] _hoverSizeCache = new Windows.Foundation.Size[16];
     private CancellationTokenSource? _thumbnailLoadCts;
 
     public ChatDetailViewModel ViewModel { get; }
@@ -40,6 +45,7 @@ public sealed partial class ChatDetailPage : Page
         ViewModel = App.Services.GetRequiredService<ChatDetailViewModel>();
         _toast = App.Services.GetRequiredService<IToastService>();
         InitializeComponent();
+        _hideActions.Tick += HideActions_OnTick;
         ViewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
         ViewModel.IncomingMessageScrollRequested += OnIncomingMessageScrollRequested;
         ViewModel.OlderMessagesInserting += OnOlderMessagesInserting;
@@ -127,6 +133,9 @@ public sealed partial class ChatDetailPage : Page
         }
 
         _windowWasInactive = false;
+        HideActions();
+        _hideActions.Tick -= HideActions_OnTick;
+        CancelAnchorRestore();
         CancelThumbnailLoads();
         ViewModel.StopPolling();
         ViewModel.CancelPendingLoads();
@@ -345,26 +354,169 @@ public sealed partial class ChatDetailPage : Page
     }
 
     private void MessageRow_OnPointerEntered(object sender, PointerRoutedEventArgs e)
-        => SetHoverActionsVisible(sender as Panel, visible: true);
-
-    private void MessageRow_OnPointerExited(object sender, PointerRoutedEventArgs e)
-        => SetHoverActionsVisible(sender as Panel, visible: false);
-
-    private static void SetHoverActionsVisible(Panel? row, bool visible)
     {
-        if (row is null)
-        {
-            return;
-        }
+        if (sender is not Grid { Tag: MessageItemViewModel item } row
+            || e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch) return;
 
-        foreach (var child in row.Children)
+        Border? bubble = null;
+        var rowChildren = row.Children;
+        for (var i = 0; i < rowChildren.Count; i++)
         {
-            if (child is Border { Tag: "HoverActions" } bar)
+            if (rowChildren[i] is Border candidate && ReferenceEquals(candidate.Tag, item))
             {
-                bar.Opacity = visible ? 1.0 : 0.0;
-                bar.IsHitTestVisible = visible;
+                bubble = candidate;
+                break;
             }
         }
+
+        if (bubble is null) return;
+        HideActions();
+        _hoveredRow = row;
+        row.Unloaded += HoveredRow_OnUnloaded;
+        row.DataContextChanged += HoveredRow_OnDataContextChanged;
+
+        var buttons = EnsureHoverButtons();
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            buttons[i].Tag = item;
+        }
+
+        var copyVis = item.CopyActionVisibility;
+        var threadVis = item.IsMine ? Visibility.Visible : item.ThreadButtonVisibility;
+        var pinVis = item.OtherChromeVisibility;
+        var mineVis = item.MineChromeVisibility;
+
+        HoverCopy.Visibility = copyVis;
+        HoverThread.IsEnabled = item.CanOpenThread;
+        HoverThread.Visibility = threadVis;
+        HoverPin.Visibility = pinVis;
+        HoverEdit.Visibility = HoverDelete.Visibility = mineVis;
+        var wasHidden = HoverActions.Visibility != Visibility.Visible;
+        HoverActions.Visibility = Visibility.Visible;
+
+        var mask = (copyVis == Visibility.Visible ? 1 : 0)
+            | (threadVis == Visibility.Visible ? 2 : 0)
+            | (pinVis == Visibility.Visible ? 4 : 0)
+            | (mineVis == Visibility.Visible ? 8 : 0);
+        var size = _hoverSizeCache[mask];
+        if (size.Width <= 0 || size.Height <= 0)
+        {
+            HoverActions.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            size = HoverActions.DesiredSize;
+            _hoverSizeCache[mask] = size;
+        }
+
+        var position = bubble.TransformToVisual(ActionLayer).TransformPoint(default);
+        var x = item.IsMine ? position.X - size.Width - 4 : position.X + bubble.ActualWidth + 4;
+        var y = position.Y + (bubble.ActualHeight - size.Height) / 2;
+        var maxX = Math.Max(0, ActionLayer.ActualWidth - size.Width - 4);
+        if (x < 0 || x > maxX)
+        {
+            // On narrow windows prefer a toolbar above the bubble over covering its text.
+            x = item.IsMine ? position.X + bubble.ActualWidth - size.Width : position.X;
+            y = position.Y >= size.Height ? position.Y - size.Height : position.Y + bubble.ActualHeight;
+        }
+        Canvas.SetLeft(HoverActions, Math.Clamp(x, 0, maxX));
+        Canvas.SetTop(HoverActions, Math.Clamp(y, 0, Math.Max(0, ActionLayer.ActualHeight - size.Height)));
+        if (wasHidden)
+        {
+            CompositionMotion.ScaleFadeIn(HoverActions, fromScale: 0.92f, durationMs: 100);
+        }
+    }
+
+    private void StickerPanel_OnLoaded(object sender, RoutedEventArgs e)
+        => CompositionMotion.SlideFadeIn(sender as UIElement, fromX: 0f, fromY: 24f, durationMs: 180);
+
+    private void RightSidePanel_OnLoaded(object sender, RoutedEventArgs e)
+        => CompositionMotion.SlideFadeIn(sender as UIElement, fromX: 28f, fromY: 0f, durationMs: 200);
+
+    private Button[] EnsureHoverButtons()
+    {
+        if (_hoverButtons is not null)
+        {
+            return _hoverButtons;
+        }
+
+        var panel = (StackPanel)HoverActions.Child;
+        var list = new List<Button>(panel.Children.Count);
+        for (var i = 0; i < panel.Children.Count; i++)
+        {
+            if (panel.Children[i] is Button button)
+            {
+                list.Add(button);
+            }
+        }
+
+        _hoverButtons = list.ToArray();
+        return _hoverButtons;
+    }
+
+    private void MessageRow_OnPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, _hoveredRow)) _hideActions.Start();
+    }
+
+    private void HoverActions_OnPointerEntered(object sender, PointerRoutedEventArgs e) => _hideActions.Stop();
+    private void HoverActions_OnPointerExited(object sender, PointerRoutedEventArgs e) => _hideActions.Start();
+    private void HideActions_OnTick(object? sender, object e) => HideActions();
+    private void HoveredRow_OnUnloaded(object sender, RoutedEventArgs e) => HideActions();
+    private void HoveredRow_OnDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args) => HideActions();
+    private void HistoryHost_OnSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        Array.Clear(_hoverSizeCache);
+        HideActions();
+    }
+
+    private void HideActions()
+    {
+        _hideActions.Stop();
+        if (_hoveredRow is null) return;
+        _hoveredRow.Unloaded -= HoveredRow_OnUnloaded;
+        _hoveredRow.DataContextChanged -= HoveredRow_OnDataContextChanged;
+        _hoveredRow = null;
+        HoverActions.Visibility = Visibility.Collapsed;
+        if (_hoverButtons is not null)
+        {
+            for (var i = 0; i < _hoverButtons.Length; i++)
+            {
+                _hoverButtons[i].Tag = null;
+            }
+        }
+    }
+
+    private void Bubble_OnContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (args.Handled || sender is not FrameworkElement { Tag: MessageItemViewModel item } bubble) return;
+        var menu = new MenuFlyout();
+        void Add(string label, RoutedEventHandler handler)
+        {
+            var action = new MenuFlyoutItem { Text = label, Tag = item };
+            action.Click += handler;
+            menu.Items.Add(action);
+        }
+
+        if (item.HasCopyableText) Add("复制", CopyMessage_OnClick);
+        Add("回复", ReplyMessage_OnClick);
+        if (item.CanOpenThread) Add("打开消息线程", ThreadMessage_OnClick);
+        Add("点赞", ReactMessage_OnClick);
+        Add("置顶", PinMessage_OnClick);
+        if (item.IsMine)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Add("编辑", EditMessage_OnClick);
+            Add("删除", DeleteMessage_OnClick);
+        }
+        HideActions();
+        if (args.TryGetPosition(bubble, out var point)) menu.ShowAt(bubble, point);
+        else menu.ShowAt(bubble);
+        args.Handled = true;
+    }
+
+    private void RetryMessage_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: MessageItemViewModel item }
+            && ViewModel.RetryMessageCommand.CanExecute(item))
+            ViewModel.RetryMessageCommand.Execute(item);
     }
 
     private void CopyMessage_OnClick(object sender, RoutedEventArgs e)
@@ -760,13 +912,14 @@ public sealed partial class ChatDetailPage : Page
             return;
         }
 
+        HideActions();
         var distanceFromBottom =
             _messageScrollViewer.ScrollableHeight - _messageScrollViewer.VerticalOffset;
         _followNewMessages = distanceFromBottom <= 72 && !ViewModel.HasDetachedNewer;
         if (e.IsIntermediate) return;
 
         // Top → load older history.
-        if (distanceFromBottom > 72 && _messageScrollViewer.VerticalOffset <= 48
+        if (_historyAnchor is null && distanceFromBottom > 72 && _messageScrollViewer.VerticalOffset <= 48
             && ViewModel.LoadMoreCommand.CanExecute(null))
         {
             ViewModel.LoadMoreCommand.Execute(null);
@@ -821,9 +974,10 @@ public sealed partial class ChatDetailPage : Page
 
     private void OnOlderMessagesInserting(object? sender, EventArgs e)
     {
-        _historyAnchor = null;
+        CancelAnchorRestore();
         if (_messageScrollViewer is null) return;
-        for (var i = 0; i < ViewModel.Messages.Count; i++)
+        var first = (MessageList.ItemsPanelRoot as ItemsStackPanel)?.FirstVisibleIndex ?? 0;
+        for (var i = Math.Max(0, first); i < ViewModel.Messages.Count; i++)
         {
             if (MessageList.ContainerFromIndex(i) is not FrameworkElement container) continue;
             var y = container.TransformToVisual(_messageScrollViewer).TransformPoint(new Windows.Foundation.Point()).Y;
@@ -836,17 +990,46 @@ public sealed partial class ChatDetailPage : Page
 
     private void OnOlderMessagesLoaded(object? sender, EventArgs e)
     {
-        var anchor = _historyAnchor;
-        var previousY = _historyAnchorY;
+        // KeepItemsInView normally retains the row. Correct only the residual offset
+        // after WinUI has measured it, without forcing a second synchronous layout.
+        if (_historyAnchor is null || _messageScrollViewer is null) return;
+        MessageList.LayoutUpdated += RestoreAnchorAfterLayout;
+        MessageList.InvalidateArrange();
+    }
+
+    private void CancelAnchorRestore()
+    {
+        MessageList.LayoutUpdated -= RestoreAnchorAfterLayout;
         _historyAnchor = null;
-        if (anchor is null || _messageScrollViewer is null) return;
-        MessageList.ScrollIntoView(anchor);
-        MessageList.UpdateLayout();
-        if (MessageList.ContainerFromItem(anchor) is FrameworkElement container)
+        _anchorScrollRequested = false;
+    }
+
+    private void RestoreAnchorAfterLayout(object? sender, object e)
+    {
+        var anchor = _historyAnchor;
+        var scroll = _messageScrollViewer;
+        if (anchor is null || scroll is null || !IsLoaded || !ViewModel.Messages.Contains(anchor))
         {
-            var y = container.TransformToVisual(_messageScrollViewer).TransformPoint(new Windows.Foundation.Point()).Y;
-            _messageScrollViewer.ChangeView(null, _messageScrollViewer.VerticalOffset + y - previousY, null, true);
+            CancelAnchorRestore();
+            return;
         }
+
+        if (MessageList.ContainerFromItem(anchor) is not FrameworkElement container)
+        {
+            if (!_anchorScrollRequested)
+            {
+                _anchorScrollRequested = true;
+                MessageList.ScrollIntoView(anchor);
+                return;
+            }
+            CancelAnchorRestore();
+            return;
+        }
+
+        var y = container.TransformToVisual(scroll).TransformPoint(default).Y;
+        var delta = y - _historyAnchorY;
+        CancelAnchorRestore();
+        if (Math.Abs(delta) > 0.5) scroll.ChangeView(null, scroll.VerticalOffset + delta, null, true);
     }
 
     private static ScrollViewer? FindScrollViewer(DependencyObject root)

@@ -128,25 +128,19 @@
                 </StackPanel>
 
                 <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="徽章" />
-                <ListView
-                    MaxHeight="180"
+                <ItemsRepeater
                     ItemTemplate="{StaticResource SocialRowTemplate}"
-                    ItemsSource="{x:Bind ViewModel.Badges, Mode=OneWay}"
-                    SelectionMode="None" />
+                    ItemsSource="{x:Bind ViewModel.Badges, Mode=OneWay}" />
 
                 <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Board" />
-                <ListView
-                    MaxHeight="160"
+                <ItemsRepeater
                     ItemTemplate="{StaticResource SocialRowTemplate}"
-                    ItemsSource="{x:Bind ViewModel.BoardItems, Mode=OneWay}"
-                    SelectionMode="None" />
+                    ItemsSource="{x:Bind ViewModel.BoardItems, Mode=OneWay}" />
 
                 <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="公开连接" />
-                <ListView
-                    MaxHeight="140"
+                <ItemsRepeater
                     ItemTemplate="{StaticResource SocialRowTemplate}"
-                    ItemsSource="{x:Bind ViewModel.Connections, Mode=OneWay}"
-                    SelectionMode="None" />
+                    ItemsSource="{x:Bind ViewModel.Connections, Mode=OneWay}" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <BuildInParallel>true</BuildInParallel>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
+    <AccelerateBuildsInVisualStudio>true</AccelerateBuildsInVisualStudio>
+    <UseSharedCompilation Condition="'$(CI)' != 'true' and '$(GITHUB_ACTIONS)' != 'true'">true</UseSharedCompilation>
+  </PropertyGroup>
+</Project>

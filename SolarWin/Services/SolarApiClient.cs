@@ -24,7 +24,7 @@ public sealed class SolarApiClient : ISolarApiClient
     private readonly IMlsDeviceIdProvider _mlsDeviceIdProvider;
     private readonly AuthSessionGate _session;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
-    private readonly ConcurrentDictionary<(string Path, long Session), Lazy<Task<string>>> _chatOverviewRequests = new();
+    private readonly ConcurrentDictionary<(string Path, long Session), Lazy<Task<byte[]>>> _chatOverviewRequests = new();
     private string? _overrideBearer;
 
 
@@ -225,15 +225,14 @@ public sealed class SolarApiClient : ISolarApiClient
         take = take <= 0 ? 20 : Math.Min(take, 50);
         var path =
             $"/stargate/accounts/search?query={Uri.EscapeDataString(query.Trim())}&take={take}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccount>(json);
+        return await GetListAsync<SnAccount>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnChatRoom>> GetChatRoomsAsync(CancellationToken cancellationToken = default)
     {
         // Official Solian web accepts array OR { data|items|rooms: [] }.
-        var json = await GetChatOverviewJsonAsync("/messager/chat", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnChatRoom>(json);
+        var utf8 = await GetChatOverviewUtf8Async("/messager/chat", cancellationToken).ConfigureAwait(false);
+        return JsonListParser.ParseList<SnChatRoom>(utf8);
     }
 
     public Task<SnChatRoom> GetChatRoomAsync(Guid roomId, CancellationToken cancellationToken = default)
@@ -284,8 +283,7 @@ public sealed class SolarApiClient : ISolarApiClient
         offset = Math.Max(0, offset);
 
         var path = $"/messager/chat/{Uri.EscapeDataString(roomId)}/messages?offset={offset}&take={take}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnChatMessage>(json);
+        return await GetListAsync<SnChatMessage>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnChatMessage> GetMessageAsync(Guid roomId, Guid messageId, CancellationToken cancellationToken = default)
@@ -293,10 +291,10 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<Dictionary<string, ChatSummaryResponse>> GetChatSummaryAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetChatOverviewJsonAsync("/messager/chat/summary", cancellationToken).ConfigureAwait(false);
+        var utf8 = await GetChatOverviewUtf8Async("/messager/chat/summary", cancellationToken).ConfigureAwait(false);
         try
         {
-            return JsonListParser.ParseStringKeyDictionary<ChatSummaryResponse>(json);
+            return JsonListParser.ParseStringKeyDictionary<ChatSummaryResponse>(utf8);
         }
         catch (JsonException ex)
         {
@@ -304,27 +302,27 @@ public sealed class SolarApiClient : ISolarApiClient
         }
     }
 
-    private async Task<string> GetChatOverviewJsonAsync(string path, CancellationToken cancellationToken)
+    private async Task<byte[]> GetChatOverviewUtf8Async(string path, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var session = _session.Version;
         _session.ThrowIfChanged(session);
 
-        // Share the response body while in flight. Each caller parses its own DTOs and can stop waiting independently.
+        // Share raw UTF-8 response bytes while in flight (zero UTF-16 string allocation).
         var request = _chatOverviewRequests.GetOrAdd((path, session), key =>
-            new Lazy<Task<string>>(() => LoadChatOverviewJsonAsync(key)));
+            new Lazy<Task<byte[]>>(() => LoadChatOverviewUtf8Async(key)));
         var result = await request.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
         _session.ThrowIfChanged(session);
         return result;
     }
 
-    private async Task<string> LoadChatOverviewJsonAsync((string Path, long Session) key)
+    private async Task<byte[]> LoadChatOverviewUtf8Async((string Path, long Session) key)
     {
         try
         {
             _session.ThrowIfChanged(key.Session);
             using var requestCancellation = _session.LinkCancellation(key.Session, CancellationToken.None);
-            return await GetStringAsync(key.Path, requestCancellation.Token, key.Session).ConfigureAwait(false);
+            return await GetBytesAsync(key.Path, requestCancellation.Token, key.Session).ConfigureAwait(false);
         }
         finally
         {
@@ -1067,6 +1065,23 @@ public sealed class SolarApiClient : ISolarApiClient
         return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    private async Task<byte[]> GetBytesAsync(string relativePath, CancellationToken cancellationToken, long? expectedSession = null)
+    {
+        using var response = await SendCoreAsync(HttpMethod.Get, relativePath, contentFactory: null, allowRefresh: true, cancellationToken, expectedSession)
+            .ConfigureAwait(false);
+        await EnsureSuccessAsync(response).ConfigureAwait(false);
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<List<T>> GetListAsync<T>(string relativePath, CancellationToken cancellationToken, long? expectedSession = null)
+    {
+        using var response = await SendCoreAsync(HttpMethod.Get, relativePath, contentFactory: null, allowRefresh: true, cancellationToken, expectedSession)
+            .ConfigureAwait(false);
+        await EnsureSuccessAsync(response).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        return await JsonListParser.ParseListAsync<T>(stream, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task<string> PostForStringAsync<TRequest>(string relativePath, TRequest body, CancellationToken cancellationToken)
     {
         using var response = await SendCoreAsync(
@@ -1089,8 +1104,7 @@ public sealed class SolarApiClient : ISolarApiClient
         offset = Math.Max(0, offset);
         // unmark=false: listing must not auto-mark as read
         var path = $"/ring/notifications?offset={offset}&take={take}&unmark=false";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnNotification>(json);
+        return await GetListAsync<SnNotification>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<int> GetNotificationCountAsync(CancellationToken cancellationToken = default)
@@ -1868,8 +1882,7 @@ public sealed class SolarApiClient : ISolarApiClient
         }
 
         var path = $"/sphere/posts?{string.Join('&', qs)}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPost>(json);
+        return await GetListAsync<SnPost>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<SnPostSubscription?> GetPostSubscriptionAsync(
@@ -1923,8 +1936,7 @@ public sealed class SolarApiClient : ISolarApiClient
         {
             try
             {
-                var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-                var list = JsonListParser.ParseList<SnPost>(json);
+                var list = await GetListAsync<SnPost>(path, cancellationToken).ConfigureAwait(false);
                 if (list.Count > 0)
                 {
                     return list;
@@ -2011,8 +2023,7 @@ public sealed class SolarApiClient : ISolarApiClient
         take = take <= 0 ? 20 : take;
         offset = Math.Max(0, offset);
         var path = $"/sphere/posts/{postId:D}/replies?offset={offset}&take={take}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPost>(json);
+        return await GetListAsync<SnPost>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<PostThreadResponse> GetPostThreadAsync(Guid postId, CancellationToken cancellationToken = default)
@@ -2084,8 +2095,7 @@ public sealed class SolarApiClient : ISolarApiClient
         take = take <= 0 ? 20 : take;
         offset = Math.Max(0, offset);
         var path = $"/sphere/posts/{postId:D}/reactions?offset={offset}&take={take}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPostReaction>(json);
+        return await GetListAsync<SnPostReaction>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task BoostPostAsync(Guid postId, string? content = null, CancellationToken cancellationToken = default)

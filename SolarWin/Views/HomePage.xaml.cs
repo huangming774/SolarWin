@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using SolarWin.Models;
 using SolarWin.ViewModels;
@@ -88,7 +89,7 @@ public sealed partial class HomePage : Page
 
     private void OnNavigateToChatDetail(object? sender, ChatRoomListItem item)
     {
-        Frame?.Navigate(typeof(ChatDetailPage), item);
+        Frame?.Navigate(typeof(ChatDetailPage), item, new SuppressNavigationTransitionInfo());
     }
 
     private void OnUnloaded(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
@@ -138,13 +139,13 @@ public sealed partial class HomePage : Page
     {
         if (ViewModel.FeaturedPost is { } post) Frame?.Navigate(typeof(PostDetailPage), post);
     }
-    private void RecentChat_OnItemClick(object sender, ItemClickEventArgs e)
+    private void RecentChat_OnClick(object sender, RoutedEventArgs e)
     {
-        if (e.ClickedItem is ChatRoomListItem room) Frame?.Navigate(typeof(ChatDetailPage), room);
+        if (sender is Button { Tag: ChatRoomListItem room }) Frame?.Navigate(typeof(ChatDetailPage), room, new SuppressNavigationTransitionInfo());
     }
-    private void OnlineFriend_OnItemClick(object sender, ItemClickEventArgs e)
+    private void OnlineFriend_OnClick(object sender, RoutedEventArgs e)
     {
-        if (e.ClickedItem is HomeFriendItem { Account: { Name: { Length: > 0 } name } account })
+        if (sender is Button { Tag: HomeFriendItem { Account: { Name: { Length: > 0 } name } account } })
             Frame?.Navigate(typeof(UserProfilePage), new UserProfileNavArgs(name, account.Id, account.Nick));
     }
 }

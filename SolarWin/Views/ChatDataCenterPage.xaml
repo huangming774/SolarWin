@@ -125,10 +125,12 @@
 
         <ScrollViewer
             Grid.Row="2"
+            HorizontalContentAlignment="Stretch"
             HorizontalScrollBarVisibility="Disabled"
             VerticalScrollBarVisibility="Auto"
             VerticalScrollMode="Auto">
-            <Grid x:Name="ContentRoot" MaxWidth="1320" HorizontalAlignment="Center" RowSpacing="16">
+            <Grid HorizontalAlignment="Stretch">
+                <Grid x:Name="ContentRoot" MaxWidth="1320" HorizontalAlignment="Stretch" RowSpacing="16">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -201,7 +203,10 @@
                         <Grid Grid.Row="1">
                             <lvc:CartesianChart
                                 AutomationProperties.Name="消息量趋势折线图"
+                                Background="Transparent"
                                 Series="{x:Bind ViewModel.MessageTrendSeries, Mode=OneWay}"
+                                TooltipBackgroundPaint="{x:Bind ViewModel.ChartTooltipBackgroundPaint, Mode=OneWay}"
+                                TooltipTextPaint="{x:Bind ViewModel.ChartTooltipTextPaint, Mode=OneWay}"
                                 XAxes="{x:Bind ViewModel.MessageTrendXAxesSource, Mode=OneWay}"
                                 YAxes="{x:Bind ViewModel.MessageTrendYAxesSource, Mode=OneWay}" />
                             <TextBlock
@@ -257,9 +262,12 @@
                             <Grid Grid.Row="1">
                                 <lvc:PolarChart
                                     AutomationProperties.Name="24小时活跃时段雷达图"
+                                    Background="Transparent"
                                     AngleAxes="{x:Bind ViewModel.HourlyAngleAxesSource, Mode=OneWay}"
                                     RadiusAxes="{x:Bind ViewModel.HourlyRadiusAxesSource, Mode=OneWay}"
-                                    Series="{x:Bind ViewModel.HourlyActivitySeries, Mode=OneWay}" />
+                                    Series="{x:Bind ViewModel.HourlyActivitySeries, Mode=OneWay}"
+                                    TooltipBackgroundPaint="{x:Bind ViewModel.ChartTooltipBackgroundPaint, Mode=OneWay}"
+                                    TooltipTextPaint="{x:Bind ViewModel.ChartTooltipTextPaint, Mode=OneWay}" />
                                 <TextBlock
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center"
@@ -268,14 +276,25 @@
                                     Text="暂无活跃时段数据"
                                     Visibility="{x:Bind ViewModel.HasHourlyData, Mode=OneWay, Converter={StaticResource InverseBoolVisibility}}" />
                             </Grid>
-                            <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="18">
-                                <TextBlock Text="最活跃小时：" />
-                                <TextBlock FontWeight="SemiBold" Text="{x:Bind ViewModel.PeakHourText, Mode=OneWay}" />
-                                <TextBlock Text="连续三小时：" />
-                                <TextBlock FontWeight="SemiBold" Text="{x:Bind ViewModel.PeakPeriodText, Mode=OneWay}" />
-                                <TextBlock Text="平均每小时：" />
-                                <TextBlock FontWeight="SemiBold" Text="{x:Bind ViewModel.HourlyAverageText, Mode=OneWay}" />
-                            </StackPanel>
+                            <Grid Grid.Row="2" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Opacity="0.62" Style="{StaticResource CaptionTextBlockStyle}" Text="最活跃小时" />
+                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind ViewModel.PeakHourText, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock Opacity="0.62" Style="{StaticResource CaptionTextBlockStyle}" Text="连续三小时" />
+                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind ViewModel.PeakPeriodText, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Spacing="2">
+                                    <TextBlock Opacity="0.62" Style="{StaticResource CaptionTextBlockStyle}" Text="平均每小时" />
+                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind ViewModel.HourlyAverageText, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Grid>
                         </Grid>
                     </Border>
                 </Grid>
@@ -344,6 +363,7 @@
                         </VisualState>
                     </VisualStateGroup>
                 </VisualStateManager.VisualStateGroups>
+                </Grid>
             </Grid>
         </ScrollViewer>
     </Grid>

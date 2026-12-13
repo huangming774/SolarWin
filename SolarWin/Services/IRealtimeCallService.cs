@@ -82,7 +82,7 @@ public interface IRealtimeCallService : IAsyncDisposable
 
     Task SelectCameraAsync(int deviceIndex);
 
-    void RefreshDeviceLists();
+    Task RefreshDeviceListsAsync();
 
     void SetFocusedIdentity(string? identity);
 }

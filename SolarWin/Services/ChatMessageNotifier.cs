@@ -117,7 +117,7 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
         SnChatMessage? msg;
         try
         {
-            msg = JsonSerializer.Deserialize<SnChatMessage>(data.GetRawText(), JsonDefaults.Options);
+            msg = data.Deserialize<SnChatMessage>(JsonDefaults.Options);
         }
         catch
         {

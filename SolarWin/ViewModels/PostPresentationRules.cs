@@ -59,6 +59,62 @@ public static class PostPresentationRules
     }
 
     /// <summary>
+    /// Builds a single-line headline from title / content / author in one Span pass without
+    /// chained <c>Replace("\r", ...).Replace("\n", ...).Trim()</c> allocations.
+    /// </summary>
+    public static string BuildDisplayHeadline(string? title, string? content, string? authorName, int maxLength = 48)
+    {
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            return title;
+        }
+
+        if (!string.IsNullOrWhiteSpace(content))
+        {
+            var span = content.AsSpan().Trim();
+            if (!span.IsEmpty)
+            {
+                var cap = Math.Max(1, maxLength);
+                Span<char> buffer = cap <= 256 ? stackalloc char[cap + 1] : new char[cap + 1];
+                var written = 0;
+                var truncated = false;
+                for (var i = 0; i < span.Length; i++)
+                {
+                    if (written >= cap)
+                    {
+                        truncated = true;
+                        break;
+                    }
+
+                    var c = span[i];
+                    if (c == '\r')
+                    {
+                        if (i + 1 < span.Length && span[i + 1] == '\n')
+                        {
+                            i++;
+                        }
+
+                        buffer[written++] = ' ';
+                    }
+                    else
+                    {
+                        buffer[written++] = c == '\n' ? ' ' : c;
+                    }
+                }
+
+                if (truncated)
+                {
+                    buffer[written++] = '…';
+                }
+
+                return new string(buffer[..written]);
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(authorName) ? "未命名帖子" : $"{authorName} 的帖子";
+    }
+
+    /// <summary>
     /// Build up to <paramref name="maxVisible"/> preview tile descriptors for multi-image feed grids.
     /// </summary>
     public static IReadOnlyList<PostImageTileDescriptor> BuildPreviewTiles(

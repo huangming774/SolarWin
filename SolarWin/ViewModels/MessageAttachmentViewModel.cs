@@ -35,6 +35,10 @@ public partial class MessageAttachmentViewModel : ObservableObject
 
     public bool IsVideo { get; }
 
+    public bool IsFile => !IsImage && !IsVideo;
+
+    public double ImageAspectRatio => MediaAspectRatio.Resolve(File.Width, File.Height, File.FileMeta, 1.5);
+
     public string MimeType { get; }
 
     public string SizeText { get; }

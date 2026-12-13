@@ -1,13 +1,15 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace SolarWin.Helpers;
 
 /// <summary>
 /// Disk-backed offline cache under %LOCALAPPDATA%\SolarWin\cache.
-/// Stores JSON payloads with optional TTL for multi-session reuse.
+/// Stores single-pass UTF-8 JSON envelopes with optional TTL for multi-session reuse
+/// (transparently reads legacy v2 string-payload envelopes as well).
 /// </summary>
 public static class OfflineCache
 {
@@ -26,30 +28,78 @@ public static class OfflineCache
     public static void SetJson<T>(string key, T value, TimeSpan? ttl = null)
         => SetJson(key, value, ttl, Generation);
 
+    /// <summary>
+    /// Enqueues cache serialization and atomic disk publication onto
+    /// <see cref="BoundedPriorityWorkQueue.Shared"/> so UI threads never stall on NTFS I/O.
+    /// </summary>
+    public static void SetJsonInBackground<T>(string key, T value, TimeSpan? ttl = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        var generation = Generation;
+        _ = BoundedPriorityWorkQueue.Shared.RunAsync(WorkPriority.Low, () =>
+        {
+            try
+            {
+                SetJson(key, value, ttl, generation);
+            }
+            catch
+            {
+                // Optional offline cache writes must never fail foreground flows.
+            }
+
+            return 0;
+        });
+    }
+
     internal static void SetJson<T>(string key, T value, TimeSpan? ttl, long generation)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         AppPaths.EnsureDirectories();
-        var envelope = new CacheEnvelope
+        var now = DateTimeOffset.UtcNow;
+        var envelope = new CacheEnvelope<T>
         {
-            SavedAtUtc = DateTimeOffset.UtcNow,
-            ExpiresAtUtc = ttl is { } t ? DateTimeOffset.UtcNow.Add(t) : null,
-            Payload = JsonSerializer.Serialize(value, JsonOptions),
+            SavedAtUtc = now,
+            ExpiresAtUtc = ttl is { } t ? now.Add(t) : null,
+            Data = value,
         };
         var path = PathFor(key);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(envelope, JsonOptions));
+            // Single-pass UTF-8 serialization directly to disk (zero intermediate string / double escaping).
+            using (var fs = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 4096))
+            {
+                JsonSerializer.Serialize(fs, envelope, JsonOptions);
+            }
+
             lock (PublicationLock)
             {
-                if (generation == _generation) File.Move(temporary, path, overwrite: true);
+                if (generation == _generation)
+                {
+                    File.Move(temporary, path, overwrite: true);
+                }
             }
         }
         finally
         {
-            if (File.Exists(temporary)) File.Delete(temporary);
+            if (File.Exists(temporary))
+            {
+                try { File.Delete(temporary); }
+                catch { }
+            }
         }
+    }
+
+    public static Task<(bool Found, T? Value)> TryGetJsonAsync<T>(
+        string key,
+        bool allowExpired = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        return BoundedPriorityWorkQueue.Shared.RunAsync(
+            WorkPriority.Normal,
+            () => TryGetJson<T>(key, out var value, allowExpired) ? (true, value) : (false, default),
+            cancellationToken);
     }
 
     public static bool TryGetJson<T>(string key, out T? value, bool allowExpired = false)
@@ -63,21 +113,42 @@ public static class OfflineCache
                 return false;
             }
 
-            var envelope = JsonSerializer.Deserialize<CacheEnvelope>(File.ReadAllText(path), JsonOptions);
-            if (envelope is null || string.IsNullOrWhiteSpace(envelope.Payload))
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 4096);
+            using var doc = JsonDocument.Parse(fs);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
             {
                 return false;
             }
 
             if (!allowExpired
-                && envelope.ExpiresAtUtc is { } exp
+                && root.TryGetProperty("expires_at_utc", out var expEl)
+                && expEl.ValueKind == JsonValueKind.String
+                && expEl.TryGetDateTimeOffset(out var exp)
                 && exp < DateTimeOffset.UtcNow)
             {
                 return false;
             }
 
-            value = JsonSerializer.Deserialize<T>(envelope.Payload, JsonOptions);
-            return value is not null;
+            // Single-pass v3 envelope: structured "data" JSON element.
+            if (root.TryGetProperty("data", out var dataEl) && dataEl.ValueKind != JsonValueKind.Null)
+            {
+                value = dataEl.Deserialize<T>(JsonOptions);
+                return value is not null;
+            }
+
+            // Backward-compatible fallback for legacy v2 envelopes storing double-encoded "payload" string.
+            if (root.TryGetProperty("payload", out var payloadEl) && payloadEl.ValueKind == JsonValueKind.String)
+            {
+                var payload = payloadEl.GetString();
+                if (!string.IsNullOrWhiteSpace(payload))
+                {
+                    value = JsonSerializer.Deserialize<T>(payload, JsonOptions);
+                    return value is not null;
+                }
+            }
+
+            return false;
         }
         catch
         {
@@ -150,16 +221,38 @@ public static class OfflineCache
     private static string PathFor(string key)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        var name = "v2-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        Span<byte> hash = stackalloc byte[32];
+        var maxUtf8 = Encoding.UTF8.GetMaxByteCount(key.Length);
+        if (maxUtf8 <= 512)
+        {
+            Span<byte> utf8 = stackalloc byte[maxUtf8];
+            var written = Encoding.UTF8.GetBytes(key.AsSpan(), utf8);
+            SHA256.TryHashData(utf8[..written], hash, out _);
+        }
+        else
+        {
+            var rented = ArrayPool<byte>.Shared.Rent(maxUtf8);
+            try
+            {
+                var written = Encoding.UTF8.GetBytes(key.AsSpan(), rented);
+                SHA256.TryHashData(rented.AsSpan(0, written), hash, out _);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+
+        var name = "v2-" + Convert.ToHexString(hash);
         return Path.Combine(AppPaths.CacheDirectory, name + ".json");
     }
 
-    private sealed class CacheEnvelope
+    private sealed class CacheEnvelope<T>
     {
         public DateTimeOffset SavedAtUtc { get; set; }
 
         public DateTimeOffset? ExpiresAtUtc { get; set; }
 
-        public string? Payload { get; set; }
+        public T? Data { get; set; }
     }
 }

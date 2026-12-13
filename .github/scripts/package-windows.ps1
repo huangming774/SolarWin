@@ -27,14 +27,14 @@ $dist = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
 $stage = Join-Path ([IO.Path]::GetTempPath()) ("solarwin-" + [guid]::NewGuid())
 $portable = "$stage/portable"
 $packages = "$stage/packages"
-$common = @($project, '/p:Configuration=Release', "/p:Platform=$Platform", "/p:RuntimeIdentifier=$rid",
+$common = @($project, '/m', '/p:Configuration=Release', "/p:Platform=$Platform", "/p:RuntimeIdentifier=$rid",
     '/p:BuildProjectReferences=false', '/p:AppxPackageSigningEnabled=false', '/p:SelfContained=true',
     '/p:GenerateAppInstallerFile=false', '/p:AppxAutoIncrementPackageRevision=false', '/nologo', '/nr:false')
 try {
     # The C++ project calls its x86 configuration Win32. ARM64 uses the managed fallback.
     if ($Platform -ne 'ARM64') {
         $nativePlatform = if ($Platform -eq 'x86') { 'Win32' } else { 'x64' }
-        Invoke-Build @("$root/SolarWin.Native/SolarWin.Native.vcxproj", '/t:Build', "/p:Platform=$nativePlatform", '/p:Configuration=Release')
+        Invoke-Build @("$root/SolarWin.Native/SolarWin.Native.vcxproj", '/m', '/t:Build', "/p:Platform=$nativePlatform", '/p:Configuration=Release')
     }
     # A directory publish keeps WinUI and third-party native assets next to the executable.
     Invoke-Build ($common + @('/restore', '/t:Publish', '/p:WindowsPackageType=None', '/p:PublishSingleFile=false',

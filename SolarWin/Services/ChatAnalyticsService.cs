@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using SolarWin.Models.Analytics;
 using SolarWin.Repositories;
 
@@ -125,14 +124,29 @@ public sealed class ChatAnalyticsService : IChatAnalyticsService
         CancellationToken cancellationToken)
     {
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var lookup = counts.GetAlternateLookup<ReadOnlySpan<char>>();
+        TokenSpanVisitor accumulate = token =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (token.IsEmpty)
+            {
+                return;
+            }
+
+            if (lookup.TryGetValue(token, out var existing))
+            {
+                lookup[token] = existing + 1;
+            }
+            else
+            {
+                lookup[token] = 1;
+            }
+        };
+
         await foreach (var text in _repository.StreamTextMessagesAsync(filter, MaximumWordMessages, cancellationToken)
                            .ConfigureAwait(false))
         {
-            foreach (var token in _tokenizer.Tokenize(text))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                CollectionsMarshal.GetValueRefOrAddDefault(counts, token, out _)++;
-            }
+            _tokenizer.TokenizeTo(text, accumulate);
         }
 
         return counts

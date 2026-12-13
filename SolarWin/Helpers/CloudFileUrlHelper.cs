@@ -9,6 +9,11 @@ namespace SolarWin.Helpers;
 /// </summary>
 public static class CloudFileUrlHelper
 {
+    private static readonly string[] MetaResolveKeys =
+        ["url", "thumbnail_url", "thumb_url", "preview_url", "content_url", "download_url", "id"];
+
+    private static readonly string[] MetaListImageKeys =
+        ["thumbnail_url", "thumb_url", "preview_url", "thumbnail", "thumb"];
     public static string DriveFileUrl(string fileId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
@@ -37,7 +42,7 @@ public static class CloudFileUrlHelper
 
         if (file.FileMeta is not null)
         {
-            foreach (var key in new[] { "url", "thumbnail_url", "thumb_url", "preview_url", "content_url", "download_url", "id" })
+            foreach (var key in MetaResolveKeys)
             {
                 if (file.FileMeta.TryGetValue(key, out var el) && el.ValueKind == System.Text.Json.JsonValueKind.String)
                 {
@@ -78,7 +83,7 @@ public static class CloudFileUrlHelper
 
         if (file.FileMeta is not null)
         {
-            foreach (var key in new[] { "thumbnail_url", "thumb_url", "preview_url", "thumbnail", "thumb" })
+            foreach (var key in MetaListImageKeys)
             {
                 if (!file.FileMeta.TryGetValue(key, out var el)
                     || el.ValueKind != System.Text.Json.JsonValueKind.String)

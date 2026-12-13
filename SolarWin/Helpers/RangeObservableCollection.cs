@@ -5,144 +5,63 @@ using System.ComponentModel;
 namespace SolarWin.Helpers;
 
 /// <summary>
-/// ObservableCollection that can apply multi-item mutations with a single Reset notification,
-/// avoiding N× CollectionChanged/layout passes when binding to ListView.
+/// Replaces full snapshots in one pass and preserves indexed changes for paged lists.
 /// </summary>
 public sealed class RangeObservableCollection<T> : ObservableCollection<T>
 {
-    private int _suppress;
-
-    protected override void OnCollectionChanged(NotifyCollectionChangedEventArgs e)
-    {
-        if (_suppress == 0)
-        {
-            base.OnCollectionChanged(e);
-        }
-    }
-
-    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
-    {
-        if (_suppress == 0)
-        {
-            base.OnPropertyChanged(e);
-        }
-    }
-
     /// <summary>Replace entire contents with one Reset notification.</summary>
     public void ReplaceAll(IEnumerable<T> items)
     {
         ArgumentNullException.ThrowIfNull(items);
         CheckReentrancy();
 
-        _suppress++;
-        try
-        {
-            Items.Clear();
-            foreach (var item in items)
-            {
-                Items.Add(item);
-            }
-        }
-        finally
-        {
-            _suppress--;
-        }
-
+        // Evaluate projections before clearing, including projections of this collection.
+        var snapshot = items.ToArray();
+        Items.Clear();
+        foreach (var item in snapshot) Items.Add(item);
         RaiseReset();
     }
 
-    /// <summary>Append many items with one Reset notification.</summary>
-    public void AddRange(IEnumerable<T> items)
+    // WinUI ListView consumes indexed, single-item changes. Reset is reserved for replacing
+    // the whole data set; prepending history must leave the visible containers attached.
+    public void AddRange(IEnumerable<T> items) => InsertRange(Count, items);
+
+    /// <summary>Materialize cards in small slices, leaving the UI available between batches.</summary>
+    public async Task AppendWindowAsync(IEnumerable<T> source, int capacity, CancellationToken token)
     {
-        ArgumentNullException.ThrowIfNull(items);
-        var list = items as IList<T> ?? items.ToList();
-        if (list.Count == 0)
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
+        token.ThrowIfCancellationRequested();
+        var batchSize = Math.Min(capacity, 8);
+        using var iterator = source.GetEnumerator();
+        var batch = new List<T>(batchSize);
+        while (true)
         {
-            return;
+            token.ThrowIfCancellationRequested();
+            batch.Clear();
+            while (batch.Count < batchSize && iterator.MoveNext()) batch.Add(iterator.Current);
+            if (batch.Count == 0) return;
+            var excess = Count + batch.Count - capacity;
+            if (excess > 0) RemoveRange(0, excess);
+            foreach (var item in batch) Add(item);
+            if (batch.Count < batchSize) return;
+            await Task.Yield();
         }
-
-        CheckReentrancy();
-        _suppress++;
-        try
-        {
-            foreach (var item in list)
-            {
-                Items.Add(item);
-            }
-        }
-        finally
-        {
-            _suppress--;
-        }
-
-        RaiseReset();
     }
 
-    /// <summary>Insert many items at <paramref name="index"/> with one Reset notification.</summary>
     public void InsertRange(int index, IEnumerable<T> items)
     {
         ArgumentNullException.ThrowIfNull(items);
-        if (index < 0 || index > Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(index));
-        }
-
-        var list = items as IList<T> ?? items.ToList();
-        if (list.Count == 0)
-        {
-            return;
-        }
-
-        CheckReentrancy();
-        _suppress++;
-        try
-        {
-            for (var i = 0; i < list.Count; i++)
-            {
-                Items.Insert(index + i, list[i]);
-            }
-        }
-        finally
-        {
-            _suppress--;
-        }
-
-        RaiseReset();
+        if ((uint)index > (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+        foreach (var item in items.ToArray()) Insert(index++, item);
     }
 
-    /// <summary>Remove <paramref name="count"/> items starting at <paramref name="index"/> with one Reset.</summary>
     public void RemoveRange(int index, int count)
     {
-        if (count <= 0)
-        {
-            return;
-        }
-
-        if (index < 0 || index >= Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(index));
-        }
-
-        if (index + count > Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(count));
-        }
-
-        CheckReentrancy();
-        _suppress++;
-        try
-        {
-            for (var i = 0; i < count; i++)
-            {
-                Items.RemoveAt(index);
-            }
-        }
-        finally
-        {
-            _suppress--;
-        }
-
-        RaiseReset();
+        if ((uint)index > (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+        if ((uint)count > (uint)(Count - index)) throw new ArgumentOutOfRangeException(nameof(count));
+        // Remove from the end so earlier visible indices stay stable for as long as possible.
+        for (var i = index + count - 1; i >= index; --i) RemoveAt(i);
     }
 
     private void RaiseReset()

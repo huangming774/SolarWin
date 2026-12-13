@@ -1,5 +1,5 @@
 using System.Collections.ObjectModel;
-using System.Text.RegularExpressions;
+using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -16,16 +16,23 @@ public partial class MessageItemViewModel : ObservableObject
     private const int MaxVisibleAttachments = 4;
     private const int MaxVisibleStickers = 6;
 
-    /// <summary>Solian sticker markdown: <c>:prefix+slug:</c>.</summary>
-    private static readonly Regex StickerPlaceholderRegex = new(
-        @":([-\w]*\+[-\w]*):",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex FencedCodeRegex = new(
-        @"```(?<language>[^`\r\n]*)\r?\n(?<code>[\s\S]*?)```",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex WebUrlRegex = new(
-        @"https?://[^\s<>""']+",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Shared immutable-by-convention empty collections so plain-text bubbles allocate zero child collections.
+    private static readonly ObservableCollection<MessageContentBlockViewModel> EmptyContentBlocks = [];
+    private static readonly ObservableCollection<MessageStickerViewModel> EmptyStickers = [];
+    private static readonly ObservableCollection<MessageAttachmentViewModel> EmptyAttachments = [];
+
+    private static readonly string[] MetaStickerKeys = ["sticker_id", "sticker_image_id", "image_id"];
+    private static readonly string[] MetaSingleFileKeys =
+    [
+        "file_id", "picture_id", "image_id", "attachment_id",
+        "sticker_id", "sticker_image_id", "image",
+    ];
+    private static readonly string[] MetaArrayFileKeys = ["attachments_id", "file_ids", "attachment_ids", "images"];
+
+    private ObservableCollection<MessageContentBlockViewModel>? _contentBlocks;
+    private ObservableCollection<MessageStickerViewModel>? _stickers;
+    private ObservableCollection<MessageAttachmentViewModel>? _attachments;
+
     private static readonly Brush MineBubbleBrush = new LinearGradientBrush
     {
         StartPoint = new Windows.Foundation.Point(0, 0),
@@ -53,6 +60,16 @@ public partial class MessageItemViewModel : ObservableObject
         Guid? currentAccountId,
         DysonFileImageLoader imageLoader,
         bool playSendAnimation = false)
+        : this(message, currentAccountId, imageLoader, MessagePrepPipeline.PrepareSingle(message), playSendAnimation)
+    {
+    }
+
+    internal MessageItemViewModel(
+        SnChatMessage message,
+        Guid? currentAccountId,
+        DysonFileImageLoader imageLoader,
+        PreparedMessageText prepared,
+        bool playSendAnimation = false)
     {
         Message = message;
         IsMine = IsSentByCurrentUser(message, currentAccountId);
@@ -64,34 +81,12 @@ public partial class MessageItemViewModel : ObservableObject
             || string.Equals(message.Type, "sticker", StringComparison.OrdinalIgnoreCase);
         var isVideoType = string.Equals(message.Type, "video", StringComparison.OrdinalIgnoreCase);
 
-        var rawContent = string.IsNullOrWhiteSpace(message.Content)
-            ? (message.IsEncrypted
-                ? "（加密消息）"
-                : isImageType
-                    ? string.Empty
-                    : (message.Attachments is { Count: > 0 } ? string.Empty : $"[{message.Type ?? "消息"}]"))
-            : message.Content!;
-
-        // Parse :prefix+slug: stickers out of the text body.
-        StickerPlaceholders = ExtractStickerPlaceholders(rawContent);
-        if (StickerPlaceholders.Count > 0)
-        {
-            var stripped = StripStickerPlaceholders(rawContent).Trim();
-            Content = stripped;
-            IsStickerOnly = string.IsNullOrWhiteSpace(stripped)
-                            && (message.Attachments is null || message.Attachments.Count == 0);
-        }
-        else
-        {
-            Content = rawContent;
-            IsStickerOnly = isImageType
-                && string.Equals(message.Type, "sticker", StringComparison.OrdinalIgnoreCase)
-                && string.IsNullOrWhiteSpace(rawContent);
-        }
-
-        HasText = !string.IsNullOrWhiteSpace(Content);
+        StickerPlaceholders = prepared.StickerPlaceholders;
+        Content = prepared.DisplayContent;
+        IsStickerOnly = prepared.IsStickerOnly;
+        HasText = prepared.HasText;
         TextOpacity = HasText ? 1.0 : 0.0;
-        RefreshContentBlocks();
+        ApplyPreparedContentBlocks(prepared.LinkPreviewUrl, prepared.FencedCodeBlocks);
 
         SenderName = ResolveSenderName(message, IsMine ? "我" : "对方");
         SenderAccountName = message.Sender?.Account?.Name
@@ -112,49 +107,60 @@ public partial class MessageItemViewModel : ObservableObject
         InitialsOpacity = 1.0;
         Initials = string.IsNullOrWhiteSpace(SenderName) ? "?" : SenderName[..1].ToUpperInvariant();
 
-        // Attachments (hard cap for ItemsControl under virtualized ListView)
+        // Attachments (hard cap for ItemsControl under virtualized ListView; lazy-allocated only when non-empty)
         if (message.Attachments is { Count: > 0 })
         {
-            var n = 0;
-            foreach (var att in message.Attachments)
+            var cap = Math.Min(message.Attachments.Count, MaxVisibleAttachments);
+            _attachments = new ObservableCollection<MessageAttachmentViewModel>();
+            for (var i = 0; i < cap; i++)
             {
-                if (n >= MaxVisibleAttachments)
-                {
-                    break;
-                }
-
+                var att = message.Attachments[i];
                 var vm = new MessageAttachmentViewModel(att, isVideoType);
                 // Force image when message type says so
                 if (isImageType && !vm.IsImage && !string.IsNullOrWhiteSpace(vm.FileId ?? vm.Url))
                 {
-                    Attachments.Add(new MessageAttachmentViewModel(ForceImage(att)));
+                    _attachments.Add(new MessageAttachmentViewModel(ForceImage(att)));
                 }
                 else
                 {
-                    Attachments.Add(vm);
+                    _attachments.Add(vm);
                 }
-
-                n++;
             }
         }
 
         // meta may contain file ids: meta.file_id / meta.attachment_ids
-        if (Attachments.Count == 0 && message.Meta is not null)
+        if (_attachments is null && message.Meta is { Count: > 0 })
         {
             TryAddFromMeta(message.Meta, isImageType);
         }
 
-        HasAttachments = Attachments.Count > 0;
+        HasAttachments = _attachments is { Count: > 0 };
         AttachmentsOpacity = HasAttachments ? 1.0 : 0.0;
-        HasImages = Attachments.Any(a => a.IsImage);
+        var hasImages = false;
+        if (_attachments is not null)
+        {
+            for (var i = 0; i < _attachments.Count; i++)
+            {
+                if (_attachments[i].IsImage)
+                {
+                    hasImages = true;
+                    break;
+                }
+            }
+        }
+
+        HasImages = hasImages;
 
         // Pre-seed stickers from meta.sticker_id when present (rare; usually markdown only).
-        if (Stickers.Count == 0 && message.Meta is not null)
+        if (_stickers is null && message.Meta is { Count: > 0 })
         {
             TrySeedStickerFromMeta(message.Meta);
         }
 
-        RefreshStickerFlags();
+        if (_stickers is { Count: > 0 })
+        {
+            RefreshStickerFlags();
+        }
 
         // Quoted reply preview (replied_message nested or id-only)
         if (message.RepliedMessage is { } replied)
@@ -248,6 +254,7 @@ public partial class MessageItemViewModel : ObservableObject
             if (DeliveryStatusText is not ("已送达" or "已读")) DeliveryStatusText = "已发送";
             OnPropertyChanged(nameof(IsPending));
             OnPropertyChanged(nameof(PendingVisibility));
+            OnPropertyChanged(nameof(ShowPending));
             OnPropertyChanged(nameof(SentVisibility));
         }
         if (current.CreatedAt != merged.CreatedAt) OnPropertyChanged(nameof(TimeText));
@@ -255,6 +262,7 @@ public partial class MessageItemViewModel : ObservableObject
         if (current.Id != merged.Id || current.ThreadRepliesCount != merged.ThreadRepliesCount)
         {
             OnPropertyChanged(nameof(ThreadCountBadgeVisibility));
+            OnPropertyChanged(nameof(HasThreadReplies));
             OnPropertyChanged(nameof(ThreadRepliesText));
         }
         if (current.ReactionsCount is { Count: > 0 } || merged.ReactionsCount is { Count: > 0 })
@@ -303,6 +311,7 @@ public partial class MessageItemViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FailedVisibility))]
     [NotifyPropertyChangedFor(nameof(PendingVisibility))]
+    [NotifyPropertyChangedFor(nameof(ShowPending))]
     public partial bool IsSendFailed { get; private set; }
 
     public Visibility FailedVisibility => IsSendFailed ? Visibility.Visible : Visibility.Collapsed;
@@ -438,7 +447,7 @@ public partial class MessageItemViewModel : ObservableObject
 
     public string Content { get; set; }
 
-    public ObservableCollection<MessageContentBlockViewModel> ContentBlocks { get; } = [];
+    public ObservableCollection<MessageContentBlockViewModel> ContentBlocks => _contentBlocks ?? EmptyContentBlocks;
 
     public string? LinkPreviewUrl { get; private set; }
 
@@ -447,6 +456,24 @@ public partial class MessageItemViewModel : ObservableObject
         : Visibility.Visible;
 
     public bool HasText { get; set; }
+
+    public bool HasLinkPreview => !string.IsNullOrWhiteSpace(LinkPreviewUrl);
+    public bool HasCode
+    {
+        get
+        {
+            if (_contentBlocks is null) return false;
+            for (var i = 0; i < _contentBlocks.Count; i++)
+            {
+                if (_contentBlocks[i].IsCode) return true;
+            }
+
+            return false;
+        }
+    }
+    public bool HasPlainText => HasText && !HasCode;
+    public bool HasThreadReplies => ThreadCountBadgeVisibility == Visibility.Visible;
+    public bool ShowPending => IsPending && !IsSendFailed;
 
     public double TextOpacity { get; set; }
 
@@ -464,7 +491,7 @@ public partial class MessageItemViewModel : ObservableObject
     /// <summary>True when the bubble is only stickers (no leftover text / file attachments).</summary>
     public bool IsStickerOnly { get; private set; }
 
-    public ObservableCollection<MessageStickerViewModel> Stickers { get; } = [];
+    public ObservableCollection<MessageStickerViewModel> Stickers => _stickers ?? EmptyStickers;
 
     public bool HasStickers { get; private set; }
 
@@ -478,7 +505,7 @@ public partial class MessageItemViewModel : ObservableObject
 
     public bool NeedsStickerLookup =>
         StickerPlaceholders.Count > 0
-        && Stickers.Count < StickerPlaceholders.Count;
+        && (_stickers?.Count ?? 0) < StickerPlaceholders.Count;
 
     public string SenderName { get; }
 
@@ -495,15 +522,33 @@ public partial class MessageItemViewModel : ObservableObject
 
     public void RefreshReactionText()
     {
-        if (Message.ReactionsCount is not { Count: > 0 })
+        if (Message.ReactionsCount is not { Count: > 0 } reactions)
         {
             ReactionText = string.Empty;
             return;
         }
 
-        ReactionText = string.Join(" ", Message.ReactionsCount
-            .Where(kv => kv.Value > 0)
-            .Select(kv => $"{kv.Key}×{kv.Value}"));
+        StringBuilder? sb = null;
+        string? single = null;
+        foreach (var kv in reactions)
+        {
+            if (kv.Value <= 0)
+            {
+                continue;
+            }
+
+            if (single is null && sb is null)
+            {
+                single = $"{kv.Key}×{kv.Value}";
+            }
+            else
+            {
+                sb ??= new StringBuilder(single!, 32);
+                sb.Append(' ').Append(kv.Key).Append('×').Append(kv.Value);
+            }
+        }
+
+        ReactionText = sb is not null ? sb.ToString() : (single ?? string.Empty);
     }
 
     public void ApplyEditedContent(string text)
@@ -520,42 +565,64 @@ public partial class MessageItemViewModel : ObservableObject
         RefreshContentBlocks();
         OnPropertyChanged(nameof(Content));
         OnPropertyChanged(nameof(HasText));
+        OnPropertyChanged(nameof(HasPlainText));
+        OnPropertyChanged(nameof(HasCode));
+        OnPropertyChanged(nameof(HasLinkPreview));
         OnPropertyChanged(nameof(TextOpacity));
         OnPropertyChanged(nameof(ContentBlocksVisibility));
         OnPropertyChanged(nameof(HasCopyableText));
         OnPropertyChanged(nameof(CopyActionVisibility));
     }
 
-    private void RefreshContentBlocks()
+    private void ApplyPreparedContentBlocks(
+        string? linkPreviewUrl,
+        IReadOnlyList<MessageTextScanner.FencedCodeMatch> codeBlocks)
     {
-        const int maxCodeBlocksPerMessage = 8;
-        ContentBlocks.Clear();
-        LinkPreviewUrl = ExtractFirstWebUrl(Content);
-        OnPropertyChanged(nameof(LinkPreviewUrl));
-        OnPropertyChanged(nameof(LinkPreviewVisibility));
-        if (string.IsNullOrEmpty(Content))
+        LinkPreviewUrl = linkPreviewUrl;
+        if (codeBlocks.Count == 0)
         {
             return;
         }
 
-        var cursor = 0;
-        var codeBlockCount = 0;
-        foreach (Match match in FencedCodeRegex.Matches(Content))
+        _contentBlocks = [];
+        PopulateContentBlocks(codeBlocks);
+    }
+
+    private void RefreshContentBlocks()
+    {
+        _contentBlocks?.Clear();
+        LinkPreviewUrl = ExtractFirstWebUrl(Content);
+        OnPropertyChanged(nameof(LinkPreviewUrl));
+        OnPropertyChanged(nameof(LinkPreviewVisibility));
+        if (string.IsNullOrEmpty(Content) || !Content.Contains("```", StringComparison.Ordinal))
         {
-            if (codeBlockCount >= maxCodeBlocksPerMessage)
-            {
-                // Preserve the remaining markdown as selectable text without creating more cards.
-                AddTextBlock(Content[cursor..]);
-                return;
-            }
+            return;
+        }
 
-            AddTextBlock(Content[cursor..match.Index]);
+        var codeBlocks = MessageTextScanner.FindFencedCodeBlocks(Content, MessagePrepPipeline.MaxCodeBlocksPerMessage);
+        if (codeBlocks.Count == 0)
+        {
+            return;
+        }
 
-            var language = match.Groups["language"].Value.Trim();
-            var code = match.Groups["code"].Value.TrimEnd('\r', '\n');
-            ContentBlocks.Add(MessageContentBlockViewModel.Code(code, language));
-            codeBlockCount++;
-            cursor = match.Index + match.Length;
+        var created = _contentBlocks is null;
+        _contentBlocks ??= [];
+        PopulateContentBlocks(codeBlocks);
+        if (created)
+        {
+            OnPropertyChanged(nameof(ContentBlocks));
+        }
+    }
+
+    private void PopulateContentBlocks(IReadOnlyList<MessageTextScanner.FencedCodeMatch> codeBlocks)
+    {
+        var cursor = 0;
+        for (var i = 0; i < codeBlocks.Count; i++)
+        {
+            var block = codeBlocks[i];
+            AddTextBlock(Content[cursor..block.Index]);
+            _contentBlocks!.Add(MessageContentBlockViewModel.Code(block.Code, block.Language));
+            cursor = block.Index + block.Length;
         }
 
         AddTextBlock(Content[cursor..]);
@@ -566,59 +633,48 @@ public partial class MessageItemViewModel : ObservableObject
         var normalized = text.Trim('\r', '\n');
         if (!string.IsNullOrWhiteSpace(normalized))
         {
-            ContentBlocks.Add(MessageContentBlockViewModel.Text(normalized));
+            _contentBlocks!.Add(MessageContentBlockViewModel.Text(normalized));
         }
     }
 
     private static string? ExtractFirstWebUrl(string content)
-    {
-        if (string.IsNullOrWhiteSpace(content))
-        {
-            return null;
-        }
-
-        var codeBlocks = FencedCodeRegex.Matches(content);
-        foreach (Match match in WebUrlRegex.Matches(content))
-        {
-            if (IsInsideCodeBlock(match.Index, codeBlocks))
-            {
-                continue;
-            }
-
-            var candidate = match.Value.TrimEnd('.', ',', '!', '?', ';', ':', ')', ']', '}');
-            if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri)
-                && uri.Scheme is "http" or "https")
-            {
-                return uri.AbsoluteUri;
-            }
-        }
-
-        return null;
-    }
+        => MessageTextScanner.ExtractFirstWebUrl(content);
 
     /// <summary>Attach a resolved sticker bitmap slot (file id known; image loaded later).</summary>
     public MessageStickerViewModel EnsureStickerSlot(string placeholder, string? fileId, bool large)
     {
-        var existing = Stickers.FirstOrDefault(s =>
-            string.Equals(s.Placeholder, placeholder, StringComparison.OrdinalIgnoreCase));
-        if (existing is not null)
+        if (_stickers is not null)
         {
-            if (string.IsNullOrWhiteSpace(existing.FileId) && !string.IsNullOrWhiteSpace(fileId))
+            for (var i = 0; i < _stickers.Count; i++)
             {
-                existing.FileId = fileId;
+                var existing = _stickers[i];
+                if (string.Equals(existing.Placeholder, placeholder, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (string.IsNullOrWhiteSpace(existing.FileId) && !string.IsNullOrWhiteSpace(fileId))
+                    {
+                        existing.FileId = fileId;
+                    }
+
+                    return existing;
+                }
             }
 
-            return existing;
+            if (_stickers.Count >= MaxVisibleStickers)
+            {
+                // Cap nested ItemsControl children; still return a slot so callers do not NRE.
+                return _stickers[^1];
+            }
         }
 
-        if (Stickers.Count >= MaxVisibleStickers)
-        {
-            // Cap nested ItemsControl children; still return a slot so callers do not NRE.
-            return Stickers[^1];
-        }
-
+        var created = _stickers is null;
+        _stickers ??= [];
         var item = new MessageStickerViewModel(placeholder, fileId, large);
-        Stickers.Add(item);
+        _stickers.Add(item);
+        if (created)
+        {
+            OnPropertyChanged(nameof(Stickers));
+        }
+
         RefreshStickerFlags();
         return item;
     }
@@ -640,10 +696,30 @@ public partial class MessageItemViewModel : ObservableObject
     /// <summary>Retains locally resolved sticker file ids when a server payload replaces a bubble.</summary>
     public void CopyResolvedStickersFrom(MessageItemViewModel source)
     {
-        foreach (var sticker in source.Stickers)
+        if (source._stickers is not { Count: > 0 } sourceStickers || StickerPlaceholders.Count == 0)
         {
-            if (!string.IsNullOrWhiteSpace(sticker.FileId)
-                && StickerPlaceholders.Contains(sticker.Placeholder, StringComparer.OrdinalIgnoreCase))
+            return;
+        }
+
+        for (var i = 0; i < sourceStickers.Count; i++)
+        {
+            var sticker = sourceStickers[i];
+            if (string.IsNullOrWhiteSpace(sticker.FileId))
+            {
+                continue;
+            }
+
+            var matched = false;
+            for (var j = 0; j < StickerPlaceholders.Count; j++)
+            {
+                if (string.Equals(StickerPlaceholders[j], sticker.Placeholder, StringComparison.OrdinalIgnoreCase))
+                {
+                    matched = true;
+                    break;
+                }
+            }
+
+            if (matched)
             {
                 EnsureStickerSlot(
                     sticker.Placeholder,
@@ -655,7 +731,7 @@ public partial class MessageItemViewModel : ObservableObject
 
     private void RefreshStickerFlags()
     {
-        HasStickers = Stickers.Count > 0;
+        HasStickers = _stickers is { Count: > 0 };
         StickersOpacity = HasStickers ? 1.0 : 0.0;
         OnPropertyChanged(nameof(HasStickers));
         OnPropertyChanged(nameof(StickersOpacity));
@@ -665,9 +741,9 @@ public partial class MessageItemViewModel : ObservableObject
 
     private void TrySeedStickerFromMeta(Dictionary<string, System.Text.Json.JsonElement> meta)
     {
-        foreach (var key in new[] { "sticker_id", "sticker_image_id", "image_id" })
+        for (var i = 0; i < MetaStickerKeys.Length; i++)
         {
-            if (!meta.TryGetValue(key, out var el) || el.ValueKind != System.Text.Json.JsonValueKind.String)
+            if (!meta.TryGetValue(MetaStickerKeys[i], out var el) || el.ValueKind != System.Text.Json.JsonValueKind.String)
             {
                 continue;
             }
@@ -685,47 +761,10 @@ public partial class MessageItemViewModel : ObservableObject
     }
 
     private static List<string> ExtractStickerPlaceholders(string content)
-    {
-        if (string.IsNullOrEmpty(content) || content.IndexOf(':') < 0)
-        {
-            return [];
-        }
-
-        var codeBlocks = FencedCodeRegex.Matches(content);
-        var list = new List<string>();
-        foreach (Match m in StickerPlaceholderRegex.Matches(content))
-        {
-            if (m.Success
-                && !IsInsideCodeBlock(m.Index, codeBlocks)
-                && !list.Contains(m.Value, StringComparer.OrdinalIgnoreCase))
-            {
-                list.Add(m.Value);
-            }
-        }
-
-        return list;
-    }
+        => MessageTextScanner.ExtractStickerPlaceholders(content);
 
     private static string StripStickerPlaceholders(string content)
-    {
-        var codeBlocks = FencedCodeRegex.Matches(content);
-        return StickerPlaceholderRegex.Replace(
-            content,
-            match => IsInsideCodeBlock(match.Index, codeBlocks) ? match.Value : string.Empty);
-    }
-
-    private static bool IsInsideCodeBlock(int index, MatchCollection codeBlocks)
-    {
-        foreach (Match codeBlock in codeBlocks)
-        {
-            if (index >= codeBlock.Index && index < codeBlock.Index + codeBlock.Length)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+        => MessageTextScanner.StripStickerPlaceholders(content);
 
     public long RoomSequence => Message.RoomSequence;
 
@@ -744,7 +783,7 @@ public partial class MessageItemViewModel : ObservableObject
 
     public string Initials { get; }
 
-    public ObservableCollection<MessageAttachmentViewModel> Attachments { get; } = [];
+    public ObservableCollection<MessageAttachmentViewModel> Attachments => _attachments ?? EmptyAttachments;
 
     public bool HasAttachments { get; }
 
@@ -772,22 +811,25 @@ public partial class MessageItemViewModel : ObservableObject
                 return;
             }
 
-            if (Attachments.Any(a => string.Equals(a.FileId, id, StringComparison.OrdinalIgnoreCase)))
+            if (_attachments is not null)
             {
-                return;
+                for (var i = 0; i < _attachments.Count; i++)
+                {
+                    if (string.Equals(_attachments[i].FileId, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+                }
             }
 
             var file = new SnCloudFile { Id = id, MimeType = forceImage ? "image/jpeg" : null };
-            Attachments.Add(new MessageAttachmentViewModel(file));
+            _attachments ??= [];
+            _attachments.Add(new MessageAttachmentViewModel(file));
         }
 
-        foreach (var key in new[]
-                 {
-                     "file_id", "picture_id", "image_id", "attachment_id",
-                     "sticker_id", "sticker_image_id", "image",
-                 })
+        for (var i = 0; i < MetaSingleFileKeys.Length; i++)
         {
-            if (!meta.TryGetValue(key, out var el))
+            if (!meta.TryGetValue(MetaSingleFileKeys[i], out var el))
             {
                 continue;
             }
@@ -804,9 +846,9 @@ public partial class MessageItemViewModel : ObservableObject
             }
         }
 
-        foreach (var key in new[] { "attachments_id", "file_ids", "attachment_ids", "images" })
+        for (var i = 0; i < MetaArrayFileKeys.Length; i++)
         {
-            if (!meta.TryGetValue(key, out var el) || el.ValueKind != System.Text.Json.JsonValueKind.Array)
+            if (!meta.TryGetValue(MetaArrayFileKeys[i], out var el) || el.ValueKind != System.Text.Json.JsonValueKind.Array)
             {
                 continue;
             }
@@ -938,6 +980,8 @@ public sealed class MessageContentBlockViewModel
     public string Language { get; }
 
     public Visibility TextVisibility { get; }
+    public bool IsCode => CodeVisibility == Visibility.Visible;
+    public bool IsText => !IsCode;
 
     public Visibility CodeVisibility { get; }
 

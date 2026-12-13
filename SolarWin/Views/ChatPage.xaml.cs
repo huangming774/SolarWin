@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using SolarWin.Models;
 using SolarWin.ViewModels;
@@ -154,7 +155,10 @@ public sealed partial class ChatPage : Page
     {
         if (e.ClickedItem is ChatSearchResultItem item)
         {
-            Frame?.Navigate(typeof(ChatDetailPage), new ChatMessageNavArgs(item.RoomId, item.MessageId));
+            Frame?.Navigate(
+                typeof(ChatDetailPage),
+                new ChatMessageNavArgs(item.RoomId, item.MessageId),
+                new SuppressNavigationTransitionInfo());
         }
     }
 
@@ -169,6 +173,6 @@ public sealed partial class ChatPage : Page
 
     private void OnRoomSelected(object? sender, ChatRoomListItem item)
     {
-        Frame?.Navigate(typeof(ChatDetailPage), item);
+        Frame?.Navigate(typeof(ChatDetailPage), item, new SuppressNavigationTransitionInfo());
     }
 }

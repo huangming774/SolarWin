@@ -81,8 +81,8 @@
                     <TextBox Width="280" PlaceholderText="邀请用户 GUID" Text="{x:Bind ViewModel.InviteUserId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                     <Button Command="{x:Bind ViewModel.InviteMemberCommand}" Content="邀请" />
                 </StackPanel>
-                <ListView MaxHeight="220" ItemsSource="{x:Bind ViewModel.Members, Mode=OneWay}" SelectionMode="None">
-                    <ListView.ItemTemplate>
+                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Members, Mode=OneWay}">
+                    <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:SocialListItemViewModel">
                             <Grid Padding="4,8" ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
@@ -99,28 +99,28 @@
                                         CommandParameter="{x:Bind}" />
                             </Grid>
                         </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
 
                 <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Features" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <TextBox Width="200" PlaceholderText="flag" Text="{x:Bind ViewModel.NewFeatureFlag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                     <Button Command="{x:Bind ViewModel.AddFeatureCommand}" Content="添加" />
                 </StackPanel>
-                <ListView MaxHeight="140" ItemsSource="{x:Bind ViewModel.Features, Mode=OneWay}" SelectionMode="None">
-                    <ListView.ItemTemplate>
+                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Features, Mode=OneWay}">
+                    <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:SocialListItemViewModel">
                             <StackPanel Padding="4,6" Orientation="Horizontal" Spacing="12">
                                 <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
                                 <TextBlock Opacity="0.7" Text="{x:Bind Subtitle}" />
                             </StackPanel>
                         </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
 
                 <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="合集" />
-                <ListView MaxHeight="180" ItemsSource="{x:Bind ViewModel.Collections, Mode=OneWay}" SelectionMode="None">
-                    <ListView.ItemTemplate>
+                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Collections, Mode=OneWay}">
+                    <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:SocialListItemViewModel">
                             <Grid Padding="4,8" ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
@@ -142,8 +142,8 @@
                                 </StackPanel>
                             </Grid>
                         </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
             </StackPanel>
         </ScrollViewer>
     </Grid>

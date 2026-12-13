@@ -440,6 +440,7 @@
             <!-- 1: Notifications -->
             <ScrollViewer
                 x:Name="NotificationsPanel"
+                x:Load="False"
                 HorizontalContentAlignment="Stretch"
                 HorizontalScrollBarVisibility="Disabled"
                 HorizontalScrollMode="Disabled"
@@ -682,6 +683,7 @@
             <!-- 2: Account & Data -->
             <ScrollViewer
                 x:Name="AccountDataPanel"
+                x:Load="False"
                 HorizontalContentAlignment="Stretch"
                 HorizontalScrollBarVisibility="Disabled"
                 HorizontalScrollMode="Disabled"
@@ -949,6 +951,7 @@
             <!-- 3: Advanced & About -->
             <ScrollViewer
                 x:Name="AdvancedPanel"
+                x:Load="False"
                 HorizontalContentAlignment="Stretch"
                 HorizontalScrollBarVisibility="Disabled"
                 HorizontalScrollMode="Disabled"

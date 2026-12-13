@@ -1,34 +1,39 @@
 using System.Buffers;
+using System.Collections.Frozen;
 using System.Text.RegularExpressions;
 
 namespace SolarWin.Services;
 
 /// <summary>
 /// Dependency-free local tokenizer accelerated by .NET SIMD <see cref="SearchValues{T}"/>
-/// and zero-state-machine <see cref="ReadOnlySpan{T}"/> scanning.
-/// English words are normalized directly; Chinese runs are split around stopwords via
-/// vectorized multi-pattern and single-char scans, and long runs use deterministic
-/// two-character shingles.
+/// and zero-allocation <see cref="ReadOnlySpan{T}"/> scanning.
+/// English words are normalized directly on the stack; Chinese runs are split around both
+/// multi-char and single-char stopwords via single-pass vectorized scans, and long runs
+/// emit deterministic two-character shingles.
 /// </summary>
 public sealed partial class LocalTextTokenizer : ITextTokenizer
 {
     private static readonly SearchValues<string> UrlHintSearch =
         SearchValues.Create(["http://", "https://", "www."], StringComparison.OrdinalIgnoreCase);
 
-    private readonly HashSet<string> _stopwords;
-    private readonly string[] _multiCharCjkStopwords;
+    private readonly FrozenSet<string> _stopwords;
+    private readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> _stopwordsLookup;
+    private readonly FrozenDictionary<char, string[]> _multiCharByFirstChar;
     private readonly SearchValues<string>? _multiCharCjkStopwordSearch;
     private readonly SearchValues<char>? _singleCharCjkStopwordSearch;
 
     public LocalTextTokenizer()
+        : this(LoadDefaultStopwords())
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "stopwords-zh.txt");
-        _stopwords = File.Exists(path)
-            ? File.ReadLines(path)
-                .Select(static x => x.Trim())
-                .Where(static x => x.Length > 0 && !x.StartsWith('#'))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase)
-            : DefaultStopwords.ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    internal LocalTextTokenizer(IEnumerable<string> stopwords)
+    {
+        _stopwords = stopwords
+            .Select(static x => x.Trim())
+            .Where(static x => x.Length > 0 && !x.StartsWith('#'))
+            .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        _stopwordsLookup = _stopwords.GetAlternateLookup<ReadOnlySpan<char>>();
 
         var multiCharCjk = new List<string>();
         var singleCharCjk = new List<char>();
@@ -51,10 +56,14 @@ public sealed partial class LocalTextTokenizer : ITextTokenizer
         }
 
         multiCharCjk.Sort(static (a, b) => b.Length.CompareTo(a.Length));
-        _multiCharCjkStopwords = multiCharCjk.ToArray();
-        _multiCharCjkStopwordSearch = _multiCharCjkStopwords.Length > 0
-            ? SearchValues.Create(_multiCharCjkStopwords, StringComparison.Ordinal)
+        _multiCharCjkStopwordSearch = multiCharCjk.Count > 0
+            ? SearchValues.Create(multiCharCjk.ToArray(), StringComparison.Ordinal)
             : null;
+        _multiCharByFirstChar = multiCharCjk
+            .GroupBy(static s => s[0])
+            .ToFrozenDictionary(
+                static g => g.Key,
+                static g => g.OrderByDescending(static s => s.Length).ThenBy(static s => s, StringComparer.Ordinal).ToArray());
         _singleCharCjkStopwordSearch = singleCharCjk.Count > 0
             ? SearchValues.Create(singleCharCjk.ToArray())
             : null;
@@ -63,6 +72,15 @@ public sealed partial class LocalTextTokenizer : ITextTokenizer
     public IEnumerable<string> Tokenize(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return [];
+
+        var tokens = new List<string>(8);
+        TokenizeTo(text, span => tokens.Add(span.ToString()));
+        return tokens;
+    }
+
+    public void TokenizeTo(string text, TokenSpanVisitor onToken)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
 
         var cleaned = text;
         if (cleaned.AsSpan().ContainsAny(UrlHintSearch))
@@ -75,7 +93,7 @@ public sealed partial class LocalTextTokenizer : ITextTokenizer
             cleaned = EmailRegex().Replace(cleaned, " ");
         }
 
-        var tokens = new List<string>(8);
+        Span<char> lowerStack = stackalloc char[128];
         var cleanedSpan = cleaned.AsSpan();
         foreach (var match in TokenRegex().EnumerateMatches(cleanedSpan))
         {
@@ -87,23 +105,36 @@ public sealed partial class LocalTextTokenizer : ITextTokenizer
 
             if (first is >= '\u3400' and <= '\u9fff')
             {
-                TokenizeChineseRun(span, tokens);
+                TokenizeChineseRun(span, onToken);
                 continue;
             }
 
             if (span.Length < 2) continue;
 
+            if (span.Length <= lowerStack.Length)
+            {
+                var written = span.ToLowerInvariant(lowerStack);
+                if (written > 0)
+                {
+                    var lower = lowerStack[..written];
+                    if (!_stopwordsLookup.Contains(lower))
+                    {
+                        onToken(lower);
+                    }
+
+                    continue;
+                }
+            }
+
             var token = span.ToString().ToLowerInvariant();
             if (!_stopwords.Contains(token))
             {
-                tokens.Add(token);
+                onToken(token.AsSpan());
             }
         }
-
-        return tokens;
     }
 
-    private void TokenizeChineseRun(ReadOnlySpan<char> run, List<string> output)
+    private void TokenizeChineseRun(ReadOnlySpan<char> run, TokenSpanVisitor onToken)
     {
         // Fast path: SIMD check proves no CJK stopwords exist in this run at all.
         var hasMulti = _multiCharCjkStopwordSearch is not null
@@ -113,58 +144,75 @@ public sealed partial class LocalTextTokenizer : ITextTokenizer
 
         if (!hasMulti && !hasSingle)
         {
-            EmitChinesePart(run, output);
+            EmitChinesePart(run, onToken);
             return;
         }
 
         if (!hasMulti)
         {
-            SplitSingleCharStopwords(run, _singleCharCjkStopwordSearch!, output);
+            SplitSingleCharStopwords(run, _singleCharCjkStopwordSearch!, onToken);
             return;
         }
 
-        var parts = new List<string> { run.ToString() };
-        foreach (var stopword in _multiCharCjkStopwords)
+        // Single-pass SIMD multi-pattern scan eliminates O(stopwords * parts) nested splits
+        // and all intermediate string/List allocations.
+        var remaining = run;
+        while (!remaining.IsEmpty)
         {
-            for (var i = parts.Count - 1; i >= 0; i--)
+            var idx = remaining.IndexOfAny(_multiCharCjkStopwordSearch!);
+            if (idx < 0)
             {
-                var current = parts[i];
-                if (current.Length < stopword.Length
-                    || !current.Contains(stopword, StringComparison.Ordinal))
+                EmitChineseSegment(remaining, hasSingle, onToken);
+                break;
+            }
+
+            if (idx > 0)
+            {
+                EmitChineseSegment(remaining[..idx], hasSingle, onToken);
+            }
+
+            var matchLen = MatchMultiCharStopwordLength(remaining[idx..]);
+            remaining = remaining[(idx + matchLen)..];
+        }
+    }
+
+    private void EmitChineseSegment(
+        ReadOnlySpan<char> segment,
+        bool hasSingle,
+        TokenSpanVisitor onToken)
+    {
+        if (hasSingle
+            && _singleCharCjkStopwordSearch is not null
+            && segment.ContainsAny(_singleCharCjkStopwordSearch))
+        {
+            SplitSingleCharStopwords(segment, _singleCharCjkStopwordSearch, onToken);
+            return;
+        }
+
+        EmitChinesePart(segment, onToken);
+    }
+
+    private int MatchMultiCharStopwordLength(ReadOnlySpan<char> candidate)
+    {
+        if (!candidate.IsEmpty && _multiCharByFirstChar.TryGetValue(candidate[0], out var bucket))
+        {
+            for (var i = 0; i < bucket.Length; i++)
+            {
+                var sw = bucket[i];
+                if (candidate.StartsWith(sw.AsSpan(), StringComparison.Ordinal))
                 {
-                    continue;
+                    return sw.Length;
                 }
-
-                var split = current.Split(
-                    stopword,
-                    StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                parts.RemoveAt(i);
-                parts.InsertRange(i, split);
             }
         }
 
-        if (!hasSingle || _singleCharCjkStopwordSearch is null)
-        {
-            foreach (var part in parts)
-            {
-                EmitChinesePart(part.AsSpan(), output);
-            }
-
-            return;
-        }
-
-        // Single-character stopwords cannot overlap, so one SIMD IndexOfAny pass is
-        // mathematically equivalent to splitting each single-char stopword sequentially.
-        foreach (var part in parts)
-        {
-            SplitSingleCharStopwords(part.AsSpan(), _singleCharCjkStopwordSearch, output);
-        }
+        return 1;
     }
 
     private static void SplitSingleCharStopwords(
         ReadOnlySpan<char> part,
         SearchValues<char> stopChars,
-        List<string> output)
+        TokenSpanVisitor onToken)
     {
         var remaining = part;
         while (!remaining.IsEmpty)
@@ -172,32 +220,38 @@ public sealed partial class LocalTextTokenizer : ITextTokenizer
             var idx = remaining.IndexOfAny(stopChars);
             if (idx < 0)
             {
-                EmitChinesePart(remaining, output);
+                EmitChinesePart(remaining, onToken);
                 break;
             }
 
             if (idx > 0)
             {
-                EmitChinesePart(remaining[..idx], output);
+                EmitChinesePart(remaining[..idx], onToken);
             }
 
             remaining = remaining[(idx + 1)..];
         }
     }
 
-    private static void EmitChinesePart(ReadOnlySpan<char> part, List<string> output)
+    private static void EmitChinesePart(ReadOnlySpan<char> part, TokenSpanVisitor onToken)
     {
         if (part.Length is >= 2 and <= 6)
         {
-            output.Add(part.ToString());
+            onToken(part);
         }
         else if (part.Length > 6)
         {
             for (var i = 0; i < part.Length - 1; i += 2)
             {
-                output.Add(part.Slice(i, Math.Min(2, part.Length - i)).ToString());
+                onToken(part.Slice(i, Math.Min(2, part.Length - i)));
             }
         }
+    }
+
+    private static IEnumerable<string> LoadDefaultStopwords()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "stopwords-zh.txt");
+        return File.Exists(path) ? File.ReadLines(path) : DefaultStopwords;
     }
 
     private static bool ContainsAnyCjk(string value)

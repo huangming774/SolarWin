@@ -127,7 +127,22 @@ public partial class HomeViewModel
                 {
                     var posts = await _api.GetFeaturedPostsAsync(token);
                     CheckDashboard();
-                    var items = posts.Take(12).Select(post => new PostItemViewModel(post)).ToArray();
+                    var prepared = await PostPrepPipeline.PrepareFeedBatchAsync(
+                        posts,
+                        existingIds: null,
+                        maxCount: 12,
+                        topLevelOnly: false,
+                        requireNonEmptyId: false,
+                        takeTailWhenOverMax: false,
+                        priority: WorkPriority.Normal,
+                        cancellationToken: token);
+                    CheckDashboard();
+                    var items = new PostItemViewModel[prepared.Count];
+                    for (var i = 0; i < prepared.Count; i++)
+                    {
+                        items[i] = new PostItemViewModel(prepared[i]);
+                    }
+
                     _featuredPosts.Clear();
                     _featuredPosts.AddRange(items);
                     _featuredIndex = 0;

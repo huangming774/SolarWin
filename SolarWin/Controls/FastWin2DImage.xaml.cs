@@ -78,37 +78,60 @@ public sealed partial class FastWin2DImage : UserControl
         nameof(PauseWhenOffscreen),
         typeof(bool),
         typeof(FastWin2DImage),
-        new PropertyMetadata(true));
+        new PropertyMetadata(true, OnImagePropertyChanged));
+
+    public static readonly DependencyProperty ReservedAspectRatioProperty = DependencyProperty.Register(
+        nameof(ReservedAspectRatio), typeof(double), typeof(FastWin2DImage),
+        new PropertyMetadata(0d, static (sender, _) => ((FastWin2DImage)sender).InvalidateMeasure()));
+
+    /// <summary>Optional width/height ratio for layout, independent of texture availability.</summary>
+    public double ReservedAspectRatio
+    {
+        get => (double)GetValue(ReservedAspectRatioProperty);
+        set => SetValue(ReservedAspectRatioProperty, value);
+    }
 
     private readonly DysonFileImageLoader _loader;
-    private readonly ImageSurfaceCache _surfaces = ImageSurfaceCache.Current;
-    private DysonFileImageLoader.CanvasBitmapLease? _lease;
+    private readonly ImageSurfaceCache _surfaces;
+    private ImageSurfaceCache.SurfaceLease? _lease;
     private string? _activeSource;
     private string? _activeFallbackSource;
     private int _activeDecodeWidth;
+    private int _activeEffectiveDecodeWidth;
     private CancellationTokenSource? _loadCancellation;
+    private string? _inFlightSource;
+    private string? _inFlightFallbackSource;
+    private int _inFlightEffectiveDecodeWidth;
+    private WorkPriority _inFlightPriority = WorkPriority.Low;
     private Compositor? _compositor;
     private SpriteVisual? _spriteVisual;
     private CompositionSurfaceBrush? _surfaceBrush;
     private CompositionRoundedRectangleGeometry? _clipGeometry;
     private CompositionGeometricClip? _geometricClip;
     private Vector2 _arrangedSize;
+    private XamlRoot? _trackedXamlRoot;
+    private double _lastRasterizationScale = 1.0;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _resolutionDebounceTimer;
     private bool _isInEffectiveViewport = true;
+    private bool _isDirectlyVisible = true;
+    private bool _trackingViewport;
     private bool _isLoaded;
+    private bool _loadScheduled;
     private double _naturalWidth;
     private double _naturalHeight;
 
     // Keep leases alive slightly outside the viewport so rapid scrolling and bounce
     // do not tear down and re-apply images on every 1px edge crossing.
     private const double ViewportHysteresisMargin = 360.0;
+    private static readonly TimeSpan ResolutionUpgradeDebounce = TimeSpan.FromMilliseconds(150);
 
     public FastWin2DImage()
     {
         InitializeComponent();
         _loader = App.Services.GetRequiredService<DysonFileImageLoader>();
+        _surfaces = ImageSurfaceCache.ForCurrentThread(_loader);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-        EffectiveViewportChanged += OnEffectiveViewportChanged;
         RegisterPropertyChangedCallback(CornerRadiusProperty, OnCornerRadiusChanged);
         UpdateCorners();
         UpdatePlaceholder();
@@ -177,7 +200,45 @@ public sealed partial class FastWin2DImage : UserControl
     private static void OnImagePropertyChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
         var control = (FastWin2DImage)sender;
-        control.RestartLoad();
+        if (!control._isLoaded)
+        {
+            return;
+        }
+
+        control.ScheduleRestartLoad();
+    }
+
+    private void ScheduleRestartLoad()
+    {
+        if (_loadScheduled)
+        {
+            return;
+        }
+
+        var dq = DispatcherQueue;
+        if (dq is null)
+        {
+            RestartLoad();
+            return;
+        }
+
+        _loadScheduled = true;
+        if (!dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, FlushScheduledLoad))
+        {
+            _loadScheduled = false;
+            RestartLoad();
+        }
+    }
+
+    private void FlushScheduledLoad()
+    {
+        _loadScheduled = false;
+        if (!_isLoaded)
+        {
+            return;
+        }
+
+        RestartLoad();
     }
 
     private static void OnVisualPropertyChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
@@ -190,7 +251,10 @@ public sealed partial class FastWin2DImage : UserControl
                 brush.Stretch = MapStretch(control.Stretch);
             }
 
-            control.InvalidateMeasure();
+            if (control.ReservedAspectRatio <= 0 && (double.IsNaN(control.Width) || double.IsNaN(control.Height)))
+            {
+                control.InvalidateMeasure();
+            }
         }
         else
         {
@@ -281,8 +345,7 @@ public sealed partial class FastWin2DImage : UserControl
         if (_isLoaded) return;
 
         _isLoaded = true;
-        EnsureCompositionVisual();
-        _loader.GpuCacheInvalidated += OnGpuCacheInvalidated;
+        TrackXamlRoot(XamlRoot);
         _surfaces.Invalidated += OnGpuCacheInvalidated;
         RestartLoad();
     }
@@ -290,33 +353,172 @@ public sealed partial class FastWin2DImage : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
         _isLoaded = false;
-        _loader.GpuCacheInvalidated -= OnGpuCacheInvalidated;
+        _loadScheduled = false;
+        StopResolutionDebounce();
+        TrackXamlRoot(null);
+        TrackViewport(false);
         _surfaces.Invalidated -= OnGpuCacheInvalidated;
         ReleaseImage();
     }
 
-    private void OnEffectiveViewportChanged(FrameworkElement sender, EffectiveViewportChangedEventArgs args)
+    private void TrackXamlRoot(XamlRoot? xamlRoot)
     {
-        if (!PauseWhenOffscreen)
+        if (ReferenceEquals(_trackedXamlRoot, xamlRoot))
         {
-            // ContentDialog / zoom ScrollViewer often reports empty viewport — keep loading.
-            if (!_isInEffectiveViewport)
+            if (xamlRoot is not null)
             {
-                _isInEffectiveViewport = true;
-                RestartLoad();
+                _lastRasterizationScale = xamlRoot.RasterizationScale;
             }
 
             return;
         }
 
+        if (_trackedXamlRoot is not null)
+        {
+            _trackedXamlRoot.Changed -= OnXamlRootChanged;
+            _trackedXamlRoot = null;
+        }
+
+        if (xamlRoot is not null)
+        {
+            _trackedXamlRoot = xamlRoot;
+            _lastRasterizationScale = xamlRoot.RasterizationScale;
+            xamlRoot.Changed += OnXamlRootChanged;
+        }
+    }
+
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
+    {
+        if (!_isLoaded)
+        {
+            return;
+        }
+
+        var scale = sender.RasterizationScale;
+        if (Math.Abs(scale - _lastRasterizationScale) <= 0.001)
+        {
+            return;
+        }
+
+        _lastRasterizationScale = scale;
+        MaybeScheduleResolutionUpgrade();
+    }
+
+    private void MaybeScheduleResolutionUpgrade()
+    {
+        if (!_isLoaded || !_isInEffectiveViewport || string.IsNullOrWhiteSpace(Source) || DecodeWidth <= 0)
+        {
+            return;
+        }
+
+        var currentTier = Math.Max(_activeEffectiveDecodeWidth, _inFlightEffectiveDecodeWidth);
+        if (currentTier <= 0)
+        {
+            return;
+        }
+
+        var candidateWidth = ResolveEffectiveDecodeWidth(DecodeWidth);
+        if (!ImageDecodePolicy.ShouldUpgradeDecodeBucket(currentTier, candidateWidth))
+        {
+            return;
+        }
+
+        if (_resolutionDebounceTimer is null)
+        {
+            var dq = DispatcherQueue;
+            if (dq is null)
+            {
+                RestartLoad(preserveCurrentSurfaceOnUpgrade: true);
+                return;
+            }
+
+            _resolutionDebounceTimer = dq.CreateTimer();
+            _resolutionDebounceTimer.Interval = ResolutionUpgradeDebounce;
+            _resolutionDebounceTimer.IsRepeating = false;
+            _resolutionDebounceTimer.Tick += OnResolutionDebounceTick;
+        }
+
+        _resolutionDebounceTimer.Stop();
+        _resolutionDebounceTimer.Start();
+    }
+
+    private void StopResolutionDebounce()
+    {
+        if (_resolutionDebounceTimer is null)
+        {
+            return;
+        }
+
+        _resolutionDebounceTimer.Stop();
+        _resolutionDebounceTimer.Tick -= OnResolutionDebounceTick;
+        _resolutionDebounceTimer = null;
+    }
+
+    private void OnResolutionDebounceTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (!_isLoaded || !_isInEffectiveViewport)
+        {
+            return;
+        }
+
+        var candidateWidth = ResolveEffectiveDecodeWidth(DecodeWidth);
+        var currentTier = Math.Max(_activeEffectiveDecodeWidth, _inFlightEffectiveDecodeWidth);
+        if (ImageDecodePolicy.ShouldUpgradeDecodeBucket(currentTier, candidateWidth))
+        {
+            RestartLoad(preserveCurrentSurfaceOnUpgrade: true);
+        }
+    }
+
+    private void TrackViewport(bool enabled)
+    {
+        if (_trackingViewport == enabled) return;
+        _trackingViewport = enabled;
+        if (enabled) EffectiveViewportChanged += OnEffectiveViewportChanged;
+        else
+        {
+            EffectiveViewportChanged -= OnEffectiveViewportChanged;
+            _isInEffectiveViewport = true;
+            _isDirectlyVisible = true;
+        }
+    }
+
+    private void OnEffectiveViewportChanged(FrameworkElement sender, EffectiveViewportChangedEventArgs args)
+    {
+        if (!_trackingViewport) return;
         // ListView recycle / scroll-off: keep a small prefetch/hysteresis band around the
         // viewport so scrolling 1px past the edge does not churn CompositionSurfaceBrush & Placeholder.
         var viewport = args.EffectiveViewport;
-        var visible = (viewport.Width > 0 && viewport.Height > 0)
+        var directlyVisible = viewport.Width > 0 && viewport.Height > 0;
+        var visible = directlyVisible
             || (Math.Abs(args.BringIntoViewDistanceY) <= ViewportHysteresisMargin
                 && Math.Abs(args.BringIntoViewDistanceX) <= ViewportHysteresisMargin);
+        var wasDirectlyVisible = _isDirectlyVisible;
+        _isDirectlyVisible = directlyVisible;
+
+        if (directlyVisible != wasDirectlyVisible || _isInEffectiveViewport != visible)
+        {
+            _loader.NotifyScrollActivity();
+        }
+
         if (_isInEffectiveViewport == visible)
         {
+            // Dynamic priority promotion: image scrolled from the 360px prefetch band into the
+            // actual visible screen while its Low-priority decode is still queued.
+            if (visible
+                && directlyVisible
+                && !wasDirectlyVisible
+                && _loadCancellation is not null
+                && _inFlightPriority > WorkPriority.High)
+            {
+                _inFlightPriority = WorkPriority.High;
+                _surfaces.TryPromoteLoad(_inFlightSource, _inFlightEffectiveDecodeWidth, WorkPriority.High);
+                if (!string.IsNullOrWhiteSpace(_inFlightFallbackSource))
+                {
+                    _surfaces.TryPromoteLoad(_inFlightFallbackSource, _inFlightEffectiveDecodeWidth, WorkPriority.High);
+                }
+            }
+
             return;
         }
 
@@ -327,7 +529,7 @@ public sealed partial class FastWin2DImage : UserControl
         }
         else
         {
-            // Drop GPU lease while far offscreen so LRU can dispose the CanvasBitmap.
+            // Drop GPU lease while far offscreen so LRU can dispose the CompositionDrawingSurface.
             ReleaseImage();
             UpdatePlaceholder();
         }
@@ -346,13 +548,30 @@ public sealed partial class FastWin2DImage : UserControl
         else DispatcherQueue.TryEnqueue(Reload);
     }
 
-    private void RestartLoad()
+    private int ResolveEffectiveDecodeWidth(int requestedWidth)
+    {
+        if (requestedWidth <= 0)
+        {
+            return 0;
+        }
+
+        var layoutWidth = _arrangedSize.X > 1f
+            ? _arrangedSize.X
+            : (!double.IsNaN(Width) && Width > 0
+                ? Width
+                : (!double.IsNaN(MaxWidth) && double.IsFinite(MaxWidth) && MaxWidth > 0 ? MaxWidth : 0));
+        var scale = XamlRoot?.RasterizationScale ?? 1.0;
+        return ImageDecodePolicy.ResolveDecodeWidth(requestedWidth, layoutWidth, scale);
+    }
+
+    private void RestartLoad(bool preserveCurrentSurfaceOnUpgrade = false)
     {
         var source = Source;
         var fallbackSource = FallbackSource;
-        var width = DecodeWidth;
+        var requestedWidth = DecodeWidth;
+        TrackViewport(_isLoaded && PauseWhenOffscreen && !string.IsNullOrWhiteSpace(source) && requestedWidth > 0);
 
-        if (!_isLoaded || !_isInEffectiveViewport || string.IsNullOrWhiteSpace(source) || width <= 0)
+        if (!_isLoaded || !_isInEffectiveViewport || string.IsNullOrWhiteSpace(source) || requestedWidth <= 0)
         {
             ReleaseImage();
             if (string.IsNullOrWhiteSpace(source)) SetNaturalSize(0, 0);
@@ -360,138 +579,117 @@ public sealed partial class FastWin2DImage : UserControl
             return;
         }
 
-        // Already displaying this exact GPU bitmap lease — avoid tearing down & re-binding visual surface.
+        var effectiveWidth = ResolveEffectiveDecodeWidth(requestedWidth);
+        var sameIdentity = string.Equals(_activeSource, source, StringComparison.Ordinal)
+            && string.Equals(_activeFallbackSource, fallbackSource, StringComparison.Ordinal);
+
+        // Already displaying this source at an equal or higher decode bucket — avoid churn.
         if (_lease is not null
-            && string.Equals(_activeSource, source, StringComparison.Ordinal)
-            && string.Equals(_activeFallbackSource, fallbackSource, StringComparison.Ordinal)
-            && _activeDecodeWidth == width)
+            && sameIdentity
+            && _activeDecodeWidth == requestedWidth
+            && _activeEffectiveDecodeWidth >= effectiveWidth)
         {
             return;
         }
 
-        // Cancel any obsolete in-flight async request without clearing the currently displayed bitmap yet.
+        // Cancel any obsolete in-flight async request without clearing the currently displayed surface yet.
         CancelInFlightLoad();
-        EnsureCompositionVisual();
 
-        // Fast path: both CanvasBitmap and CompositionDrawingSurface are already cached.
+        // Fast path: CompositionDrawingSurface (exact or higher tier) is already cached.
         // Swap the brush surface synchronously on the UI thread in <0.01ms with zero D2D flush.
-        if (_loader.TryAcquireCached(source, width, out var cached) && cached is not null)
+        if (_surfaces.TryAcquireCached(source, effectiveWidth, out var cached)
+            && cached is not null
+            && cached.TryGetSurface(out var cachedSurface, out var cachedPixels, out var cachedTierWidth)
+            && cachedSurface is not null)
         {
-            if (cached.TryGetBitmap(out var cachedBitmap)
-                && cachedBitmap is not null
-                && _surfaces.TryGetCached(cachedBitmap, out var cachedSurface)
-                && cachedSurface is not null)
-            {
-                ApplySurface(cached, cachedSurface, cachedBitmap.SizeInPixels, source, fallbackSource, width, animate: false);
-                return;
-            }
-
-            // Bitmap is cached but CompositionDrawingSurface is not built yet — blit off-thread.
-            _loadCancellation = new CancellationTokenSource();
-            _ = PrepareSurfaceAndApplyAsync(cached, source, fallbackSource, width, animate: false, _loadCancellation);
+            var resolvedTier = Math.Max(effectiveWidth, cachedTierWidth);
+            ApplySurface(cached, cachedSurface, cachedPixels, source, fallbackSource, requestedWidth, resolvedTier, animate: false);
             return;
         }
 
-        // Cache miss: release previous recycled image and show placeholder while decoding & blitting off-thread.
-        ReleaseImage();
-        SetNaturalSize(0, 0);
-        UpdatePlaceholder();
-        IsLoading = true;
+        cached?.Dispose();
+
+        // In-place DPI/resize bucket upgrade keeps the lower-tier surface visible (no placeholder flash)
+        // until the sharper tier is ready.
+        var keepCurrentSurface = preserveCurrentSurfaceOnUpgrade && _lease is not null && sameIdentity;
+        if (!keepCurrentSurface)
+        {
+            ReleaseImage();
+            SetNaturalSize(0, 0);
+            UpdatePlaceholder();
+        }
+
+        EnsureCompositionVisual();
+        if (_compositor is null)
+        {
+            return;
+        }
+
+        IsLoading = !keepCurrentSurface;
+        var priority = _isDirectlyVisible ? WorkPriority.High : WorkPriority.Low;
+        _inFlightSource = source;
+        _inFlightFallbackSource = fallbackSource;
+        _inFlightEffectiveDecodeWidth = effectiveWidth;
+        _inFlightPriority = priority;
         _loadCancellation = new CancellationTokenSource();
-        _ = LoadAsync(source, fallbackSource, width, _loadCancellation);
-    }
-
-    private async Task PrepareSurfaceAndApplyAsync(
-        DysonFileImageLoader.CanvasBitmapLease lease,
-        string source,
-        string? fallbackSource,
-        int decodeWidth,
-        bool animate,
-        CancellationTokenSource request)
-    {
-        var applied = false;
-        try
-        {
-            if (_compositor is null || !lease.TryGetBitmap(out var bitmap) || bitmap is null)
-            {
-                return;
-            }
-
-            var surface = await _surfaces.GetOrCreateAsync(bitmap, _compositor, request.Token).ConfigureAwait(true);
-            if (!CanApply(request, source, fallbackSource, decodeWidth))
-            {
-                return;
-            }
-
-            applied = true;
-            ApplySurface(lease, surface, bitmap.SizeInPixels, source, fallbackSource, decodeWidth, animate);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            HandleSurfaceError(ex);
-        }
-        finally
-        {
-            if (!applied)
-            {
-                lease.Dispose();
-            }
-
-            if (ReferenceEquals(_loadCancellation, request))
-            {
-                _loadCancellation = null;
-                IsLoading = false;
-            }
-
-            request.Dispose();
-        }
+        _ = LoadAsync(source, fallbackSource, requestedWidth, effectiveWidth, priority, keepCurrentSurface, _loadCancellation);
     }
 
     private async Task LoadAsync(
         string source,
         string? fallbackSource,
-        int decodeWidth,
+        int requestedDecodeWidth,
+        int effectiveDecodeWidth,
+        WorkPriority priority,
+        bool isInPlaceUpgrade,
         CancellationTokenSource request)
     {
-        DysonFileImageLoader.CanvasBitmapLease? lease = null;
+        ImageSurfaceCache.SurfaceLease? lease = null;
         var applied = false;
         try
         {
-            lease = await _loader.LoadImageAsync(source, decodeWidth, request.Token).ConfigureAwait(true);
+            var compositor = _compositor;
+            if (compositor is null)
+            {
+                return;
+            }
+
+            lease = await _surfaces
+                .LoadSurfaceAsync(source, effectiveDecodeWidth, compositor, priority, request.Token)
+                .ConfigureAwait(true);
+
             if (lease is null
                 && !string.IsNullOrWhiteSpace(fallbackSource)
                 && !string.Equals(source, fallbackSource, StringComparison.OrdinalIgnoreCase))
             {
-                if (!_loader.TryAcquireCached(fallbackSource, decodeWidth, out lease) || lease is null)
+                if (!_surfaces.TryAcquireCached(fallbackSource, effectiveDecodeWidth, out lease) || lease is null)
                 {
-                    lease = await _loader
-                        .LoadImageAsync(fallbackSource, decodeWidth, request.Token)
+                    var fallbackPriority = _isDirectlyVisible ? WorkPriority.High : priority;
+                    lease = await _surfaces
+                        .LoadSurfaceAsync(fallbackSource, effectiveDecodeWidth, compositor, fallbackPriority, request.Token)
                         .ConfigureAwait(true);
                 }
             }
 
-            if (lease is null || !CanApply(request, source, fallbackSource, decodeWidth))
-            {
-                return;
-            }
-
-            EnsureCompositionVisual();
-            if (_compositor is null || !lease.TryGetBitmap(out var bitmap) || bitmap is null)
-            {
-                return;
-            }
-
-            var surface = await _surfaces.GetOrCreateAsync(bitmap, _compositor, request.Token).ConfigureAwait(true);
-            if (!CanApply(request, source, fallbackSource, decodeWidth))
+            if (lease is null
+                || !CanApply(request, source, fallbackSource, requestedDecodeWidth)
+                || !lease.TryGetSurface(out var surface, out var pixels, out var tierWidth)
+                || surface is null)
             {
                 return;
             }
 
             applied = true;
-            ApplySurface(lease, surface, bitmap.SizeInPixels, source, fallbackSource, decodeWidth, animate: EnableFadeIn);
+            var resolvedTier = Math.Max(effectiveDecodeWidth, tierWidth);
+            ApplySurface(
+                lease,
+                surface,
+                pixels,
+                source,
+                fallbackSource,
+                requestedDecodeWidth,
+                resolvedTier,
+                animate: EnableFadeIn && !isInPlaceUpgrade);
         }
         catch (OperationCanceledException)
         {
@@ -510,6 +708,10 @@ public sealed partial class FastWin2DImage : UserControl
             if (ReferenceEquals(_loadCancellation, request))
             {
                 _loadCancellation = null;
+                _inFlightSource = null;
+                _inFlightFallbackSource = null;
+                _inFlightEffectiveDecodeWidth = 0;
+                _inFlightPriority = WorkPriority.Low;
                 IsLoading = false;
             }
 
@@ -531,15 +733,16 @@ public sealed partial class FastWin2DImage : UserControl
            && _isInEffectiveViewport;
 
     private void ApplySurface(
-        DysonFileImageLoader.CanvasBitmapLease lease,
+        ImageSurfaceCache.SurfaceLease lease,
         CompositionDrawingSurface surface,
         Windows.Graphics.Imaging.BitmapSize pixels,
         string sourceKey,
         string? fallbackKey,
         int decodeWidth,
+        int effectiveDecodeWidth,
         bool animate)
     {
-        DysonFileImageLoader.CanvasBitmapLease? previousLease = null;
+        ImageSurfaceCache.SurfaceLease? previousLease = null;
         try
         {
             EnsureCompositionVisual();
@@ -561,6 +764,7 @@ public sealed partial class FastWin2DImage : UserControl
             _activeSource = sourceKey;
             _activeFallbackSource = fallbackKey;
             _activeDecodeWidth = decodeWidth;
+            _activeEffectiveDecodeWidth = effectiveDecodeWidth;
             SetNaturalSize(pixels.Width, pixels.Height);
             if (animate && FadeInDuration > TimeSpan.Zero)
             {
@@ -597,12 +801,16 @@ public sealed partial class FastWin2DImage : UserControl
         if (width == _naturalWidth && height == _naturalHeight) return;
         _naturalWidth = width;
         _naturalHeight = height;
-        if (double.IsNaN(Width) || double.IsNaN(Height)) InvalidateMeasure();
+        if (ReservedAspectRatio <= 0 && (double.IsNaN(Width) || double.IsNaN(Height))) InvalidateMeasure();
     }
 
     private void CancelInFlightLoad()
     {
         var cancellation = Interlocked.Exchange(ref _loadCancellation, null);
+        _inFlightSource = null;
+        _inFlightFallbackSource = null;
+        _inFlightEffectiveDecodeWidth = 0;
+        _inFlightPriority = WorkPriority.Low;
         if (cancellation is not null)
         {
             cancellation.Cancel();
@@ -613,6 +821,7 @@ public sealed partial class FastWin2DImage : UserControl
     private void ReleaseImage()
     {
         CancelInFlightLoad();
+        _resolutionDebounceTimer?.Stop();
 
         if (_lease is null) return;
         if (_spriteVisual is not null)
@@ -631,6 +840,7 @@ public sealed partial class FastWin2DImage : UserControl
         _activeSource = null;
         _activeFallbackSource = null;
         _activeDecodeWidth = 0;
+        _activeEffectiveDecodeWidth = 0;
         // Keep the aspect ratio until the source changes. Scrolling a row out of
         // view or switching tabs must not resize it back to its placeholder.
     }
@@ -668,6 +878,18 @@ public sealed partial class FastWin2DImage : UserControl
             var explicitSize = new Size(Width, Height);
             RootGrid.Measure(explicitSize);
             return explicitSize;
+        }
+
+        var ratio = ReservedAspectRatio;
+        if (ratio > 0 && double.IsFinite(ratio))
+        {
+            var width = hasExplicitWidth ? Width : Math.Min(availableSize.Width, MaxWidth);
+            var height = hasExplicitHeight ? Height : Math.Min(availableSize.Height, MaxHeight);
+            width = Math.Min(width, height * ratio);
+            if (!double.IsFinite(width)) width = 200;
+            var reserved = new Size(Math.Max(0, width), Math.Max(0, width / ratio));
+            RootGrid.Measure(reserved);
+            return reserved;
         }
 
         if (_naturalWidth <= 0 || _naturalHeight <= 0)
@@ -781,8 +1003,13 @@ public sealed partial class FastWin2DImage : UserControl
         var newSize = new Vector2((float)finalSize.Width, (float)finalSize.Height);
         if (newSize != _arrangedSize)
         {
+            var grew = newSize.X > _arrangedSize.X + 0.5f;
             _arrangedSize = newSize;
             UpdateVisualClip();
+            if (grew)
+            {
+                MaybeScheduleResolutionUpgrade();
+            }
         }
 
         return finalSize;

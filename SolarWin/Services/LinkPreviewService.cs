@@ -1,8 +1,9 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using System.Text.RegularExpressions;
+using SolarWin.Helpers;
 
 namespace SolarWin.Services;
 
@@ -20,22 +21,6 @@ public sealed class LinkPreviewService
     private const int MaxHtmlBytes = 512 * 1024;
     private const int MaxRedirects = 3;
     private const int MaxCacheEntries = 256;
-
-    private static readonly Regex MetaTagRegex = new(
-        @"<meta\s+[^>]*>",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex AttributeRegex = new(
-        "(?<name>[\\w:-]+)\\s*=\\s*(?:\"(?<double>[^\"]*)\"|'(?<single>[^']*)'|(?<bare>[^\\s>]+))",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex TitleRegex = new(
-        @"<title(?:\s[^>]*)?>(?<value>[\s\S]*?)</title>",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex TagRegex = new(
-        @"<[^>]+>",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex WhitespaceRegex = new(
-        @"\s+",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ConcurrentDictionary<string, Lazy<Task<LinkPreviewData?>>> _cache =
@@ -144,20 +129,27 @@ public sealed class LinkPreviewService
     {
         await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var buffer = new MemoryStream(capacity: 32 * 1024);
-        var chunk = new byte[16 * 1024];
-        while (buffer.Length <= MaxHtmlBytes)
+        var chunk = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        try
         {
-            var remaining = MaxHtmlBytes + 1 - (int)buffer.Length;
-            var read = await stream.ReadAsync(
-                    chunk.AsMemory(0, Math.Min(chunk.Length, remaining)),
-                    cancellationToken)
-                .ConfigureAwait(false);
-            if (read == 0)
+            while (buffer.Length <= MaxHtmlBytes)
             {
-                break;
-            }
+                var remaining = MaxHtmlBytes + 1 - (int)buffer.Length;
+                var read = await stream.ReadAsync(
+                        chunk.AsMemory(0, Math.Min(chunk.Length, remaining)),
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
 
-            buffer.Write(chunk, 0, read);
+                buffer.Write(chunk, 0, read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(chunk);
         }
 
         if (buffer.Length > MaxHtmlBytes)
@@ -187,48 +179,14 @@ public sealed class LinkPreviewService
         string html,
         CancellationToken cancellationToken)
     {
-        var metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (Match tag in MetaTagRegex.Matches(html))
-        {
-            string? key = null;
-            string? value = null;
-            foreach (Match attribute in AttributeRegex.Matches(tag.Value))
-            {
-                var name = attribute.Groups["name"].Value;
-                var attributeValue = attribute.Groups["double"].Success
-                    ? attribute.Groups["double"].Value
-                    : attribute.Groups["single"].Success
-                        ? attribute.Groups["single"].Value
-                        : attribute.Groups["bare"].Value;
-                if (name.Equals("property", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("name", StringComparison.OrdinalIgnoreCase))
-                {
-                    key = attributeValue;
-                }
-                else if (name.Equals("content", StringComparison.OrdinalIgnoreCase))
-                {
-                    value = attributeValue;
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value))
-            {
-                metadata.TryAdd(key, CleanText(value, 500));
-            }
-        }
-
-        var htmlTitle = TitleRegex.Match(html);
-        var title = First(metadata, "og:title", "twitter:title")
-                    ?? (htmlTitle.Success ? CleanText(htmlTitle.Groups["value"].Value, 160) : null)
-                    ?? pageUri.Host;
-        var description = First(metadata, "og:description", "twitter:description", "description")
-                          ?? string.Empty;
-        var siteName = First(metadata, "og:site_name") ?? pageUri.Host;
+        var parsed = HtmlMetadataParser.Parse(html);
+        var title = parsed.Title ?? pageUri.Host;
+        var description = parsed.Description ?? string.Empty;
+        var siteName = parsed.SiteName ?? pageUri.Host;
 
         string? imageUrl = null;
-        var image = First(metadata, "og:image:secure_url", "og:image", "twitter:image");
-        if (!string.IsNullOrWhiteSpace(image)
-            && Uri.TryCreate(pageUri, WebUtility.HtmlDecode(image), out var imageUri)
+        if (!string.IsNullOrWhiteSpace(parsed.ImageUrl)
+            && Uri.TryCreate(pageUri, WebUtility.HtmlDecode(parsed.ImageUrl), out var imageUri)
             && await IsPublicWebUriAsync(imageUri, cancellationToken).ConfigureAwait(false))
         {
             imageUrl = imageUri.AbsoluteUri;
@@ -236,30 +194,10 @@ public sealed class LinkPreviewService
 
         return new LinkPreviewData(
             pageUri.AbsoluteUri,
-            CleanText(siteName, 80),
-            CleanText(title, 160),
-            CleanText(description, 320),
+            HtmlMetadataParser.CleanText(siteName, 80),
+            HtmlMetadataParser.CleanText(title, 160),
+            HtmlMetadataParser.CleanText(description, 320),
             imageUrl);
-    }
-
-    private static string? First(IReadOnlyDictionary<string, string> values, params string[] keys)
-    {
-        foreach (var key in keys)
-        {
-            if (values.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value))
-            {
-                return value;
-            }
-        }
-
-        return null;
-    }
-
-    private static string CleanText(string value, int maxLength)
-    {
-        var decoded = WebUtility.HtmlDecode(TagRegex.Replace(value, " "));
-        var cleaned = WhitespaceRegex.Replace(decoded, " ").Trim();
-        return cleaned.Length <= maxLength ? cleaned : cleaned[..maxLength] + "…";
     }
 
     private static bool IsRedirect(HttpStatusCode statusCode) =>

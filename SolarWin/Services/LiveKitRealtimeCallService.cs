@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
-using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using LiveKit.Proto;
@@ -10,6 +9,7 @@ using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Media;
 using NAudio.Wave;
+using SolarWin.Helpers;
 using SolarWin.Models;
 using Windows.Devices.Enumeration;
 using Windows.Graphics.Imaging;
@@ -62,6 +62,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     private bool _screenEnabled;
     private bool _sidetoneEnabled;
     private byte[] _sidetoneScratch = [];
+    private AudioFrame? _micFrame;
     private bool _disposed;
     private int _micDeviceIndex = -1; // default device
     private int _speakerDeviceIndex = -1;
@@ -72,10 +73,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     private List<MediaDeviceInfo> _cameras = [];
     private List<string> _cameraIds = [];
 
-    public LiveKitRealtimeCallService()
-    {
-        RefreshDeviceLists();
-    }
+    private Task? _deviceRefresh;
 
     public bool IsConnected { get; private set; }
 
@@ -88,6 +86,9 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     public bool IsScreenShareEnabled => _screenEnabled;
 
     public bool IsSidetoneEnabled => _sidetoneEnabled;
+
+    /// <summary>Latest normalized microphone RMS level in [0, 1], computed via SIMD.</summary>
+    public float LocalMicRmsLevel { get; private set; }
 
     public bool IsReconnecting { get; private set; }
 
@@ -152,10 +153,25 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
     public event EventHandler? DevicesChanged;
 
-    public void RefreshDeviceLists()
+    // Called on the UI dispatcher. Share an in-flight scan across panel toggles.
+    public Task RefreshDeviceListsAsync() =>
+        _deviceRefresh is { IsCompleted: false } pending ? pending : _deviceRefresh = ScanDevicesAsync();
+
+    private async Task ScanDevicesAsync()
+    {
+        var audio = await Task.Run(EnumerateAudioDevices).ConfigureAwait(true);
+        if (_disposed) return;
+        _mics = audio.Mics;
+        _speakers = audio.Speakers;
+        DevicesChanged?.Invoke(this, EventArgs.Empty);
+        await LoadCamerasAsync().ConfigureAwait(true);
+    }
+
+    private static (List<MediaDeviceInfo> Mics, List<MediaDeviceInfo> Speakers) EnumerateAudioDevices()
     {
         var mics = new List<MediaDeviceInfo>();
-        for (var i = 0; i < WaveIn.DeviceCount; i++)
+        var micCount = WaveIn.DeviceCount;
+        for (var i = 0; i < micCount; i++)
         {
             try
             {
@@ -169,7 +185,8 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         }
 
         var speakers = new List<MediaDeviceInfo>();
-        for (var i = 0; i < WaveOut.DeviceCount; i++)
+        var speakerCount = WaveOut.DeviceCount;
+        for (var i = 0; i < speakerCount; i++)
         {
             try
             {
@@ -182,10 +199,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             }
         }
 
-        _mics = mics;
-        _speakers = speakers;
-        _ = LoadCamerasAsync();
-        DevicesChanged?.Invoke(this, EventArgs.Empty);
+        return (mics, speakers);
     }
 
     private async Task LoadCamerasAsync()
@@ -193,6 +207,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         try
         {
             var devices = await DeviceInformation.FindAllAsync(DeviceClass.VideoCapture);
+            if (_disposed) return;
             var list = new List<MediaDeviceInfo>();
             var ids = new List<string>();
             var idx = 0;
@@ -620,6 +635,8 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
             _mic.Dispose();
             _mic = null;
+            _micFrame = null;
+            LocalMicRmsLevel = 0f;
         }
 
         StartWaveIn();
@@ -659,7 +676,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                         _sidetoneScratch = new byte[byteCount];
                     }
 
-                    AttenuatePcm16Simd(
+                    PcmAudioSimd.AttenuatePcm16BySixth(
                         e.Buffer.AsSpan(0, byteCount),
                         _sidetoneScratch.AsSpan(0, byteCount));
                     _sidetoneBuffer.AddSamples(_sidetoneScratch, 0, byteCount);
@@ -673,53 +690,39 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
         if (!_micEnabled || _audioSource is null)
         {
+            LocalMicRmsLevel = 0f;
             return;
         }
 
         try
         {
-            var sampleCount = e.BytesRecorded / 2;
-            var samples = new short[sampleCount];
-            Buffer.BlockCopy(e.Buffer, 0, samples, 0, e.BytesRecorded);
+            var byteCount = e.BytesRecorded & ~1;
+            var sampleCount = byteCount / 2;
             var samplesPerChannel = sampleCount / Channels;
             if (samplesPerChannel <= 0)
             {
                 return;
             }
 
-            var frame = new AudioFrame(samples, SampleRate, Channels, samplesPerChannel);
+            // Reuse one AudioFrame backing buffer so 50 Hz mic callbacks allocate zero heap arrays.
+            var frame = _micFrame;
+            if (frame is null
+                || frame.SamplesPerChannel != samplesPerChannel
+                || frame.NumChannels != Channels
+                || frame.SampleRate != SampleRate)
+            {
+                frame = AudioFrame.Create(SampleRate, Channels, samplesPerChannel);
+                _micFrame = frame;
+            }
+
+            var pcmSamples = MemoryMarshal.Cast<byte, short>(e.Buffer.AsSpan(0, byteCount));
+            pcmSamples.CopyTo(frame.DataMutable);
+            LocalMicRmsLevel = PcmAudioSimd.ComputeRmsLevelPcm16(pcmSamples);
             _audioSource.CaptureFrame(frame);
         }
         catch
         {
             // drop frame
-        }
-    }
-
-    private static void AttenuatePcm16Simd(ReadOnlySpan<byte> sourceBytes, Span<byte> destinationBytes)
-    {
-        var source = MemoryMarshal.Cast<byte, short>(sourceBytes);
-        var destination = MemoryMarshal.Cast<byte, short>(destinationBytes);
-        var i = 0;
-        var vecWidth = Vector<short>.Count;
-
-        if (Vector.IsHardwareAccelerated && source.Length >= vecWidth)
-        {
-            // Fixed-point divide by 6: (sample * 5461) >> 15 ≈ sample / 6 (32768 / 6 = 5461.33)
-            var scale = new Vector<int>(5461);
-            for (; i <= source.Length - vecWidth; i += vecWidth)
-            {
-                var samples = new Vector<short>(source.Slice(i, vecWidth));
-                Vector.Widen(samples, out var low, out var high);
-                low = Vector.ShiftRightArithmetic(low * scale, 15);
-                high = Vector.ShiftRightArithmetic(high * scale, 15);
-                Vector.Narrow(low, high).CopyTo(destination.Slice(i, vecWidth));
-            }
-        }
-
-        for (; i < source.Length; i++)
-        {
-            destination[i] = (short)(source[i] / 6);
         }
     }
 
@@ -906,24 +909,34 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                 const string key = "local:camera";
                 var state = _frameStates.GetOrAdd(key, static _ => new TileFrameState());
                 var scratch = state.GetWriteBuffer(needed);
-                bgra.CopyToBuffer(scratch.AsBuffer());
+                bgra.CopyToBuffer(scratch.AsBuffer(0, needed));
                 _videoSource.CaptureFrame(new VideoFrame(w, h, VideoBufferType.Bgra, scratch));
 
-                // Latest-wins: skip the preview update while a previous one is still queued.
+                // Latest-wins: skip preview GPU upload & UI blit while a previous one is still queued.
                 if (Interlocked.CompareExchange(ref state.UiPending, 1, 0) != 0)
                 {
                     return;
                 }
 
-                state.FlipWriteBuffer();
+                // Upload CPU pixels → GPU CanvasBitmap on the camera thread (zero UI-thread pixel upload).
+                if (!state.UploadFrame(_videoCanvasDevice, scratch, needed, w, h))
+                {
+                    Interlocked.Exchange(ref state.UiPending, 0);
+                    return;
+                }
+
                 EnqueueUi(() =>
                 {
                     try
                     {
                         var tile = UpsertTile(key, "我", isLocal: true, screen: false);
-                        PresentGpuFrame(tile, scratch, w, h);
+                        PresentUploadedFrame(tile, state, w, h);
+                        var previousLocal = LocalVideo;
                         LocalVideo = tile.Bitmap;
-                        RaiseVideo();
+                        if (!ReferenceEquals(previousLocal, LocalVideo))
+                        {
+                            RaiseVideo();
+                        }
                     }
                     catch
                     {
@@ -933,7 +946,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                     {
                         Interlocked.Exchange(ref state.UiPending, 0);
                     }
-                });
+                }, () => Interlocked.Exchange(ref state.UiPending, 0));
             }
             finally
             {
@@ -1200,7 +1213,14 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
                         var buf = state.GetWriteBuffer(needed);
                         span[..needed].CopyTo(buf);
-                        state.FlipWriteBuffer();
+
+                        // Upload CPU pixels → GPU texture on the decode thread so the UI thread
+                        // only performs a lightweight GPU-to-GPU blit onto the CanvasImageSource.
+                        if (!state.UploadFrame(_videoCanvasDevice, buf, needed, w, h))
+                        {
+                            Interlocked.Exchange(ref state.UiPending, 0);
+                            continue;
+                        }
 
                         EnqueueUi(() =>
                         {
@@ -1211,9 +1231,10 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                                     tile = UpsertTile(key, displayName, isLocal: false, screen: isScreen);
                                 }
 
-                                PresentGpuFrame(tile, buf, w, h);
+                                PresentUploadedFrame(tile, state, w, h);
                                 if (tile.Bitmap is null) return;
 
+                                var previousFocused = FocusedRemoteVideo;
                                 if (_focusedIdentity is null
                                     || string.Equals(_focusedIdentity, identity, StringComparison.Ordinal))
                                 {
@@ -1222,7 +1243,12 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                                     tile.IsFocused = true;
                                 }
 
-                                RaiseVideo();
+                                // CanvasImageSource redraws in place; only notify bindings when the
+                                // ImageSource reference actually changed (first frame / resize / focus switch).
+                                if (!ReferenceEquals(previousFocused, FocusedRemoteVideo))
+                                {
+                                    RaiseVideo();
+                                }
                             }
                             catch
                             {
@@ -1232,7 +1258,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                             {
                                 Interlocked.Exchange(ref state.UiPending, 0);
                             }
-                        });
+                        }, () => Interlocked.Exchange(ref state.UiPending, 0));
                     }
                     catch
                     {
@@ -1461,7 +1487,11 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
     private void RemoveTile(string key)
     {
-        _frameStates.TryRemove(key, out _);
+        if (_frameStates.TryRemove(key, out var state))
+        {
+            state.Dispose();
+        }
+
         EnqueueUi(() =>
         {
             if (_tilesByKey.Remove(key, out var tile))
@@ -1482,30 +1512,11 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         return screen ? $"remote:{identity}:screen" : $"remote:{identity}";
     }
 
-    private void PresentGpuFrame(CallVideoTile tile, byte[] bgra, int width, int height)
+    private void PresentUploadedFrame(CallVideoTile tile, TileFrameState state, int width, int height)
     {
-        if (width <= 0 || height <= 0 || bgra.Length < width * height * 4)
+        if (width <= 0 || height <= 0)
         {
             return;
-        }
-
-        if (tile.GpuBitmap is null
-            || tile.FrameWidth != width
-            || tile.FrameHeight != height)
-        {
-            tile.GpuBitmap?.Dispose();
-            tile.GpuBitmap = CanvasBitmap.CreateFromBytes(
-                _videoCanvasDevice,
-                bgra,
-                width,
-                height,
-                DirectXPixelFormat.B8G8R8A8UIntNormalized);
-            tile.FrameWidth = width;
-            tile.FrameHeight = height;
-        }
-        else
-        {
-            tile.GpuBitmap.SetPixelBytes(bgra);
         }
 
         // CanvasImageSource (Win2D for WinUI 3) has no deterministic Dispose API — the
@@ -1540,11 +1551,11 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             tile.Bitmap = tile.GpuSurface;
         }
 
-        using var drawing = tile.GpuSurface.CreateDrawingSession(Microsoft.UI.Colors.Black);
-        drawing.DrawImage(
-            tile.GpuBitmap,
-            new Windows.Foundation.Rect(0, 0, tile.SurfaceWidth, tile.SurfaceHeight),
-            new Windows.Foundation.Rect(0, 0, width, height));
+        tile.FrameWidth = width;
+        tile.FrameHeight = height;
+
+        // GPU-to-GPU blit only (CPU→GPU pixel upload already completed on the background thread).
+        state.DrawUploadedToSurface(tile.GpuSurface, tile.SurfaceWidth, tile.SurfaceHeight, width, height);
     }
 
     private async Task TeardownMediaAsync()
@@ -1572,6 +1583,11 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
         _audioSinks.Clear();
         _qualityByIdentity.Clear();
+        foreach (var state in _frameStates.Values)
+        {
+            state.Dispose();
+        }
+
         _frameStates.Clear();
 
         try
@@ -1608,6 +1624,8 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
             _mic.Dispose();
             _mic = null;
+            _micFrame = null;
+            LocalMicRmsLevel = 0f;
         }
 
         if (_room is not null)
@@ -1805,35 +1823,34 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     }
 
     /// <summary>
-    /// Per-tile frame handoff state. The producer (camera callback / remote track loop)
-    /// writes into the current write buffer, flips, then the UI reads that buffer while
-    /// the producer would write the other one. Combined with the UiPending gate, at most
-    /// one UI update is queued per tile and steady-state allocations are zero.
+    /// Per-tile background GPU upload state. The producer writes pixels into one reusable
+    /// scratch buffer and uploads straight to a free-threaded <see cref="CanvasBitmap"/> off
+    /// the UI thread using an exact-length <c>IBuffer</c> slice, so the UI thread only runs a
+    /// fast GPU-to-GPU blit. Combined with <see cref="UiPending"/>, steady-state allocations are zero.
     /// </summary>
-    private sealed class TileFrameState
+    private sealed class TileFrameState : IDisposable
     {
         private const int ShrinkAfterFrames = 120;
 
         public int UiPending;
 
-        private byte[]? _bufferA;
-        private byte[]? _bufferB;
-        private int _writeIndex;
+        private readonly object _bitmapGate = new();
+        private byte[]? _buffer;
         private int _smallFrameCount;
+        private CanvasBitmap? _gpuBitmap;
+        private int _gpuWidth;
+        private int _gpuHeight;
+        private bool _disposed;
 
         public byte[] GetWriteBuffer(int needed)
         {
-            var currentCapacity = Math.Max(_bufferA?.Length ?? 0, _bufferB?.Length ?? 0);
+            var currentCapacity = _buffer?.Length ?? 0;
             if (currentCapacity > (long)needed * 2)
             {
                 _smallFrameCount++;
                 if (_smallFrameCount >= ShrinkAfterFrames)
                 {
-                    // UiPending guarantees the previous presentation completed before a
-                    // new frame reaches this method, so both buffers are safe to replace.
-                    _bufferA = new byte[needed];
-                    _bufferB = new byte[needed];
-                    _writeIndex = 0;
+                    _buffer = new byte[needed];
                     _smallFrameCount = 0;
                 }
             }
@@ -1842,25 +1859,91 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                 _smallFrameCount = 0;
             }
 
-            if (_writeIndex == 0)
+            if (_buffer is null || _buffer.Length < needed)
             {
-                if (_bufferA is null || _bufferA.Length < needed)
-                {
-                    _bufferA = new byte[needed];
-                }
-
-                return _bufferA;
+                _buffer = new byte[needed];
             }
 
-            if (_bufferB is null || _bufferB.Length < needed)
-            {
-                _bufferB = new byte[needed];
-            }
-
-            return _bufferB;
+            return _buffer;
         }
 
-        public void FlipWriteBuffer() => _writeIndex ^= 1;
+        public bool UploadFrame(CanvasDevice device, byte[] bgra, int byteLength, int width, int height)
+        {
+            if (width <= 0 || height <= 0 || byteLength <= 0 || bgra.Length < byteLength)
+            {
+                return false;
+            }
+
+            // Slice exact byte length so oversized reusable buffers after resolution shrink
+            // never fail Win2D's SetPixelBytes / CreateFromBytes buffer-size validation.
+            var slice = bgra.AsBuffer(0, byteLength);
+            lock (_bitmapGate)
+            {
+                if (_disposed)
+                {
+                    return false;
+                }
+
+                if (_gpuBitmap is null || _gpuWidth != width || _gpuHeight != height)
+                {
+                    _gpuBitmap?.Dispose();
+                    _gpuBitmap = CanvasBitmap.CreateFromBytes(
+                        device,
+                        slice,
+                        width,
+                        height,
+                        DirectXPixelFormat.B8G8R8A8UIntNormalized);
+                    _gpuWidth = width;
+                    _gpuHeight = height;
+                }
+                else
+                {
+                    _gpuBitmap.SetPixelBytes(slice);
+                }
+
+                return true;
+            }
+        }
+
+        public void DrawUploadedToSurface(
+            CanvasImageSource surface,
+            int surfaceWidth,
+            int surfaceHeight,
+            int frameWidth,
+            int frameHeight)
+        {
+            lock (_bitmapGate)
+            {
+                if (_disposed || _gpuBitmap is null)
+                {
+                    return;
+                }
+
+                using var drawing = surface.CreateDrawingSession(Microsoft.UI.Colors.Black);
+                drawing.DrawImage(
+                    _gpuBitmap,
+                    new Windows.Foundation.Rect(0, 0, surfaceWidth, surfaceHeight),
+                    new Windows.Foundation.Rect(0, 0, frameWidth, frameHeight));
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_bitmapGate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                _gpuBitmap?.Dispose();
+                _gpuBitmap = null;
+                _gpuWidth = 0;
+                _gpuHeight = 0;
+                _buffer = null;
+            }
+        }
     }
 
     private sealed class RemoteAudioSink : IDisposable
@@ -1936,24 +2019,23 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                         continue;
                     }
 
-                    var shorts = frame.DataArray;
-                    if (shorts is null || shorts.Length == 0)
+                    // Prefer zero-copy native ReadOnlySpan<short> Data over allocating arrays.
+                    var sampleBytes = MemoryMarshal.AsBytes(frame.Data);
+                    if (!sampleBytes.IsEmpty)
                     {
-                        var bytes = frame.DataBytes;
-                        if (bytes.Length > 0)
-                        {
-                            EnsurePcmBuffer(bytes.Length);
-                            bytes.CopyTo(_pcmBuffer);
-                            _buffer.AddSamples(_pcmBuffer, 0, bytes.Length);
-                        }
-
+                        EnsurePcmBuffer(sampleBytes.Length);
+                        sampleBytes.CopyTo(_pcmBuffer);
+                        _buffer.AddSamples(_pcmBuffer, 0, sampleBytes.Length);
                         continue;
                     }
 
-                    var pcmLength = shorts.Length * 2;
-                    EnsurePcmBuffer(pcmLength);
-                    Buffer.BlockCopy(shorts, 0, _pcmBuffer, 0, pcmLength);
-                    _buffer.AddSamples(_pcmBuffer, 0, pcmLength);
+                    var bytes = frame.DataBytes;
+                    if (bytes is { Length: > 0 })
+                    {
+                        EnsurePcmBuffer(bytes.Length);
+                        bytes.CopyTo(_pcmBuffer, 0);
+                        _buffer.AddSamples(_pcmBuffer, 0, bytes.Length);
+                    }
                 }
             }
             catch (OperationCanceledException)

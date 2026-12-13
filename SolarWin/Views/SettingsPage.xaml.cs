@@ -49,9 +49,9 @@ public sealed partial class SettingsPage : Page
         HeaderContainer.Padding = new Thickness(horizontal, compact ? 12 : 16, horizontal, 10);
         var panelPadding = new Thickness(horizontal, 6, horizontal, 36);
         GeneralContent.Padding = panelPadding;
-        NotificationsContent.Padding = panelPadding;
-        AccountDataContent.Padding = panelPadding;
-        AdvancedContent.Padding = panelPadding;
+        if (NotificationsContent is not null) NotificationsContent.Padding = panelPadding;
+        if (AccountDataContent is not null) AccountDataContent.Padding = panelPadding;
+        if (AdvancedContent is not null) AdvancedContent.Padding = panelPadding;
 
         if (compact)
         {
@@ -72,10 +72,25 @@ public sealed partial class SettingsPage : Page
     private void SettingsSelectorBar_OnSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         var tag = sender.SelectedItem?.Tag as string ?? "0";
-        GeneralPanel.Visibility = tag == "0" ? Visibility.Visible : Visibility.Collapsed;
-        NotificationsPanel.Visibility = tag == "1" ? Visibility.Visible : Visibility.Collapsed;
-        AccountDataPanel.Visibility = tag == "2" ? Visibility.Visible : Visibility.Collapsed;
-        AdvancedPanel.Visibility = tag == "3" ? Visibility.Visible : Visibility.Collapsed;
+        var section = tag switch
+        {
+            "1" => nameof(NotificationsPanel),
+            "2" => nameof(AccountDataPanel),
+            "3" => nameof(AdvancedPanel),
+            _ => nameof(GeneralPanel),
+        };
+
+        // FindName realizes deferred x:Load="False" panels on first visit.
+        if (FindName(section) is not ScrollViewer selected)
+        {
+            return;
+        }
+
+        if (GeneralPanel is not null) GeneralPanel.Visibility = ReferenceEquals(GeneralPanel, selected) ? Visibility.Visible : Visibility.Collapsed;
+        if (NotificationsPanel is not null) NotificationsPanel.Visibility = ReferenceEquals(NotificationsPanel, selected) ? Visibility.Visible : Visibility.Collapsed;
+        if (AccountDataPanel is not null) AccountDataPanel.Visibility = ReferenceEquals(AccountDataPanel, selected) ? Visibility.Visible : Visibility.Collapsed;
+        if (AdvancedPanel is not null) AdvancedPanel.Visibility = ReferenceEquals(AdvancedPanel, selected) ? Visibility.Visible : Visibility.Collapsed;
+        UpdateResponsiveLayout(ActualWidth);
     }
 
     private void Back_OnClick(object sender, RoutedEventArgs e)
