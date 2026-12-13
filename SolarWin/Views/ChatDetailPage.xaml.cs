@@ -45,6 +45,7 @@ public sealed partial class ChatDetailPage : Page
         ViewModel = App.Services.GetRequiredService<ChatDetailViewModel>();
         _toast = App.Services.GetRequiredService<IToastService>();
         InitializeComponent();
+        _ = new SolarWin.Controls.ListImagePrefetch(MessageList, ViewModel.Messages, App.Services.GetRequiredService<DysonFileImageLoader>());
         _hideActions.Tick += HideActions_OnTick;
         ViewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
         ViewModel.IncomingMessageScrollRequested += OnIncomingMessageScrollRequested;
@@ -542,7 +543,7 @@ public sealed partial class ChatDetailPage : Page
 
     private void ScrollToBottom_OnClick(object sender, RoutedEventArgs e)
     {
-        _followNewMessages = true;
+        ViewModel.FollowingLatest = _followNewMessages = true;
         ScrollToBottomButton.Visibility = Visibility.Collapsed;
         OnScrollToBottomRequested(this, EventArgs.Empty);
     }
@@ -912,10 +913,10 @@ public sealed partial class ChatDetailPage : Page
             return;
         }
 
-        HideActions();
+        if (_hoveredRow is not null) HideActions();
         var distanceFromBottom =
             _messageScrollViewer.ScrollableHeight - _messageScrollViewer.VerticalOffset;
-        _followNewMessages = distanceFromBottom <= 72 && !ViewModel.HasDetachedNewer;
+        ViewModel.FollowingLatest = _followNewMessages = distanceFromBottom <= 72 && !ViewModel.HasDetachedNewer;
         if (e.IsIntermediate) return;
 
         // Top → load older history.
@@ -968,6 +969,7 @@ public sealed partial class ChatDetailPage : Page
                 return;
             }
 
+            ViewModel.FollowingLatest = _followNewMessages = true;
             MessageList.ScrollIntoView(ViewModel.Messages[^1]);
         });
     }

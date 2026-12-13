@@ -40,6 +40,7 @@ internal static class MessagePrepPipeline
         }
 
         var span = content.AsSpan();
+        if (!span.ContainsAny(':', '`')) return true;
         if (span.Contains("```", StringComparison.Ordinal))
         {
             return false;
@@ -129,6 +130,11 @@ internal static class MessagePrepPipeline
                     ? string.Empty
                     : (message.Attachments is { Count: > 0 } ? string.Empty : $"[{message.Type ?? "消息"}]"))
             : message.Content!;
+
+        // URL schemes and sticker tokens need ':', code fences need a backtick.
+        // Span.ContainsAny uses the runtime's vectorized scan when supported.
+        if (rawContent.Length > 0 && !rawContent.AsSpan().ContainsAny(':', '`'))
+            return new PreparedMessageText(rawContent, true, false, [], null, []);
 
         var stickers = MessageTextScanner.ExtractStickerPlaceholders(rawContent);
         string displayContent;

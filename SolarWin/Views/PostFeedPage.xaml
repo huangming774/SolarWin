@@ -132,6 +132,7 @@
 
         <Grid Grid.Row="1">
             <ListView
+                x:Name="PostList"
                 HorizontalAlignment="Stretch"
                 Background="Transparent"
                 IsItemClickEnabled="True"

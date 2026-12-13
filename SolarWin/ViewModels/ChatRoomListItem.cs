@@ -87,6 +87,9 @@ public partial class ChatRoomListItem : ObservableObject
     [NotifyPropertyChangedFor(nameof(UnreadBadge))]
     public partial int UnreadCount { get; set; }
 
+    internal event Action<int>? UnreadDelta;
+    partial void OnUnreadCountChanged(int oldValue, int newValue) => UnreadDelta?.Invoke(newValue - oldValue);
+
     public bool HasUnread => UnreadCount > 0;
 
     public double UnreadOpacity => HasUnread ? 1.0 : 0.0;

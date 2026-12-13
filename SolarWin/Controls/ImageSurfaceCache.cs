@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.Graphics.DirectX;
@@ -37,8 +36,7 @@ internal sealed class ImageSurfaceCache
     private readonly object _deviceSync = new();
     private readonly LeasedLruCache<string, CachedCompositionSurface> _cache =
         new(MaxSurfaceCacheBytes, StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, SurfaceLoadOp> _inflight =
-        new(StringComparer.OrdinalIgnoreCase);
+    private readonly ImageLoadRegistry _inflight = new();
 
     private Compositor? _compositor;
     private CanvasDevice? _canvasDevice;
@@ -90,30 +88,18 @@ internal sealed class ImageSurfaceCache
         var effectiveKey = FormatKey(scope, key, decodeWidth);
         var workKey = FormatWorkKey(effectiveKey);
         using var scopedCancel = _loader.LinkScopeCancellation(scope, cancellationToken);
-        var op = _inflight.GetOrAdd(effectiveKey, _ => new SurfaceLoadOp());
-        op.AddWaiter();
         try
         {
-            var (task, startedByCaller) = op.GetOrStart(
-                () => RunSurfaceLoadAsync(op, key, effectiveKey, workKey, scope, decodeWidth, compositor, priority));
-            if (!startedByCaller)
-            {
-                _loader.TryPromoteDecode(workKey, priority);
-            }
-
-            var loaded = await task
-                .WaitAsync(scopedCancel.Token)
-                .ConfigureAwait(false);
+            var loaded = await _inflight.RunAsync(workKey, priority,
+                op => _loader.LoadAndUploadAsync(key, scope, decodeWidth, op,
+                    decoded => PublishSurface(decoded, compositor, scope, effectiveKey, decodeWidth, op.Token)),
+                scopedCancel.Token).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return loaded ? AcquireExact(scope, effectiveKey) : null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_loader.IsScopeCurrent(scope))
         {
             return null;
-        }
-        finally
-        {
-            op.ReleaseWaiter();
         }
     }
 
@@ -125,7 +111,7 @@ internal sealed class ImageSurfaceCache
         }
 
         var effectiveKey = FormatKey(scope, key, decodeWidth);
-        return _loader.TryPromoteDecode(FormatWorkKey(effectiveKey), priority);
+        return _inflight.Promote(FormatWorkKey(effectiveKey), priority);
     }
 
     private SurfaceLease? AcquireOrHigherTier(
@@ -162,88 +148,37 @@ internal sealed class ImageSurfaceCache
         return null;
     }
 
-    private async Task<bool> RunSurfaceLoadAsync(
-        SurfaceLoadOp op,
-        string key,
-        string effectiveKey,
-        string workKey,
-        MediaSession.Scope scope,
-        int decodeWidth,
-        Compositor compositor,
-        WorkPriority priority)
+    private bool PublishSurface(DysonFileImageLoader.DecodedSoftwareFrame decoded, Compositor compositor,
+        MediaSession.Scope scope, string effectiveKey, int decodeWidth, CancellationToken token)
     {
+        var (device, generation) = EnsureGraphicsDevice(compositor, decoded.UploadDevice);
+        var surface = CreateSurfaceDirectly(decoded, device);
+        var entry = new CachedCompositionSurface(surface,
+            new BitmapSize { Width = decoded.Width, Height = decoded.Height }, decodeWidth);
         try
         {
-            if (_cache.TryAcquire(effectiveKey, out var existing) && existing is not null)
+            if (token.IsCancellationRequested || !_loader.IsScopeCurrent(scope) ||
+                !_loader.IsDeviceGenerationCurrent(decoded.UploadDevice, decoded.DeviceGeneration))
             {
-                existing.Dispose();
-                return true;
-            }
-
-            using var decoded = await _loader
-                .DecodeSoftwareBitmapAsync(key, scope, decodeWidth, priority, op.Token, workKey)
-                .ConfigureAwait(false);
-            if (decoded is null)
-            {
+                entry.Dispose();
                 return false;
             }
 
-            op.Token.ThrowIfCancellationRequested();
-            if (!_loader.IsScopeCurrent(scope)
-                || !_loader.IsDeviceGenerationCurrent(decoded.UploadDevice, decoded.DeviceGeneration))
+            lock (_deviceSync)
             {
-                return false;
-            }
-
-            var (graphicsDevice, graphicsGen) = EnsureGraphicsDevice(compositor, decoded.UploadDevice);
-            var surface = CreateSurfaceDirectly(decoded, graphicsDevice);
-            var entry = new CachedCompositionSurface(
-                surface,
-                new BitmapSize { Width = decoded.Width, Height = decoded.Height },
-                decodeWidth);
-
-            try
-            {
-                if (Volatile.Read(ref _graphicsGeneration) != graphicsGen
-                    || !_loader.IsScopeCurrent(scope)
-                    || !_loader.IsDeviceGenerationCurrent(decoded.UploadDevice, decoded.DeviceGeneration))
+                if (generation != _graphicsGeneration || token.IsCancellationRequested)
                 {
                     entry.Dispose();
                     return false;
                 }
-
-                var estimatedBytes = Math.Max(1L, (long)decoded.Width * decoded.Height * 4);
-                var cacheLease = _cache.AddOrAcquire(effectiveKey, entry, estimatedBytes);
-                if (cacheLease is null)
-                {
-                    return false;
-                }
-
-                cacheLease.Dispose();
-                return true;
-            }
-            catch
-            {
-                entry.Dispose();
-                throw;
+                using var lease = _cache.AddOrAcquire(effectiveKey, entry, (long)decoded.Width * decoded.Height * 4);
+                return lease is not null;
             }
         }
-        catch (OperationCanceledException)
+        catch
         {
-            return false;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[Win2D] Direct surface load failed: {ex.Message}");
-            return false;
-        }
-        finally
-        {
-            op.MarkCompleted();
-            if (_inflight.TryGetValue(effectiveKey, out var current) && ReferenceEquals(current, op))
-            {
-                _inflight.TryRemove(effectiveKey, out _);
-            }
+            entry.Dispose();
+            throw;
         }
     }
 
@@ -323,13 +258,12 @@ internal sealed class ImageSurfaceCache
 
     private void ClearAndNotify()
     {
-        Interlocked.Increment(ref _graphicsGeneration);
-        foreach (var op in _inflight.Values)
+        _inflight.CancelAll();
+        lock (_deviceSync)
         {
-            op.Cancel();
+            Interlocked.Increment(ref _graphicsGeneration);
+            _cache.Clear();
         }
-
-        _cache.Clear();
         Invalidated?.Invoke(this, EventArgs.Empty);
     }
 
@@ -385,59 +319,5 @@ internal sealed class ImageSurfaceCache
         }
 
         public void Dispose() => Interlocked.Exchange(ref _inner, null)?.Dispose();
-    }
-
-    private sealed class SurfaceLoadOp : IDisposable
-    {
-        private readonly object _gate = new();
-        private readonly CancellationTokenSource _cts = new();
-        private Task<bool>? _task;
-        private int _waiters;
-        private int _completed;
-        private int _disposed;
-
-        public CancellationToken Token => _cts.Token;
-
-        public void AddWaiter() => Interlocked.Increment(ref _waiters);
-
-        public (Task<bool> Task, bool StartedByCaller) GetOrStart(Func<Task<bool>> start)
-        {
-            lock (_gate)
-            {
-                if (_task is not null)
-                {
-                    return (_task, false);
-                }
-
-                _task = start();
-                return (_task, true);
-            }
-        }
-
-        public void ReleaseWaiter()
-        {
-            if (Interlocked.Decrement(ref _waiters) == 0)
-            {
-                if (Volatile.Read(ref _completed) == 0) Cancel();
-                else Dispose();
-            }
-        }
-
-        public void MarkCompleted()
-        {
-            Volatile.Write(ref _completed, 1);
-            if (Volatile.Read(ref _waiters) == 0) Dispose();
-        }
-
-        public void Cancel()
-        {
-            try { _cts.Cancel(); }
-            catch (ObjectDisposedException) { }
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0) _cts.Dispose();
-        }
     }
 }

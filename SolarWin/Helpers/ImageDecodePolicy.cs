@@ -39,6 +39,29 @@ internal static class ImageDecodePolicy
         return SnapToBucket(effective);
     }
 
+    // BGRA8, including portrait screenshots. Limit both allocation size and texture dimensions.
+    internal const int MaxSide = 8192;
+    internal const int MaxPixels = 4 * 1024 * 1024;
+
+    internal static (uint Width, uint Height) Fit(uint width, uint height, int requestedWidth)
+    {
+        if (width == 0 || height == 0) throw new InvalidDataException("Empty image.");
+        var scale = Math.Min(1d, Math.Max(1, requestedWidth) / (double)width);
+        scale = Math.Min(scale, MaxSide / (double)Math.Max(width, height));
+        if (width * (double)height * scale * scale > MaxPixels)
+            scale = Math.Sqrt(MaxPixels / (width * (double)height));
+
+        var w = Math.Clamp((uint)Math.Round(width * scale), 1u, (uint)MaxSide);
+        var h = Math.Clamp((uint)Math.Round(height * scale), 1u, (uint)MaxSide);
+        // Rounding either axis up must not exceed the pixel budget.
+        if ((long)w * h > MaxPixels)
+        {
+            if (w >= h) w = MaxPixels / h;
+            else h = MaxPixels / w;
+        }
+        return (w, h);
+    }
+
     internal static int SnapToBucket(int width)
     {
         for (var i = 0; i < StandardBuckets.Length; i++)

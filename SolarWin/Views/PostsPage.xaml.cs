@@ -33,6 +33,7 @@ public sealed partial class PostsPage : Page
         _toast = App.Services.GetRequiredService<IToastService>();
         _imageLoader = App.Services.GetRequiredService<DysonFileImageLoader>();
         InitializeComponent();
+        _ = new SolarWin.Controls.ListImagePrefetch(PostList, ViewModel.Items, _imageLoader);
         SizeChanged += OnPageSizeChanged;
         Unloaded += OnPageUnloaded;
     }
@@ -166,9 +167,13 @@ public sealed partial class PostsPage : Page
     private void FeedScrollViewer_OnViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
         => UpdateBackToTopVisibility();
 
+    private bool _backToTopVisible;
+
     private void UpdateBackToTopVisibility()
     {
         var show = (_feedScrollViewer?.VerticalOffset ?? 0) > 480;
+        if (show == _backToTopVisible) return;
+        _backToTopVisible = show;
         BackToTopButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -376,13 +381,6 @@ public sealed partial class PostsPage : Page
         {
             ViewModel.RemovePendingAttachmentCommand.Execute(item);
         }
-    }
-
-    private void PostList_OnContainerContentChanging(
-        ListViewBase sender,
-        ContainerContentChangingEventArgs args)
-    {
-        // FastWin2DImage owns viewport enter/leave load & lease release; no ViewModel image window.
     }
 
     private void PostList_OnItemClick(object sender, ItemClickEventArgs e)

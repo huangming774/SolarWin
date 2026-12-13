@@ -61,10 +61,16 @@ public sealed class DysonFileImageLoader : IDisposable
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly MediaSession _mediaSession;
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, Task<BitmapImage?>> _inflight = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, GpuLoadOperation> _gpuInflight = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ImageLoadRegistry _inflight = new();
+    private readonly ImageLoadRegistry _gpuInflight = new();
     private readonly ConcurrentDictionary<string, byte> _maintainedDiskScopes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly BoundedPriorityWorkQueue _diskQueue = new(4, 256, maxLowPriorityConcurrency: 3);
+    private readonly BoundedPriorityWorkQueue _downloadQueue = new(8, 256, maxLowPriorityConcurrency: 5);
+    private readonly BoundedPriorityWorkQueue _writeQueue = new(1, 4);
     private readonly BoundedPriorityWorkQueue _decodeQueue;
+    private readonly BoundedPriorityWorkQueue _uploadQueue = new(2, 32, maxLowPriorityConcurrency: 1);
+    // Bound intermediate software frames, including ones waiting to upload.
+    private readonly SemaphoreSlim _frameSlots = new(5, 5);
     private readonly LeasedLruCache<string, CanvasBitmap> _gpuCache;
     private readonly object _deviceGate = new();
     private readonly object _evictGate = new();
@@ -73,6 +79,11 @@ public sealed class DysonFileImageLoader : IDisposable
     private int _deviceRecoveryInProgress;
     private long _estimatedTotalBytes;
     private int _disposed;
+    private long _lookaheadUntil;
+
+    // The image controls already keep a 360 DIP margin. Only extend it when
+    // recent network reads were slow enough to warrant speculative work.
+    internal bool NeedsScrollLookahead => Environment.TickCount64 < Volatile.Read(ref _lookaheadUntil);
 
     public DysonFileImageLoader(IHttpClientFactory httpClientFactory, MediaSession mediaSession)
     {
@@ -163,11 +174,10 @@ public sealed class DysonFileImageLoader : IDisposable
         using var scopedCancellation = _mediaSession.LinkCancellation(scope, cancellationToken);
         try
         {
-            var task = _inflight.GetOrAdd(
-                effectiveKey,
-                _ => LoadCoreAsync(key, effectiveKey, scope, decodeWidth, scopedCancellation.Token));
-            var result = await task.WaitAsync(scopedCancellation.Token).ConfigureAwait(false);
-            return _mediaSession.IsCurrent(scope) ? result : null;
+            var loaded = await _inflight.RunAsync("legacy:" + effectiveKey, WorkPriority.Normal,
+                op => LoadCoreAsync(key, effectiveKey, scope, decodeWidth, op), scopedCancellation.Token)
+                .ConfigureAwait(false);
+            return loaded && _mediaSession.IsCurrent(scope) && TryGet(effectiveKey, out var image) ? image : null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaSession.IsCurrent(scope))
         {
@@ -236,19 +246,10 @@ public sealed class DysonFileImageLoader : IDisposable
         var effectiveKey = EffectiveKey(scope, key, decodeWidth);
         var workKey = FormatBitmapWorkKey(effectiveKey);
         using var scopedCancellation = _mediaSession.LinkCancellation(scope, cancellationToken);
-        var operation = _gpuInflight.GetOrAdd(effectiveKey, _ => new GpuLoadOperation());
-        operation.AddWaiter();
         try
         {
-            var (task, startedByCaller) = operation.GetOrStart(
-                () => RunGpuLoadAsync(operation, key, effectiveKey, workKey, scope, decodeWidth, priority));
-            if (!startedByCaller)
-            {
-                _decodeQueue.TryPromote(workKey, priority);
-            }
-
-            var loaded = await task
-                .WaitAsync(scopedCancellation.Token)
+            var loaded = await _gpuInflight.RunAsync(workKey, priority,
+                op => LoadGpuCoreAsync(key, effectiveKey, scope, decodeWidth, op), scopedCancellation.Token)
                 .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return loaded ? AcquireCanvasBitmap(scope, effectiveKey) : null;
@@ -256,10 +257,6 @@ public sealed class DysonFileImageLoader : IDisposable
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaSession.IsCurrent(scope))
         {
             return null;
-        }
-        finally
-        {
-            operation.ReleaseWaiter();
         }
     }
 
@@ -310,40 +307,55 @@ public sealed class DysonFileImageLoader : IDisposable
         public void Dispose() => Bitmap.Dispose();
     }
 
-    /// <summary>
-    /// Downloads and decodes an image on the bounded priority queue so <c>ImageSurfaceCache</c>
-    /// can upload directly into a single <c>CompositionDrawingSurface</c> without retaining
-    /// a duplicate long-lived <see cref="CanvasBitmap"/> in VRAM.
-    /// </summary>
-    internal Task<DecodedSoftwareFrame?> DecodeSoftwareBitmapAsync(
-        string key,
-        MediaSession.Scope scope,
-        int decodeWidth,
-        WorkPriority priority,
-        CancellationToken cancellationToken,
-        string? workKey = null)
+    internal async Task<bool> LoadAndUploadAsync(
+        string key, MediaSession.Scope scope, int decodeWidth, ImageLoadRegistry.Operation op,
+        Func<DecodedSoftwareFrame, bool> upload)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        return _decodeQueue.RunAsync(
-            priority,
-            ct => DecodeSoftwareBitmapCoreAsync(key, scope, decodeWidth, ct),
-            cancellationToken,
-            workKey);
-    }
+        var bytes = await GetImageBytesAsync(key, scope, decodeWidth, op).ConfigureAwait(false);
+        if (bytes is not { Length: > 0 }) return false;
 
-    internal bool TryPromoteDecode(string? workKey, WorkPriority priority)
-        => Volatile.Read(ref _disposed) == 0 && _decodeQueue.TryPromote(workKey, priority);
+        // Decode workers never wait for network I/O. Backpressure starts before allocating pixels.
+        var ownsSlot = false;
+        try
+        {
+            using var decoded = await op.RunStageAsync(_decodeQueue, async ct =>
+            {
+                await _frameSlots.WaitAsync(ct).ConfigureAwait(false);
+                ownsSlot = true;
+                return await DecodeSoftwareBitmapCoreAsync(bytes, scope, decodeWidth, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+            bytes = null;
+            if (decoded is null) return false;
+
+            return await op.RunStageAsync(_uploadQueue, ct =>
+            {
+                ct.ThrowIfCancellationRequested();
+                _mediaSession.EnsureCurrent(scope);
+                if (!IsDeviceGenerationCurrent(decoded.UploadDevice, decoded.DeviceGeneration))
+                    return Task.FromResult(false);
+                return Task.FromResult(upload(decoded));
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (ownsSlot) _frameSlots.Release();
+        }
+    }
 
     internal void NotifyScrollActivity(int durationMs = 220)
     {
         if (Volatile.Read(ref _disposed) == 0)
         {
+            _diskQueue.NotifyBurstActivity(durationMs);
+            _downloadQueue.NotifyBurstActivity(durationMs);
             _decodeQueue.NotifyBurstActivity(durationMs);
+            _uploadQueue.NotifyBurstActivity(durationMs);
         }
     }
 
     private async Task<DecodedSoftwareFrame?> DecodeSoftwareBitmapCoreAsync(
-        string key,
+        byte[] bytes,
         MediaSession.Scope scope,
         int decodeWidth,
         CancellationToken cancellationToken)
@@ -351,21 +363,13 @@ public sealed class DysonFileImageLoader : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         _mediaSession.EnsureCurrent(scope);
 
-        var bytes = await GetImageBytesAsync(key, scope, decodeWidth, cancellationToken).ConfigureAwait(false);
-        if (bytes is null || bytes.Length == 0)
-        {
-            return null;
-        }
-
         using var stream = CreateZeroCopyImageStream(bytes);
         var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
         var sourceWidth = decoder.OrientedPixelWidth;
         var sourceHeight = decoder.OrientedPixelHeight;
-        var scale = Math.Min(1d, decodeWidth / (double)Math.Max(1u, sourceWidth));
-        var targetWidth = Math.Max(1u, (uint)Math.Round(sourceWidth * scale));
-        var targetHeight = Math.Max(1u, (uint)Math.Round(sourceHeight * scale));
+        var (targetWidth, targetHeight) = ImageDecodePolicy.Fit(sourceWidth, sourceHeight, decodeWidth);
         var transform = new BitmapTransform
         {
             ScaledWidth = targetWidth,
@@ -432,70 +436,24 @@ public sealed class DysonFileImageLoader : IDisposable
         return null;
     }
 
-    private async Task<bool> RunGpuLoadAsync(
-        GpuLoadOperation operation,
-        string key,
-        string effectiveKey,
-        string workKey,
-        MediaSession.Scope scope,
-        int decodeWidth,
-        WorkPriority priority)
+    private Task<bool> LoadGpuCoreAsync(string key, string effectiveKey, MediaSession.Scope scope,
+        int decodeWidth, ImageLoadRegistry.Operation op)
     {
-        try
+        if (_gpuCache.TryAcquire(effectiveKey, out var existing) && existing is not null)
         {
-            return await _decodeQueue
-                .RunAsync(
-                    priority,
-                    ct => LoadGpuCoreAsync(key, effectiveKey, scope, decodeWidth, ct),
-                    operation.Token,
-                    workKey)
-                .ConfigureAwait(false);
+            existing.Dispose();
+            return Task.FromResult(true);
         }
-        catch (OperationCanceledException)
-        {
-            return false;
-        }
-        catch
-        {
-            return false;
-        }
-        finally
-        {
-            operation.MarkCompleted();
-            if (_gpuInflight.TryGetValue(effectiveKey, out var current)
-                && ReferenceEquals(current, operation))
-            {
-                _gpuInflight.TryRemove(effectiveKey, out _);
-            }
-        }
+        return LoadAndUploadAsync(key, scope, decodeWidth, op,
+            decoded => PublishBitmap(decoded, effectiveKey, scope, op.Token));
     }
 
-    private async Task<bool> LoadGpuCoreAsync(
-        string key,
-        string effectiveKey,
-        MediaSession.Scope scope,
-        int decodeWidth,
-        CancellationToken cancellationToken)
+    private bool PublishBitmap(DecodedSoftwareFrame decoded, string effectiveKey,
+        MediaSession.Scope scope, CancellationToken cancellationToken)
     {
         CanvasBitmap? bitmap = null;
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            _mediaSession.EnsureCurrent(scope);
-
-            if (_gpuCache.TryAcquire(effectiveKey, out var existing) && existing is not null)
-            {
-                existing.Dispose();
-                return true;
-            }
-
-            using var decoded = await DecodeSoftwareBitmapCoreAsync(key, scope, decodeWidth, cancellationToken)
-                .ConfigureAwait(false);
-            if (decoded is null)
-            {
-                return false;
-            }
-
             bitmap = CanvasBitmap.CreateFromSoftwareBitmap(decoded.UploadDevice, decoded.Bitmap);
             cancellationToken.ThrowIfCancellationRequested();
             _mediaSession.EnsureCurrent(scope);
@@ -530,37 +488,49 @@ public sealed class DysonFileImageLoader : IDisposable
     }
 
     private async Task<byte[]?> GetImageBytesAsync(
-        string key,
-        MediaSession.Scope scope,
-        int decodeWidth,
-        CancellationToken cancellationToken)
+        string key, MediaSession.Scope scope, int decodeWidth, ImageLoadRegistry.Operation op)
     {
-        _mediaSession.EnsureCurrent(scope);
-        var cachePath = GetPersistentThumbnailPath(key, scope, decodeWidth);
-        if (cachePath is not null)
+        string? cachePath = null;
+        var local = Path.IsPathRooted(key);
+        var cached = await op.RunStageAsync(_diskQueue, async ct =>
         {
-            var cached = await TryReadPersistentThumbnailAsync(cachePath, cancellationToken).ConfigureAwait(false);
-            if (cached is not null)
-            {
-                _mediaSession.EnsureCurrent(scope);
-                return cached;
-            }
-        }
+            _mediaSession.EnsureCurrent(scope);
+            if (local) return await DownloadBoundedAsync(key, scope, ct).ConfigureAwait(false);
+            cachePath = GetPersistentThumbnailPath(key, scope, decodeWidth);
+            return cachePath is null ? null : await TryReadPersistentThumbnailAsync(cachePath, ct).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+        if (cached is not null || local) return cached;
 
-        var bytes = await DownloadBoundedAsync(key, scope, cancellationToken).ConfigureAwait(false);
+        var bytes = await op.RunStageAsync(_downloadQueue, ct => DownloadBoundedAsync(key, scope, ct))
+            .ConfigureAwait(false);
+        _mediaSession.EnsureCurrent(scope);
         if (cachePath is not null && bytes is { Length: > 0 and <= PersistentThumbnailMaxFileBytes })
-        {
-            await TryWritePersistentThumbnailAsync(cachePath, bytes, scope, cancellationToken).ConfigureAwait(false);
-        }
-
-        _mediaSession.EnsureCurrent(scope);
+            _ = WriteThumbnailInBackgroundAsync(cachePath, bytes, scope);
         return bytes;
+    }
+
+    private async Task WriteThumbnailInBackgroundAsync(string path, byte[] bytes, MediaSession.Scope scope)
+    {
+        // The single writer may drop speculative writes under load. Keep the account fence
+        // even after the last visible row releases its image.
+        try
+        {
+            using var cancel = _mediaSession.LinkCancellation(scope, CancellationToken.None);
+            await _writeQueue.RunAsync(WorkPriority.Low, async ct =>
+            {
+                await TryWritePersistentThumbnailAsync(path, bytes, scope, ct).ConfigureAwait(false);
+                return true;
+            }, cancel.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Thumbnail] {ex.Message}"); }
     }
 
     private async Task<byte[]?> DownloadBoundedAsync(string key, MediaSession.Scope scope, CancellationToken cancellationToken)
     {
-        if (Path.IsPathRooted(key) && File.Exists(key))
+        if (Path.IsPathRooted(key))
         {
+            if (!File.Exists(key)) return null;
             var info = new FileInfo(key);
             if (info.Length <= 0 || info.Length > MaxDownloadBytes)
             {
@@ -586,6 +556,7 @@ public sealed class DysonFileImageLoader : IDisposable
         }
 
         _mediaSession.EnsureCurrent(scope);
+        var started = Environment.TickCount64;
         using var response = await client
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
@@ -594,7 +565,11 @@ public sealed class DysonFileImageLoader : IDisposable
             return null;
         }
 
-        return await ReadBoundedAsync(response.Content, cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadBoundedAsync(response.Content, cancellationToken).ConfigureAwait(false);
+        var now = Environment.TickCount64;
+        if (bytes is { Length: > 0 } && now - started >= 40)
+            Volatile.Write(ref _lookaheadUntil, now + 15_000);
+        return bytes;
     }
 
     private string? GetPersistentThumbnailPath(string key, MediaSession.Scope scope, int decodeWidth)
@@ -758,86 +733,72 @@ public sealed class DysonFileImageLoader : IDisposable
         }
     }
 
-    private async Task<BitmapImage?> LoadCoreAsync(
-        string key,
-        string effectiveKey,
-        MediaSession.Scope scope,
-        int decodeWidth,
-        CancellationToken cancellationToken)
+    private async Task<bool> LoadCoreAsync(
+        string key, string effectiveKey, MediaSession.Scope scope, int decodeWidth, ImageLoadRegistry.Operation op)
     {
-        try
+        var bytes = await GetImageBytesAsync(key, scope, decodeWidth, op).ConfigureAwait(false);
+        if (bytes is not { Length: > 0 }) return false;
+        return await op.RunStageAsync(_decodeQueue, async ct =>
         {
-            return await _decodeQueue.RunAsync(WorkPriority.Normal, async ct =>
+            // BitmapImage also needs a height bound for very tall files and original-size requests.
+            uint targetWidth, targetHeight;
+            using (var header = CreateZeroCopyImageStream(bytes))
             {
-                var bytes = await GetImageBytesAsync(key, scope, decodeWidth, ct).ConfigureAwait(false);
-                if (bytes is null || bytes.Length == 0)
+                var decoder = await BitmapDecoder.CreateAsync(header).AsTask(ct).ConfigureAwait(false);
+                (targetWidth, targetHeight) = ImageDecodePolicy.Fit(decoder.OrientedPixelWidth,
+                    decoder.OrientedPixelHeight, decodeWidth > 0 ? decodeWidth : ImageDecodePolicy.MaxSide);
+            }
+            ct.ThrowIfCancellationRequested();
+            var stream = CreateZeroCopyImageStream(bytes);
+
+            var tcs = new TaskCompletionSource<BitmapImage?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var dispatcher = App.DispatcherQueue;
+            if (dispatcher is null)
+            {
+                stream.Dispose();
+                return false;
+            }
+
+            var queued = dispatcher.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, async () =>
+            {
+                try
                 {
-                    return null;
+                    ct.ThrowIfCancellationRequested();
+                    stream.Seek(0);
+                    var image = new BitmapImage
+                    {
+                        DecodePixelWidth = (int)targetWidth,
+                        DecodePixelHeight = (int)targetHeight
+                    };
+
+                    await image.SetSourceAsync(stream).AsTask(ct);
+                    ct.ThrowIfCancellationRequested();
+                    _mediaSession.EnsureCurrent(scope);
+                    AddToCache(effectiveKey, image);
+                    tcs.TrySetResult(image);
                 }
-
-                var stream = CreateZeroCopyImageStream(bytes);
-
-                var tcs = new TaskCompletionSource<BitmapImage?>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var dispatcher = App.DispatcherQueue;
-                if (dispatcher is null)
+                catch (OperationCanceledException)
+                {
+                    tcs.TrySetCanceled(ct);
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+                finally
                 {
                     stream.Dispose();
-                    return null;
                 }
+            });
 
-                var queued = dispatcher.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, async () =>
-                {
-                    try
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        stream.Seek(0);
-                        var image = new BitmapImage();
-                        if (decodeWidth > 0)
-                        {
-                            image.DecodePixelWidth = decodeWidth;
-                        }
+            if (!queued)
+            {
+                stream.Dispose();
+                return false;
+            }
 
-                        await image.SetSourceAsync(stream).AsTask(ct);
-                        ct.ThrowIfCancellationRequested();
-                        _mediaSession.EnsureCurrent(scope);
-                        AddToCache(effectiveKey, image);
-                        tcs.TrySetResult(image);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        tcs.TrySetCanceled(ct);
-                    }
-                    catch (Exception ex)
-                    {
-                        tcs.TrySetException(ex);
-                    }
-                    finally
-                    {
-                        stream.Dispose();
-                    }
-                });
-
-                if (!queued)
-                {
-                    stream.Dispose();
-                    return null;
-                }
-
-                return await tcs.Task.ConfigureAwait(false);
-            }, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            _inflight.TryRemove(effectiveKey, out _);
-        }
+            return await tcs.Task.ConfigureAwait(false) is not null;
+        }).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1002,14 +963,12 @@ public sealed class DysonFileImageLoader : IDisposable
 
     public void Clear()
     {
-        foreach (var operation in _gpuInflight.Values)
-        {
-            operation.Cancel();
-        }
+        Volatile.Write(ref _lookaheadUntil, 0);
+        _gpuInflight.CancelAll();
+        _inflight.CancelAll();
 
         _gpuCache.Clear();
         _cache.Clear();
-        _inflight.Clear();
         Interlocked.Exchange(ref _estimatedTotalBytes, 0);
         GpuCacheInvalidated?.Invoke(this, EventArgs.Empty);
     }
@@ -1025,13 +984,15 @@ public sealed class DysonFileImageLoader : IDisposable
         {
             _device.DeviceLost -= OnDeviceLost;
         }
-        foreach (var operation in _gpuInflight.Values)
-        {
-            operation.Cancel();
-        }
+        _gpuInflight.CancelAll();
+        _inflight.CancelAll();
 
         _gpuCache.Dispose();
+        _diskQueue.Dispose();
+        _downloadQueue.Dispose();
+        _writeQueue.Dispose();
         _decodeQueue.Dispose();
+        _uploadQueue.Dispose();
     }
 
     private void OnDeviceLost(CanvasDevice sender, object args)
@@ -1198,76 +1159,5 @@ public sealed class DysonFileImageLoader : IDisposable
         }
 
         public void Dispose() => Interlocked.Exchange(ref _lease, null)?.Dispose();
-    }
-
-    private sealed class GpuLoadOperation : IDisposable
-    {
-        private readonly object _gate = new();
-        private readonly CancellationTokenSource _cancellation = new();
-        private Task<bool>? _task;
-        private int _waiters;
-        private int _completed;
-        private int _disposed;
-
-        public CancellationToken Token => _cancellation.Token;
-
-        public void AddWaiter() => Interlocked.Increment(ref _waiters);
-
-        public (Task<bool> Task, bool StartedByCaller) GetOrStart(Func<Task<bool>> start)
-        {
-            lock (_gate)
-            {
-                if (_task is not null)
-                {
-                    return (_task, false);
-                }
-
-                _task = start();
-                return (_task, true);
-            }
-        }
-
-        public void ReleaseWaiter()
-        {
-            if (Interlocked.Decrement(ref _waiters) == 0)
-            {
-                if (Volatile.Read(ref _completed) == 0)
-                {
-                    Cancel();
-                }
-                else
-                {
-                    Dispose();
-                }
-            }
-        }
-
-        public void MarkCompleted()
-        {
-            Volatile.Write(ref _completed, 1);
-            if (Volatile.Read(ref _waiters) == 0)
-            {
-                Dispose();
-            }
-        }
-
-        public void Cancel()
-        {
-            try
-            {
-                _cancellation.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            {
-                _cancellation.Dispose();
-            }
-        }
     }
 }
