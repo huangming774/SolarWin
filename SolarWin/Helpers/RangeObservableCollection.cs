@@ -32,20 +32,13 @@ public sealed class RangeObservableCollection<T> : ObservableCollection<T>
         ArgumentNullException.ThrowIfNull(source);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         token.ThrowIfCancellationRequested();
-        var batchSize = Math.Min(capacity, 8);
-        using var iterator = source.GetEnumerator();
-        var batch = new List<T>(batchSize);
-        while (true)
+        var budget = new UiFrameBudget();
+        foreach (var item in source)
         {
             token.ThrowIfCancellationRequested();
-            batch.Clear();
-            while (batch.Count < batchSize && iterator.MoveNext()) batch.Add(iterator.Current);
-            if (batch.Count == 0) return;
-            var excess = Count + batch.Count - capacity;
-            if (excess > 0) RemoveRange(0, excess);
-            foreach (var item in batch) Add(item);
-            if (batch.Count < batchSize) return;
-            await Task.Yield();
+            while (Count >= capacity) RemoveAt(0);
+            Add(item);
+            await budget.YieldIfNeededAsync(token);
         }
     }
 
@@ -53,6 +46,12 @@ public sealed class RangeObservableCollection<T> : ObservableCollection<T>
     {
         ArgumentNullException.ThrowIfNull(items);
         if ((uint)index > (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+        if (items is IReadOnlyList<T> list && !ReferenceEquals(list, this))
+        {
+            for (var i = 0; i < list.Count; i++) Insert(index++, list[i]);
+            return;
+        }
+
         foreach (var item in items.ToArray()) Insert(index++, item);
     }
 

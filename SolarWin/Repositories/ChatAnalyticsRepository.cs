@@ -153,13 +153,9 @@ public sealed class ChatAnalyticsRepository : IChatAnalyticsRepository
         var sql = $"""
             WITH sender_totals AS (
                 SELECT m.SenderId,
-                       MAX(COALESCE(
-                           NULLIF(json_extract(m.PayloadJson, '$.sender.nick'), ''),
-                           NULLIF(json_extract(m.PayloadJson, '$.sender.username'), ''),
-                           NULLIF(json_extract(m.PayloadJson, '$.sender.account.nick'), ''),
-                           NULLIF(json_extract(m.PayloadJson, '$.sender.account.name'), ''),
-                           '')) AS DisplayName,
-                       COUNT(*) AS MessageCount
+                       COUNT(*) AS MessageCount,
+                       m._rowid_ AS SampleRowKey,
+                       MAX(m.CreatedAt) AS LatestCreatedAt
                 FROM chat_messages AS m
                 WHERE {whereClause}
                   AND EXISTS (
@@ -167,10 +163,18 @@ public sealed class ChatAnalyticsRepository : IChatAnalyticsRepository
                       WHERE room.RoomId = m.RoomId AND room.Type = 1 AND room.DeletedAt IS NULL)
                 GROUP BY m.SenderId
             )
-            SELECT SenderId, DisplayName, MessageCount,
-                   CASE WHEN ROW_NUMBER() OVER (ORDER BY MessageCount DESC, SenderId) > @topN THEN 1 ELSE 0 END
-            FROM sender_totals
-            ORDER BY MessageCount DESC, SenderId;
+            SELECT s.SenderId,
+                   COALESCE(
+                       NULLIF(json_extract(sample.PayloadJson, '$.sender.nick'), ''),
+                       NULLIF(json_extract(sample.PayloadJson, '$.sender.username'), ''),
+                       NULLIF(json_extract(sample.PayloadJson, '$.sender.account.nick'), ''),
+                       NULLIF(json_extract(sample.PayloadJson, '$.sender.account.name'), ''),
+                       '') AS DisplayName,
+                   s.MessageCount,
+                   CASE WHEN ROW_NUMBER() OVER (ORDER BY s.MessageCount DESC, s.SenderId) > @topN THEN 1 ELSE 0 END
+            FROM sender_totals AS s
+            LEFT JOIN chat_messages AS sample ON sample._rowid_ = s.SampleRowKey
+            ORDER BY s.MessageCount DESC, s.SenderId;
             """;
 
         return await ExecuteAsync(async connection =>
@@ -251,12 +255,19 @@ public sealed class ChatAnalyticsRepository : IChatAnalyticsRepository
             Value = maximumMessageCount,
         });
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var rowIndex = 0;
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            _connections.EnsureCurrentConnection(connection);
+            if ((rowIndex++ & 1023) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                _connections.EnsureCurrentConnection(connection);
+            }
+
             yield return reader.GetString(0);
         }
+
+        _connections.EnsureCurrentConnection(connection);
     }
 
     internal static string BuildWhereClause(AnalyticsFilter filter)

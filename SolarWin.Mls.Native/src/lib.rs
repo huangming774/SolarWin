@@ -103,6 +103,12 @@ struct ProcessMessageRequest {
     message: String,
 }
 
+#[derive(Deserialize)]
+struct ProcessMessagesBatchRequest {
+    group_id: String,
+    messages: Vec<String>,
+}
+
 fn b64(bytes: impl AsRef<[u8]>) -> String {
     BASE64.encode(bytes.as_ref())
 }
@@ -211,6 +217,19 @@ fn operation(engine: &MlsEngine, name: &str, request: &str) -> Result<Value, Str
             ))?;
             Ok(json!({ "group_info": b64(bytes) }))
         }
+        "export_group_snapshot" => {
+            let req: SignerGroupRequest = parse(request)?;
+            let snapshot = block_on(engine.export_group_snapshot(
+                unb64(&req.group_id, "group_id")?,
+                unb64(&req.signer, "signer")?,
+            ))?;
+            Ok(json!({
+                "active": snapshot.active,
+                "epoch": snapshot.epoch,
+                "group_info": snapshot.group_info.map(b64),
+                "ratchet_tree": snapshot.ratchet_tree.map(b64),
+            }))
+        }
         "add_members" | "add_members_with_outbox" => {
             let req: AddMembersRequest = parse(request)?;
             let packages = req
@@ -269,13 +288,16 @@ fn operation(engine: &MlsEngine, name: &str, request: &str) -> Result<Value, Str
         }
         "create_message" => {
             let req: CreateMessageRequest = parse(request)?;
-            let result = block_on(engine.create_message(
+            let result = block_on(engine.create_message_with_epoch(
                 unb64(&req.group_id, "group_id")?,
                 unb64(&req.signer, "signer")?,
                 unb64(&req.message, "message")?,
                 req.aad.as_deref().map(|x| unb64(x, "aad")).transpose()?,
             ))?;
-            Ok(json!({ "ciphertext": b64(result.ciphertext) }))
+            Ok(json!({
+                "ciphertext": b64(result.ciphertext),
+                "epoch": result.epoch,
+            }))
         }
         "process_message" => {
             let req: ProcessMessageRequest = parse(request)?;
@@ -295,6 +317,42 @@ fn operation(engine: &MlsEngine, name: &str, request: &str) -> Result<Value, Str
                 "application_message": result.application_message.map(b64),
                 "has_staged_commit": result.has_staged_commit,
                 "has_proposal": result.has_proposal,
+            }))
+        }
+        "process_messages_batch" => {
+            let req: ProcessMessagesBatchRequest = parse(request)?;
+            let group_id = unb64(&req.group_id, "group_id")?;
+            let messages = req
+                .messages
+                .iter()
+                .map(|m| unb64(m, "messages"))
+                .collect::<Result<Vec<_>, _>>()?;
+            let batch = block_on(engine.process_messages_batch(group_id, messages))?;
+            let items: Vec<Value> = batch
+                .items
+                .into_iter()
+                .map(|item| {
+                    let kind = item.message_type.map(|t| match t {
+                        ProcessedMessageType::Application => "application",
+                        ProcessedMessageType::Proposal => "proposal",
+                        ProcessedMessageType::StagedCommit => "commit",
+                    });
+                    json!({
+                        "ok": item.ok,
+                        "message_type": kind,
+                        "sender_index": item.sender_index,
+                        "epoch": item.epoch,
+                        "application_message": item.application_message.map(b64),
+                        "has_staged_commit": item.has_staged_commit,
+                        "has_proposal": item.has_proposal,
+                        "error": item.error,
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "active": batch.active,
+                "local_epoch": batch.local_epoch,
+                "items": items,
             }))
         }
         "delete_group" => {

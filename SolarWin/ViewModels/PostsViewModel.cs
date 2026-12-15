@@ -35,26 +35,48 @@ public partial class PostsViewModel : ObservableObject
     private bool _publisherResolved;
     private bool _allowFeedModeReload;
     private bool _postStickerPacksLoaded;
-    private readonly NavigationRefresh _emptyFeedRefresh = new(TimeSpan.FromSeconds(30));
-    internal bool NeedsInitialLoad => Items.Count == 0 && !IsBusy && _emptyFeedRefresh.IsDue;
+    private readonly AuthSessionGate _session;
+    private Guid? _accountId;
+    private long _sessionVersion;
+    private readonly Dictionary<int, PostFeedWindow> _tabs = [];
+    private PostFeedWindow _window = new();
+    private string? _cachedQuery;
+    private PostFeedWindow? _searchWindow;
+    internal Func<PostFeedAnchor>? CaptureViewport { get; set; }
+    internal Action<PostFeedAnchor>? RestoreViewport { get; set; }
+    internal PostFeedAnchor Anchor { get => _window.Anchor; set => _window.Anchor = value; }
+    internal bool NeedsInitialLoad => !IsBusy && !IsLoadingMore && !_window.IsFresh
+        && (_window.LoadedAt == 0 || Anchor.Offset < 1 && _window.Offset <= PageSize);
 
     public PostsViewModel(
         ISolarApiClient api,
         IToastService toast,
         DysonFileImageLoader imageLoader,
-        IAuthService auth)
+        IAuthService auth,
+        AuthSessionGate session)
     {
         _api = api;
         _toast = toast;
         _imageLoader = imageLoader;
         _auth = auth;
+        _session = session;
+        _accountId = auth.CurrentAccount?.Id;
+        _sessionVersion = session.Version;
+        _tabs[0] = _window;
         _auth.AuthenticationStateChanged += (_, _) =>
         {
-            if (_auth.IsAuthenticated) return;
+            var account = _auth.CurrentAccount?.Id;
+            if (_auth.IsAuthenticated && _accountId == account && _sessionVersion == _session.Version) return;
+            _accountId = account;
+            _sessionVersion = _session.Version;
             ++_accountVersion;
             ++_loadGeneration;
             CancelActiveLoad();
-            _emptyFeedRefresh.Invalidate();
+            _tabs.Clear();
+            _tabs[FeedModeIndex] = _window = new();
+            _cachedQuery = null;
+            _searchWindow = null;
+            _usingTimeline = FeedModeIndex == 0;
             Items.Clear();
             PendingAttachments.Clear();
             PostStickerItems.Clear();
@@ -412,13 +434,13 @@ public partial class PostsViewModel : ObservableObject
             ActiveSearchQuery = string.Empty;
         }
 
-        _ = LoadCoreAsync(clearExisting: true);
+        _ = LoadCoreAsync(switchFeed: true);
     }
 
     [RelayCommand]
-    private Task LoadAsync() => LoadCoreAsync(clearExisting: false);
+    private Task LoadAsync() => LoadCoreAsync(switchFeed: false);
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private Task SearchAsync()
     {
         var trimmed = SearchQuery?.Trim() ?? string.Empty;
@@ -428,7 +450,7 @@ public partial class PostsViewModel : ObservableObject
         }
 
         ActiveSearchQuery = trimmed;
-        return LoadCoreAsync(clearExisting: true);
+        return LoadCoreAsync(switchFeed: true);
     }
 
     [RelayCommand]
@@ -441,39 +463,72 @@ public partial class PostsViewModel : ObservableObject
 
         SearchQuery = string.Empty;
         ActiveSearchQuery = string.Empty;
-        return LoadCoreAsync(clearExisting: true);
+        return LoadCoreAsync(switchFeed: true);
     }
 
-    private async Task LoadCoreAsync(bool clearExisting)
+    private PostFeedWindow ResolveWindow()
+    {
+        // Keep only the latest keyword, plus the three fixed tabs.
+        if (HasActiveSearch)
+        {
+            if (_cachedQuery != ActiveSearchQuery || _searchWindow is null)
+            {
+                _cachedQuery = ActiveSearchQuery;
+                _searchWindow = new();
+            }
+            return _searchWindow;
+        }
+        if (!_tabs.TryGetValue(FeedModeIndex, out var tab))
+            _tabs[FeedModeIndex] = tab = new() { Timeline = FeedModeIndex == 0 };
+        return tab;
+    }
+
+    private void CommitPage(FeedPage page, bool initial)
+    {
+        _window.Rows = Items.ToArray();
+        _window.Offset = _offset = page.Next;
+        _window.HasMore = HasMore = page.More;
+        _window.Timeline = _usingTimeline = page.Timeline;
+        if (initial) _window.LoadedAt = Environment.TickCount64;
+        StatusText = FormatStatusText();
+    }
+
+    private async Task LoadCoreAsync(bool switchFeed)
     {
         var accountVersion = _accountVersion;
         var generation = ++_loadGeneration;
-        var cts = ResetActiveLoadCts();
-        var ct = cts.Token;
-
+        var ct = ResetActiveLoadCts().Token;
+        _allowFeedModeReload = true;
         try
         {
-            IsBusy = true;
-            IsLoadingMore = false;
+            ct.ThrowIfCancellationRequested();
             ErrorMessage = null;
-            if (clearExisting)
+            if (switchFeed)
             {
-                _emptyFeedRefresh.Invalidate();
-                Items.Clear();
-                StatusText = string.Empty;
+                if (CaptureViewport is not null) Anchor = CaptureViewport();
+                if (!IsLoadingMore && !IsBusy) _window.Rows = Items.ToArray();
+                _window = ResolveWindow();
+                // Bind a different list only on a real change of feed.
+                Items.ReplaceAll(_window.Rows);
+                _offset = _window.Offset;
+                _usingTimeline = _window.Timeline;
+                HasMore = _window.HasMore;
+                StatusText = FormatStatusText();
+                RestoreViewport?.Invoke(Anchor);
+                IsBusy = IsLoadingMore = false;
+                if (!NeedsInitialLoad) return;
             }
 
-            _offset = 0;
+            IsBusy = true;
+            IsLoadingMore = false;
             NotifyFeedUiState();
-
-            var loaded = new List<SnPost>();
-            var list = await ForAccountAsync(FetchPageAsync(reset: true, ct), accountVersion).ConfigureAwait(true);
+            var page = await ForAccountAsync(FetchPageAsync(reset: true, ct), accountVersion);
             ct.ThrowIfCancellationRequested();
             if (generation != _loadGeneration) return;
-            loaded.AddRange(list);
+            var loaded = page.Rows;
 
             if (CountTopLevelPosts(loaded) == 0
-                && PostPresentationRules.ShouldFallbackToPublicWhenEmpty(FeedModeIndex, ActiveSearchQuery))
+                && page.Timeline && PostPresentationRules.ShouldFallbackToPublicWhenEmpty(FeedModeIndex, ActiveSearchQuery))
             {
                 // Last resort for empty home timeline: try public feed then featured.
                 try
@@ -481,10 +536,8 @@ public partial class PostsViewModel : ObservableObject
                     var publicList = await ForAccountAsync(_api.GetPostsAsync(0, PageSize, ct), accountVersion).ConfigureAwait(true);
                     ct.ThrowIfCancellationRequested();
                     if (generation != _loadGeneration) return;
-                    loaded.AddRange(publicList);
-                    _usingTimeline = false;
-                    _offset = publicList.Count;
-                    HasMore = publicList.Count >= PageSize;
+                    page = new FeedPage(publicList, publicList.Count, publicList.Count >= PageSize, false);
+                    loaded = page.Rows;
                 }
                 catch (SolarApiException) when (accountVersion == _accountVersion && !ct.IsCancellationRequested)
                 {
@@ -498,10 +551,8 @@ public partial class PostsViewModel : ObservableObject
                         var featured = await ForAccountAsync(_api.GetFeaturedPostsAsync(ct), accountVersion).ConfigureAwait(true);
                         ct.ThrowIfCancellationRequested();
                         if (generation != _loadGeneration) return;
-                        loaded.AddRange(featured);
-                        _usingTimeline = false;
-                        _offset = featured.Count;
-                        HasMore = false;
+                        page = new FeedPage(featured, featured.Count, false, false);
+                        loaded = page.Rows;
                     }
                     catch (SolarApiException) when (accountVersion == _accountVersion && !ct.IsCancellationRequested)
                     {
@@ -525,10 +576,12 @@ public partial class PostsViewModel : ObservableObject
             ct.ThrowIfCancellationRequested();
             if (generation != _loadGeneration) return;
 
-            Items.ReplaceAll(MaterializeFeedItems(prepared));
-            if (Items.Count == 0) _emptyFeedRefresh.MarkLoaded();
-            StatusText = FormatStatusText();
+            await PostFeedWindow.RefreshAsync(Items, prepared, ct);
+            ct.ThrowIfCancellationRequested();
+            if (generation != _loadGeneration) return;
+            CommitPage(page, initial: true);
         }
+        catch (Exception) when (ct.IsCancellationRequested || generation != _loadGeneration) { }
         catch (OperationCanceledException)
         {
             // Superseded by a newer tab switch / search / refresh or account change.
@@ -578,14 +631,14 @@ public partial class PostsViewModel : ObservableObject
         try
         {
             IsLoadingMore = true;
-            var list = await ForAccountAsync(FetchPageAsync(reset: false, ct), accountVersion).ConfigureAwait(true);
+            var page = await ForAccountAsync(FetchPageAsync(reset: false, ct), accountVersion).ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
             if (generation != _loadGeneration) return;
 
             var existingIds = SnapshotExistingIds();
             var prepared = await ForAccountAsync(
                 PostPrepPipeline.PrepareFeedBatchAsync(
-                    list,
+                    page.Rows,
                     existingIds: existingIds,
                     maxCount: MaxFeedItems,
                     topLevelOnly: true,
@@ -598,9 +651,11 @@ public partial class PostsViewModel : ObservableObject
             if (generation != _loadGeneration) return;
 
             await Items.AppendWindowAsync(MaterializeFeedItems(prepared), MaxFeedItems, ct);
+            ct.ThrowIfCancellationRequested();
             if (generation != _loadGeneration) return;
-            StatusText = FormatStatusText();
+            CommitPage(page, initial: false);
         }
+        catch (Exception) when (ct.IsCancellationRequested || generation != _loadGeneration) { }
         catch (OperationCanceledException)
         {
         }
@@ -748,7 +803,7 @@ public partial class PostsViewModel : ObservableObject
     private CancellationTokenSource ResetActiveLoadCts()
     {
         CancelActiveLoad();
-        var next = new CancellationTokenSource();
+        var next = _session.LinkCancellation(_sessionVersion, CancellationToken.None);
         _loadCts = next;
         return next;
     }
@@ -1119,88 +1174,35 @@ public partial class PostsViewModel : ObservableObject
         }
     }
 
-    private async Task<List<SnPost>> FetchPageAsync(bool reset, CancellationToken cancellationToken)
-    {
-        var accountVersion = _accountVersion;
-        if (reset)
-        {
-            _offset = 0;
-        }
+    private readonly record struct FeedPage(List<SnPost> Rows, int Next, bool More, bool Timeline);
 
-        // Active keyword search across Sphere posts.
+    // Keep pagination local to the request. A superseded response or failed prep
+    // cannot advance the next query's cursor or skip rows on retry.
+    private async Task<FeedPage> FetchPageAsync(bool reset, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var offset = reset ? 0 : _offset;
+        List<SnPost> list;
         if (HasActiveSearch)
+            list = await _api.GetPostsAsync(offset, PageSize, cancellationToken, query: ActiveSearchQuery);
+        else if (FeedModeIndex == 2)
+            list = await _api.GetBookmarkedPostsAsync(offset, PageSize, cancellationToken);
+        else if (FeedModeIndex == 1 || !reset && !_usingTimeline)
+            list = await _api.GetPostsAsync(offset, PageSize, cancellationToken);
+        else
         {
-            _usingTimeline = false;
-            var searchResults = await ForAccountAsync(
-                _api.GetPostsAsync(_offset, PageSize, cancellationToken, query: ActiveSearchQuery),
-                accountVersion).ConfigureAwait(true);
-            _offset += searchResults.Count;
-            HasMore = searchResults.Count >= PageSize;
-            return searchResults;
-        }
-
-        // Mode 2: bookmarked posts.
-        if (FeedModeIndex == 2)
-        {
-            _usingTimeline = false;
-            var bookmarks = await ForAccountAsync(
-                _api.GetBookmarkedPostsAsync(_offset, PageSize, cancellationToken),
-                accountVersion).ConfigureAwait(true);
-            _offset += bookmarks.Count;
-            HasMore = bookmarks.Count >= PageSize;
-            return bookmarks;
-        }
-
-        // Mode 1: public posts only.
-        if (FeedModeIndex == 1)
-        {
-            _usingTimeline = false;
-            var publicList = await ForAccountAsync(
-                _api.GetPostsAsync(_offset, PageSize, cancellationToken),
-                accountVersion).ConfigureAwait(true);
-            _offset += publicList.Count;
-            HasMore = publicList.Count >= PageSize;
-            return publicList;
-        }
-
-        // Mode 0: home feed — GetHomeTimelineAsync tries timeline/home → timeline events → public posts.
-        try
-        {
-            var list = await ForAccountAsync(
-                _api.GetHomeTimelineAsync(_offset, PageSize, cancellationToken),
-                accountVersion).ConfigureAwait(true);
-            _usingTimeline = true;
-            _offset += list.Count;
-            // If we got a full page, assume more; timeline event feed may not paginate cleanly.
-            HasMore = list.Count >= Math.Min(PageSize, 20);
-            if (list.Count == 0 && reset)
+            try
             {
-                return await ForAccountAsync(LoadPublicFallbackAsync(cancellationToken), accountVersion).ConfigureAwait(true);
+                list = await _api.GetHomeTimelineAsync(offset, PageSize, cancellationToken);
+                return new(list, offset + list.Count, list.Count >= Math.Min(PageSize, 20), true);
             }
-
-            return list;
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) when (reset && !cancellationToken.IsCancellationRequested)
+            {
+                list = await _api.GetPostsAsync(0, PageSize, cancellationToken);
+            }
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception) when (reset && accountVersion == _accountVersion)
-        {
-            return await ForAccountAsync(LoadPublicFallbackAsync(cancellationToken), accountVersion).ConfigureAwait(true);
-        }
-    }
-
-    private async Task<List<SnPost>> LoadPublicFallbackAsync(CancellationToken cancellationToken)
-    {
-        var accountVersion = _accountVersion;
-        _usingTimeline = false;
-        _offset = 0;
-        var publicList = await ForAccountAsync(
-            _api.GetPostsAsync(0, PageSize, cancellationToken),
-            accountVersion).ConfigureAwait(true);
-        _offset = publicList.Count;
-        HasMore = publicList.Count >= PageSize;
-        return publicList;
+        return new(list, offset + list.Count, list.Count >= PageSize, false);
     }
 
     /// <summary>
@@ -1250,6 +1252,8 @@ public sealed class PendingPostAttachment
 
     public bool IsSticker { get; init; }
 
+    public bool HasImagePreview => !IsVideo;
+
     public Visibility ImageVisibility => IsVideo ? Visibility.Collapsed : Visibility.Visible;
 
     public Visibility VideoVisibility => IsVideo ? Visibility.Visible : Visibility.Collapsed;
@@ -1257,5 +1261,5 @@ public sealed class PendingPostAttachment
     public Stretch PreviewStretch => IsSticker ? Stretch.Uniform : Stretch.UniformToFill;
 
     /// <summary>FastWin2DImage resolves this id and releases its GPU lease offscreen.</summary>
-    public string PreviewSource => FileId;
+    public string? PreviewSource => IsVideo ? null : FileId;
 }

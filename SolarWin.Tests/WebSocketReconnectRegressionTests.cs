@@ -48,4 +48,43 @@ public sealed class WebSocketReconnectRegressionTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => connect);
         Assert.Equal(ChatWsConnectionState.Disconnected, ws.State);
     }
+
+    [Fact]
+    public async Task ReconnectLoopExitsWithoutIdlePollingOnceConnected()
+    {
+        var attempts = 0;
+        var delayCalls = 0;
+        var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unexpectedSecondDelay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var ws = new ChatWebSocketService(new AuthRefreshRegressionTests.Tokens(),
+            (_, _, _) =>
+            {
+                if (Interlocked.Increment(ref attempts) == 1)
+                {
+                    throw new WebSocketException("transient disconnect");
+                }
+
+                reconnected.TrySetResult();
+                return Task.CompletedTask;
+            },
+            (delay, _) =>
+            {
+                if (Interlocked.Increment(ref delayCalls) > 1)
+                {
+                    unexpectedSecondDelay.TrySetResult();
+                }
+
+                return Task.CompletedTask;
+            });
+
+        await Assert.ThrowsAsync<WebSocketException>(() => ws.ConnectAsync());
+        await reconnected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(120);
+
+        Assert.Equal(ChatWsConnectionState.Connected, ws.State);
+        Assert.Equal(2, attempts);
+        Assert.Equal(1, delayCalls);
+        Assert.False(unexpectedSecondDelay.Task.IsCompleted);
+    }
 }

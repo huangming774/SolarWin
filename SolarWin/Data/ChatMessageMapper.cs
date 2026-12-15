@@ -39,6 +39,15 @@ public static class ChatMessageMapper
         Guid roomId,
         ChatMessageSource? source = null,
         DateTimeOffset? syncedAt = null)
+        => UpdateEntity(entity, dto, roomId, source, syncedAt, preSerializedPayload: null);
+
+    internal static void UpdateEntity(
+        ChatMessageEntity entity,
+        SnChatMessage dto,
+        Guid roomId,
+        ChatMessageSource? source,
+        DateTimeOffset? syncedAt,
+        string? preSerializedPayload)
     {
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(dto);
@@ -58,7 +67,51 @@ public static class ChatMessageMapper
             entity.SyncedAt = DateTimeOffset.UtcNow;
         }
 
-        ApplyDtoToEntity(entity, dto, effectiveRoomId, replaceBlobs: true);
+        ApplyDtoToEntity(entity, dto, effectiveRoomId, replaceBlobs: true, preSerializedPayload);
+    }
+
+    internal static bool IsPersistedStateUnchanged(
+        ChatMessageEntity entity,
+        SnChatMessage dto,
+        Guid roomId,
+        out string payloadJson)
+    {
+        payloadJson = SerializePayloadWithoutBlobs(dto);
+        if (!string.Equals(entity.PayloadJson, payloadJson, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var normalizedClientId = string.IsNullOrWhiteSpace(dto.ClientMessageId)
+            ? null
+            : dto.ClientMessageId;
+        var crypto = dto.GetEncryptionMeta();
+        var scheme = crypto?.Scheme ?? dto.EncryptionScheme;
+        var epoch = crypto?.Epoch ?? dto.EncryptionEpoch;
+        var ciphertext = crypto?.Ciphertext ?? dto.Ciphertext;
+        var header = crypto?.Header ?? dto.EncryptionHeader;
+        var signature = crypto?.Signature ?? dto.EncryptionSignature;
+
+        return entity.MessageId == dto.Id
+            && entity.RoomId == roomId
+            && entity.RoomSequence == dto.RoomSequence
+            && entity.CreatedAt == dto.CreatedAt
+            && entity.UpdatedAt == dto.UpdatedAt
+            && entity.DeletedAt == dto.DeletedAt
+            && string.Equals(entity.Type, dto.Type, StringComparison.Ordinal)
+            && string.Equals(entity.Content, dto.Content, StringComparison.Ordinal)
+            && entity.SenderId == dto.SenderId
+            && string.Equals(entity.ClientMessageId, normalizedClientId, StringComparison.Ordinal)
+            && entity.IsEncrypted == dto.IsEncrypted
+            && entity.RepliedMessageId == dto.RepliedMessageId
+            && entity.ForwardedMessageId == dto.ForwardedMessageId
+            && string.Equals(entity.EncryptionScheme, scheme, StringComparison.Ordinal)
+            && entity.EncryptionEpoch == epoch
+            && string.Equals(entity.EncryptionMessageType, dto.EncryptionMessageType, StringComparison.Ordinal)
+            && string.Equals(entity.Nonce, dto.Nonce, StringComparison.Ordinal)
+            && BytesEqual(entity.Ciphertext, ciphertext)
+            && BytesEqual(entity.EncryptionHeader, header)
+            && BytesEqual(entity.EncryptionSignature, signature);
     }
 
     public static SnChatMessage ToDto(ChatMessageEntity entity)
@@ -244,7 +297,8 @@ public static class ChatMessageMapper
         ChatMessageEntity entity,
         SnChatMessage dto,
         Guid roomId,
-        bool replaceBlobs)
+        bool replaceBlobs,
+        string? preSerializedPayload = null)
     {
         entity.MessageId = dto.Id;
         entity.RoomId = roomId;
@@ -269,12 +323,37 @@ public static class ChatMessageMapper
 
         if (replaceBlobs)
         {
-            entity.Ciphertext = CloneBytes(crypto?.Ciphertext ?? dto.Ciphertext);
-            entity.EncryptionHeader = CloneBytes(crypto?.Header ?? dto.EncryptionHeader);
-            entity.EncryptionSignature = CloneBytes(crypto?.Signature ?? dto.EncryptionSignature);
+            var nextCiphertext = crypto?.Ciphertext ?? dto.Ciphertext;
+            if (!BytesEqual(entity.Ciphertext, nextCiphertext))
+            {
+                entity.Ciphertext = CloneBytes(nextCiphertext);
+            }
+
+            var nextHeader = crypto?.Header ?? dto.EncryptionHeader;
+            if (!BytesEqual(entity.EncryptionHeader, nextHeader))
+            {
+                entity.EncryptionHeader = CloneBytes(nextHeader);
+            }
+
+            var nextSignature = crypto?.Signature ?? dto.EncryptionSignature;
+            if (!BytesEqual(entity.EncryptionSignature, nextSignature))
+            {
+                entity.EncryptionSignature = CloneBytes(nextSignature);
+            }
         }
 
-        entity.PayloadJson = SerializePayloadWithoutBlobs(dto);
+        var nextPayload = preSerializedPayload ?? SerializePayloadWithoutBlobs(dto);
+        if (!string.Equals(entity.PayloadJson, nextPayload, StringComparison.Ordinal))
+        {
+            entity.PayloadJson = nextPayload;
+        }
+    }
+
+    private static bool BytesEqual(byte[]? a, byte[]? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return a.AsSpan().SequenceEqual(b);
     }
 
     /// <summary>

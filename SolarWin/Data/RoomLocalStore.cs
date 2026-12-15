@@ -39,20 +39,23 @@ public sealed class RoomLocalStore : IRoomLocalStore
 
         try
         {
-            await using var db = _dbFactory.CreateDbContext(binding.AccountId);
-            // DateTimeOffset is stored as SQLite TEXT. Raw string ordering is wrong when
-            // equivalent instants have different offsets, so normalize through julianday.
-            var rows = await db.Rooms.FromSqlRaw("""
-                    SELECT *
-                    FROM chat_rooms
-                    WHERE DeletedAt IS NULL
-                    ORDER BY Pinned DESC, julianday(LastActivity) DESC, RoomId
-                    """)
-                .AsNoTracking()
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
-            _dbFactory.EnsureCurrentBinding(binding);
-            return rows;
+            return await Task.Run<IReadOnlyList<ChatRoomEntity>>(async () =>
+            {
+                await using var db = _dbFactory.CreateDbContext(binding.AccountId);
+                // DateTimeOffset is stored as SQLite TEXT. Raw string ordering is wrong when
+                // equivalent instants have different offsets, so normalize through julianday.
+                var rows = await db.Rooms.FromSqlRaw("""
+                        SELECT *
+                        FROM chat_rooms
+                        WHERE DeletedAt IS NULL
+                        ORDER BY Pinned DESC, julianday(LastActivity) DESC, RoomId
+                        """)
+                    .AsNoTracking()
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                _dbFactory.EnsureCurrentBinding(binding);
+                return rows;
+            }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -72,12 +75,15 @@ public sealed class RoomLocalStore : IRoomLocalStore
         {
             await binding.Ready.WaitAsync(cancellationToken).ConfigureAwait(false);
             _dbFactory.EnsureCurrentBinding(binding);
-            await using var db = _dbFactory.CreateDbContext(binding.AccountId);
-            var row = await db.Rooms.AsNoTracking()
-                .FirstOrDefaultAsync(r => r.RoomId == roomId && r.DeletedAt == null, cancellationToken)
-                .ConfigureAwait(false);
-            _dbFactory.EnsureCurrentBinding(binding);
-            return row;
+            return await Task.Run(async () =>
+            {
+                await using var db = _dbFactory.CreateDbContext(binding.AccountId);
+                var row = await db.Rooms.AsNoTracking()
+                    .FirstOrDefaultAsync(r => r.RoomId == roomId && r.DeletedAt == null, cancellationToken)
+                    .ConfigureAwait(false);
+                _dbFactory.EnsureCurrentBinding(binding);
+                return row;
+            }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -99,38 +105,41 @@ public sealed class RoomLocalStore : IRoomLocalStore
             // therefore aborts the import instead of redirecting it to the new account's DB.
             await binding.Ready.WaitAsync(cancellationToken).ConfigureAwait(false);
             _dbFactory.EnsureCurrentBinding(binding);
-            await using var db = _dbFactory.CreateDbContext(accountId);
-            if (await db.Rooms.AnyAsync(cancellationToken).ConfigureAwait(false))
+            return await Task.Run(async () =>
             {
-                _dbFactory.EnsureCurrentBinding(binding);
-                // Already has rows — drop legacy file if present.
-                OfflineCache.Remove($"chat_rooms_{accountId:N}");
-                return false;
-            }
-
-            var key = $"chat_rooms_{accountId:N}";
-            if (!OfflineCache.TryGetJson<List<SnChatRoom>>(key, out var rooms, allowExpired: true)
-                || rooms is not { Count: > 0 })
-            {
-                return false;
-            }
-
-            foreach (var room in rooms)
-            {
-                if (room.Id == Guid.Empty)
+                await using var db = _dbFactory.CreateDbContext(accountId);
+                if (await db.Rooms.AnyAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    continue;
+                    _dbFactory.EnsureCurrentBinding(binding);
+                    // Already has rows — drop legacy file if present.
+                    OfflineCache.Remove($"chat_rooms_{accountId:N}");
+                    return false;
                 }
 
-                db.Rooms.Add(ChatRoomMapper.ToEntity(room, summary: null, ChatMessageSource.Api));
-            }
+                var key = $"chat_rooms_{accountId:N}";
+                if (!OfflineCache.TryGetJson<List<SnChatRoom>>(key, out var rooms, allowExpired: true)
+                    || rooms is not { Count: > 0 })
+                {
+                    return false;
+                }
 
-            _dbFactory.EnsureCurrentBinding(binding);
-            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            _dbFactory.EnsureCurrentBinding(binding);
-            OfflineCache.Remove(key);
-            Debug.WriteLine($"[RoomLocalStore] Imported {rooms.Count} rooms from JSON for {accountId:N}");
-            return true;
+                foreach (var room in rooms)
+                {
+                    if (room.Id == Guid.Empty)
+                    {
+                        continue;
+                    }
+
+                    db.Rooms.Add(ChatRoomMapper.ToEntity(room, summary: null, ChatMessageSource.Api));
+                }
+
+                _dbFactory.EnsureCurrentBinding(binding);
+                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                _dbFactory.EnsureCurrentBinding(binding);
+                OfflineCache.Remove(key);
+                Debug.WriteLine($"[RoomLocalStore] Imported {rooms.Count} rooms from JSON for {accountId:N}");
+                return true;
+            }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

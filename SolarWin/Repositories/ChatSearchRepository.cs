@@ -98,26 +98,48 @@ public sealed class ChatSearchRepository : IChatSearchRepository
     /// verbatim, and nothing about a mismatch surfaces as an error.
     /// </summary>
     public static string BuildFtsQuery(bool filterByRoom = false) => @"
+WITH matched AS (
+    SELECT m._rowid_ AS RowKey,
+           julianday(m.CreatedAt) AS SortTime,
+           m.RoomSequence AS SortSeq,
+           m.RoomId AS SortRoom,
+           m.MessageId AS SortMsg,
+           m.RowId AS SortRow
+    FROM chat_messages_fts AS fts
+    JOIN chat_messages AS m ON fts.rowid = m._rowid_
+    WHERE chat_messages_fts MATCH @phrase
+      AND " + SearchablePredicate + @"
+    " + (filterByRoom ? " AND m.RoomId = @roomId" : "") + @"
+    ORDER BY SortTime DESC, SortSeq DESC, SortRoom, SortMsg, SortRow
+    LIMIT @take OFFSET @offset
+)
 SELECT " + SelectColumns + @"
-FROM chat_messages_fts AS fts
-JOIN chat_messages AS m ON fts.rowid = m._rowid_
+FROM matched
+JOIN chat_messages AS m ON m._rowid_ = matched.RowKey
 LEFT JOIN chat_rooms AS r ON r.RoomId = m.RoomId
-WHERE chat_messages_fts MATCH @phrase
-  AND " + SearchablePredicate + @"
-" + (filterByRoom ? " AND m.RoomId = @roomId" : "") + @"
-ORDER BY julianday(m.CreatedAt) DESC, m.RoomSequence DESC, m.RoomId, m.MessageId, m.RowId
-LIMIT @take OFFSET @offset;";
+ORDER BY matched.SortTime DESC, matched.SortSeq DESC, matched.SortRoom, matched.SortMsg, matched.SortRow;";
 
     /// <summary>The statement issued by <see cref="SearchByLikeAsync"/>. See <see cref="BuildFtsQuery"/>.</summary>
     public static string BuildLikeQuery(bool filterByRoom = false) => @"
+WITH matched AS (
+    SELECT m._rowid_ AS RowKey,
+           julianday(m.CreatedAt) AS SortTime,
+           m.RoomSequence AS SortSeq,
+           m.RoomId AS SortRoom,
+           m.MessageId AS SortMsg,
+           m.RowId AS SortRow
+    FROM chat_messages AS m
+    WHERE m.Content LIKE @pattern ESCAPE '\'
+      AND " + SearchablePredicate + @"
+    " + (filterByRoom ? " AND m.RoomId = @roomId" : "") + @"
+    ORDER BY SortTime DESC, SortSeq DESC, SortRoom, SortMsg, SortRow
+    LIMIT @take OFFSET @offset
+)
 SELECT " + SelectColumns + @"
-FROM chat_messages AS m
+FROM matched
+JOIN chat_messages AS m ON m._rowid_ = matched.RowKey
 LEFT JOIN chat_rooms AS r ON r.RoomId = m.RoomId
-WHERE m.Content LIKE @pattern ESCAPE '\'
-  AND " + SearchablePredicate + @"
-" + (filterByRoom ? " AND m.RoomId = @roomId" : "") + @"
-ORDER BY julianday(m.CreatedAt) DESC, m.RoomSequence DESC, m.RoomId, m.MessageId, m.RowId
-LIMIT @take OFFSET @offset;";
+ORDER BY matched.SortTime DESC, matched.SortSeq DESC, matched.SortRoom, matched.SortMsg, matched.SortRow;";
 
     public async Task<IReadOnlyList<ChatSearchRow>> SearchByFtsAsync(
         string phrase,

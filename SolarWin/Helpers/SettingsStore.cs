@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Windows.Storage;
@@ -17,7 +18,7 @@ public static class SettingsStore
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "SolarWin",
         "settings.json");
-    private static Dictionary<string, string>? _fileValues;
+    private static ConcurrentDictionary<string, string>? _fileValues;
 
     public static string? GetString(string key)
     {
@@ -27,28 +28,45 @@ public static class SettingsStore
             return values.TryGetValue(key, out var raw) && raw is string s ? s : null;
         }
 
-        lock (Sync)
-        {
-            return LoadFile().TryGetValue(key, out var s) ? s : null;
-        }
+        return LoadFile().TryGetValue(key, out var value) ? value : null;
     }
 
     public static void SetString(string key, string value)
     {
         if (UseApplicationData)
         {
-            ApplicationData.Current.LocalSettings.Values[key] = value;
+            var local = ApplicationData.Current.LocalSettings.Values;
+            if (local.TryGetValue(key, out var current) && current is string existing
+                && string.Equals(existing, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            local[key] = value;
+            return;
+        }
+
+        var values = LoadFile();
+        if (values.TryGetValue(key, out var existingValue)
+            && string.Equals(existingValue, value, StringComparison.Ordinal))
+        {
             return;
         }
 
         lock (Sync)
         {
-            var values = LoadFile();
+            if (values.TryGetValue(key, out existingValue)
+                && string.Equals(existingValue, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             values[key] = value;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-                File.WriteAllText(FilePath, JsonSerializer.Serialize(values, SettingsJsonContext.Default.DictionaryStringString));
+                var snapshot = new Dictionary<string, string>(values);
+                File.WriteAllText(FilePath, JsonSerializer.Serialize(snapshot, SettingsJsonContext.Default.DictionaryStringString));
             }
             catch (IOException)
             {
@@ -70,34 +88,44 @@ public static class SettingsStore
         }
     }
 
-    private static Dictionary<string, string> LoadFile()
+    private static ConcurrentDictionary<string, string> LoadFile()
     {
-        if (_fileValues is not null)
+        if (Volatile.Read(ref _fileValues) is { } loaded)
         {
-            return _fileValues;
+            return loaded;
         }
 
-        try
+        lock (Sync)
         {
-            if (File.Exists(FilePath))
+            if (_fileValues is not null)
             {
-                var json = File.ReadAllText(FilePath);
-                _fileValues = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.DictionaryStringString)
-                              ?? new Dictionary<string, string>();
                 return _fileValues;
             }
-        }
-        catch (JsonException)
-        {
-            // Corrupt file — start fresh.
-        }
-        catch (IOException)
-        {
-            // Unreadable file — start fresh.
-        }
 
-        _fileValues = new Dictionary<string, string>();
-        return _fileValues;
+            Dictionary<string, string>? parsed = null;
+            try
+            {
+                if (File.Exists(FilePath))
+                {
+                    var json = File.ReadAllText(FilePath);
+                    parsed = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.DictionaryStringString);
+                }
+            }
+            catch (JsonException)
+            {
+                // Corrupt file — start fresh.
+            }
+            catch (IOException)
+            {
+                // Unreadable file — start fresh.
+            }
+
+            var map = parsed is not null
+                ? new ConcurrentDictionary<string, string>(parsed)
+                : new ConcurrentDictionary<string, string>();
+            Volatile.Write(ref _fileValues, map);
+            return map;
+        }
     }
 }
 

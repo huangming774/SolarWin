@@ -4,6 +4,7 @@
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <!-- Pure logic tests; link helper sources to avoid full WinUI host -->
@@ -48,6 +49,7 @@
     <Compile Include="..\SolarWin\Helpers\VideoPreviewLayout.cs" Link="Helpers\VideoPreviewLayout.cs" />
     <Compile Include="..\SolarWin\Helpers\ChatMessageReconciliation.cs" Link="Helpers\ChatMessageReconciliation.cs" />
     <Compile Include="..\SolarWin\Helpers\TrustedMediaOrigin.cs" Link="Helpers\TrustedMediaOrigin.cs" />
+    <Compile Include="..\SolarWin\Helpers\HttpClientTransportDefaults.cs" Link="Helpers\HttpClientTransportDefaults.cs" />
     <Compile Include="..\SolarWin\Helpers\ViewModelRaceOwnership.cs" Link="Helpers\ViewModelRaceOwnership.cs" />
     <Compile Include="..\SolarWin\Helpers\NavigationRefresh.cs" Link="Helpers\NavigationRefresh.cs" />
     <Compile Include="..\SolarWin\Helpers\RangeObservableCollection.cs" Link="Helpers\RangeObservableCollection.cs" />
@@ -60,6 +62,13 @@
     <Compile Include="..\SolarWin\Helpers\ImageLoadRegistry.cs" Link="Helpers\ImageLoadRegistry.cs" />
     <Compile Include="..\SolarWin\Helpers\ScrollPrediction.cs" Link="Helpers\ScrollPrediction.cs" />
     <Compile Include="..\SolarWin\Helpers\RoomSendQueue.cs" Link="Helpers\RoomSendQueue.cs" />
+    <Compile Include="..\SolarWin\Helpers\UiFrameBudget.cs" Link="Helpers\UiFrameBudget.cs" />
+    <Compile Include="..\SolarWin\Helpers\ChatHistoryPage.cs" Link="Helpers\ChatHistoryPage.cs" />
+    <Compile Include="..\SolarWin\Helpers\ChatDraftCompletion.cs" Link="Helpers\ChatDraftCompletion.cs" />
+    <Compile Include="..\SolarWin\Helpers\ChatSendTracker.cs" Link="Helpers\ChatSendTracker.cs" />
+    <Compile Include="..\SolarWin\Helpers\RoomWindowCache.cs" Link="Helpers\RoomWindowCache.cs" />
+    <Compile Include="..\SolarWin\Helpers\PostWindowDiff.cs" Link="Helpers\PostWindowDiff.cs" />
+    <Compile Include="..\SolarWin\Helpers\EncodedImageBudget.cs" Link="Helpers\EncodedImageBudget.cs" />
     <Compile Include="..\SolarWin\Helpers\SimdBoxHitTest.cs" Link="Helpers\SimdBoxHitTest.cs" />
     <Compile Include="..\SolarWin\Helpers\PcmAudioSimd.cs" Link="Helpers\PcmAudioSimd.cs" />
     <Compile Include="..\SolarWin\Helpers\HtmlMetadataParser.cs" Link="Helpers\HtmlMetadataParser.cs" />
@@ -68,6 +77,7 @@
     <Compile Include="..\SolarWin\Helpers\DeepLinkParser.cs" Link="Helpers\DeepLinkParser.cs" />
     <Compile Include="..\SolarWin\Helpers\JsonListParser.cs" Link="Helpers\JsonListParser.cs" />
     <Compile Include="..\SolarWin\Helpers\JsonDefaults.cs" Link="Helpers\JsonDefaults.cs" />
+    <Compile Include="..\SolarWin\Helpers\SolarJsonContext.cs" Link="Helpers\SolarJsonContext.cs" />
     <Compile Include="..\SolarWin\Helpers\FlexibleJsonConverters.cs" Link="Helpers\FlexibleJsonConverters.cs" />
     <Compile Include="..\SolarWin\Helpers\OfflineCache.cs" Link="Helpers\OfflineCache.cs" />
     <Compile Include="..\SolarWin\Helpers\LeasedLruCache.cs" Link="Helpers\LeasedLruCache.cs" />

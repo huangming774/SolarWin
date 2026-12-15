@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using SolarWin.Data;
 using SolarWin.Data.Entities;
@@ -17,12 +16,8 @@ public sealed class ChatDataCache : IChatDataCache
     public static readonly TimeSpan DefaultMembersTtl = TimeSpan.FromSeconds(60);
 
     /// <summary>Per-room retained message window — enough for instant paint + one scroll-back.</summary>
-    private const int MaxMessagesPerRoom = 200;
-
-    /// <summary>
-    /// Phase 5: only the current room's messages stay in L1 (was 25-room LRU).
-    /// </summary>
-    private const int MaxMessageRooms = 1;
+    private const int MaxMessagesPerRoom = 60;
+    private const int MaxMessageRooms = 4;
 
     private const int MaxMemberRooms = 3;
 
@@ -50,7 +45,8 @@ public sealed class ChatDataCache : IChatDataCache
     private List<SnChatGroup> _groups = [];
     private DateTimeOffset? _groupsLoadedAt;
 
-    private readonly ConcurrentDictionary<Guid, ChatRoomMessageCacheEntry> _messages = new();
+    private readonly RoomWindowCache<ChatRoomMessageCacheEntry> _messages = new(MaxMessageRooms);
+    public ChatSendTracker PendingSends { get; } = new();
     private readonly Dictionary<Guid, MemberCacheEntry> _members = [];
     private long _memberAccessSequence;
 
@@ -130,6 +126,7 @@ public sealed class ChatDataCache : IChatDataCache
         _groups = [];
         _groupsLoadedAt = null;
         _messages.Clear();
+        PendingSends.Clear();
         lock (_memberGate)
         {
             _members.Clear();
@@ -349,9 +346,13 @@ public sealed class ChatDataCache : IChatDataCache
 
         try
         {
-            // One-shot JSON import when rooms table empty (Phase 6 migration).
-            await _roomStore.TryImportLegacyJsonAsync(accountId, cancellationToken).ConfigureAwait(false);
+            // Read existing SQLite rows first; only probe legacy JSON when the table is empty.
             var rows = await _roomStore.GetRoomsOrderedAsync(cancellationToken, accountId).ConfigureAwait(false);
+            if (rows.Count == 0
+                && await _roomStore.TryImportLegacyJsonAsync(accountId, cancellationToken).ConfigureAwait(false))
+            {
+                rows = await _roomStore.GetRoomsOrderedAsync(cancellationToken, accountId).ConfigureAwait(false);
+            }
             if (rows.Count == 0)
             {
                 return false;
@@ -484,22 +485,19 @@ public sealed class ChatDataCache : IChatDataCache
             return false;
         }
 
-        if (_messages.TryGetValue(roomId, out var found))
+        lock (_gate)
         {
-            lock (found)
+            if (_messages.TryGetValue(roomId, out var found) && found.Messages.Count > 0)
             {
-                if (found.Messages.Count > 0)
+                entry = new ChatRoomMessageCacheEntry
                 {
-                    entry = new ChatRoomMessageCacheEntry
-                    {
-                        RoomId = found.RoomId, LastSyncTimestamp = found.LastSyncTimestamp,
-                        LastSyncMessageId = found.LastSyncMessageId, HasMore = found.HasMore,
-                        Offset = found.Offset, UpdatedAt = found.UpdatedAt,
-                    };
-                    entry.Messages.AddRange(found.Messages);
-                    entry.KnownIds.UnionWith(found.KnownIds);
-                    return true;
-                }
+                    RoomId = found.RoomId, LastSyncTimestamp = found.LastSyncTimestamp,
+                    LastSyncMessageId = found.LastSyncMessageId, HasMore = found.HasMore,
+                    Offset = found.Offset, UpdatedAt = found.UpdatedAt,
+                };
+                entry.Messages.AddRange(found.Messages);
+                entry.KnownIds.UnionWith(found.KnownIds);
+                return true;
             }
         }
 
@@ -522,46 +520,49 @@ public sealed class ChatDataCache : IChatDataCache
 
         ArgumentNullException.ThrowIfNull(messages);
 
-        FocusMessageRoom(roomId);
-        var entry = _messages.GetOrAdd(roomId, id => new ChatRoomMessageCacheEntry { RoomId = id });
-        lock (entry)
+        lock (_gate)
         {
+            if (_accountId is null) return;
+            var entry = GetWindow(roomId);
             entry.Messages.Clear();
             entry.KnownIds.Clear();
-            // Keep only the newest window — instant paint uses the tail of the list.
-            var start = Math.Max(0, messages.Count - MaxMessagesPerRoom);
-            for (var i = start; i < messages.Count; i++)
+            // Only confirmed DTOs belong in the keyset window. Local echoes live in PendingSends.
+            var skipped = false;
+            for (var i = messages.Count - 1; i >= 0; i--)
             {
                 var m = messages[i];
-                entry.Messages.Add(m);
-                if (m.Id != Guid.Empty)
+                if (m.Id == Guid.Empty) continue;
+                if (entry.Messages.Count == MaxMessagesPerRoom)
                 {
-                    entry.KnownIds.Add(m.Id);
+                    skipped = true;
+                    break;
                 }
+                if (entry.KnownIds.Add(m.Id)) entry.Messages.Add(m);
             }
-
+            entry.Messages.Reverse();
             entry.LastSyncTimestamp = lastSyncTimestamp;
             entry.LastSyncMessageId = lastSyncMessageId;
-            entry.HasMore = hasMore;
+            entry.HasMore = hasMore || skipped;
             entry.Offset = offset;
             entry.UpdatedAt = DateTimeOffset.UtcNow;
         }
-
-        EvictMessageRoomsIfNeeded();
-
-        // Phase 7: SetRoomMessages is L1-only. SQLite dual-write is per-message via UpsertRoomMessageAsync
-        // (avoids full-window UpsertMessagesBatchOp on every PersistMessagesToCache).
     }
 
-    /// <summary>Drop all in-memory room message windows (keeps rooms list / summary).</summary>
+    private ChatRoomMessageCacheEntry GetWindow(Guid roomId)
+        => _messages.GetOrAdd(roomId, static id => new ChatRoomMessageCacheEntry { RoomId = id });
+
     public void ClearMessageWindows()
     {
-        _messages.Clear();
+        lock (_gate)
+        {
+            _messages.Clear();
+            PendingSends.Clear();
+        }
     }
 
     public async ValueTask<bool> UpsertRoomMessageAsync(Guid roomId, SnChatMessage message, ChatMessageSource source = ChatMessageSource.Ws, IChatAccountWriter? expectedWriter = null)
     {
-        if (roomId == Guid.Empty || message is null || message.Id == Guid.Empty && string.IsNullOrWhiteSpace(message.ClientMessageId))
+        if (roomId == Guid.Empty || message is null || message.Id == Guid.Empty)
         {
             return false;
         }
@@ -576,7 +577,8 @@ public sealed class ChatDataCache : IChatDataCache
                 return false;
             }
 
-            added = UpsertMemoryMessage(roomId, message, source);
+            if (_accountId is null) return false;
+            added = UpsertRoomMessageCore(GetWindow(roomId), message, source);
         }
 
         await EnqueueWriteAsync(writer, new UpsertMessageOp(roomId, message, source)).ConfigureAwait(false);
@@ -604,7 +606,7 @@ public sealed class ChatDataCache : IChatDataCache
 
     public ValueTask UpsertHistoryPageAsync(Guid roomId, IReadOnlyList<SnChatMessage> messages, ChatSyncRepairTarget? completedRepair = null)
     {
-        var writer = CaptureWriter();
+        var version = Interlocked.Read(ref _accountVersion);
         if (roomId == Guid.Empty || messages.Count == 0 && completedRepair is null)
         {
             return ValueTask.CompletedTask;
@@ -616,9 +618,17 @@ public sealed class ChatDataCache : IChatDataCache
             return ValueTask.CompletedTask;
         }
 
-        foreach (var message in page)
+        IChatAccountWriter? writer;
+        lock (_gate)
         {
-            UpsertMemoryMessage(roomId, message, ChatMessageSource.Api);
+            if (_accountId is null || version != _accountVersion) return ValueTask.CompletedTask;
+            writer = CaptureWriter();
+            if (page.Length != 0)
+            {
+                var entry = GetWindow(roomId);
+                foreach (var message in page)
+                    UpsertRoomMessageCore(entry, message, ChatMessageSource.Api);
+            }
         }
 
         return EnqueueWriteAsync(writer, new UpsertMessagesBatchOp(roomId, page, ChatMessageSource.Api)
@@ -627,63 +637,8 @@ public sealed class ChatDataCache : IChatDataCache
         });
     }
 
-    private bool UpsertMemoryMessage(Guid roomId, SnChatMessage message, ChatMessageSource source)
-    {
-        FocusMessageRoom(roomId);
-        var entry = _messages.GetOrAdd(roomId, id => new ChatRoomMessageCacheEntry { RoomId = id });
-        bool added;
-        lock (entry)
-        {
-            added = UpsertRoomMessageCore(entry, message, source);
-        }
-
-        if (added)
-        {
-            EvictMessageRoomsIfNeeded();
-        }
-
-        return added;
-    }
-
-    private void FocusMessageRoom(Guid roomId)
-    {
-        if (roomId == Guid.Empty)
-        {
-            return;
-        }
-
-        foreach (var key in _messages.Keys)
-        {
-            if (key != roomId)
-            {
-                _messages.TryRemove(key, out _);
-            }
-        }
-    }
-
     private static bool UpsertRoomMessageCore(ChatRoomMessageCacheEntry entry, SnChatMessage message, ChatMessageSource source)
     {
-        // Reconcile optimistic echo by client_message_id
-        if (!string.IsNullOrEmpty(message.ClientMessageId))
-        {
-            for (var i = 0; i < entry.Messages.Count; i++)
-            {
-                var existing = entry.Messages[i];
-                if (existing.Id == Guid.Empty
-                    && string.Equals(existing.ClientMessageId, message.ClientMessageId, StringComparison.Ordinal))
-                {
-                    entry.Messages[i] = ChatMessageMapper.MergeExistingMessage(existing, message, source);
-                    if (message.Id != Guid.Empty)
-                    {
-                        entry.KnownIds.Add(message.Id);
-                    }
-
-                    entry.UpdatedAt = DateTimeOffset.UtcNow;
-                    return true;
-                }
-            }
-        }
-
         if (message.Id != Guid.Empty)
         {
             if (!entry.KnownIds.Add(message.Id))
@@ -748,35 +703,7 @@ public sealed class ChatDataCache : IChatDataCache
         }
 
         entry.Messages.RemoveRange(0, excess);
-    }
-
-    /// <summary>LRU-evict whole rooms' message windows beyond the room cap.</summary>
-    private void EvictMessageRoomsIfNeeded()
-    {
-        while (_messages.Count > MaxMessageRooms)
-        {
-            var oldest = DateTimeOffset.MaxValue;
-            Guid oldestKey = Guid.Empty;
-            foreach (var kv in _messages)
-            {
-                DateTimeOffset updated;
-                lock (kv.Value)
-                {
-                    updated = kv.Value.UpdatedAt;
-                }
-
-                if (updated < oldest)
-                {
-                    oldest = updated;
-                    oldestKey = kv.Key;
-                }
-            }
-
-            if (oldestKey == Guid.Empty || !_messages.TryRemove(oldestKey, out _))
-            {
-                break;
-            }
-        }
+        entry.HasMore = true;
     }
 
     public void UpdateRoomSyncCursor(Guid roomId, long lastSyncTimestamp, Guid? lastSyncMessageId)
@@ -786,9 +713,10 @@ public sealed class ChatDataCache : IChatDataCache
             return;
         }
 
-        var entry = _messages.GetOrAdd(roomId, id => new ChatRoomMessageCacheEntry { RoomId = id });
-        lock (entry)
+        lock (_gate)
         {
+            if (_accountId is null) return;
+            var entry = GetWindow(roomId);
             entry.LastSyncTimestamp = lastSyncTimestamp;
             entry.LastSyncMessageId = lastSyncMessageId;
             entry.UpdatedAt = DateTimeOffset.UtcNow;
@@ -797,13 +725,14 @@ public sealed class ChatDataCache : IChatDataCache
 
     public async ValueTask InvalidateRoomMessagesAsync(Guid roomId)
     {
-        var writer = CaptureWriter();
-        if (roomId == Guid.Empty)
+        if (roomId == Guid.Empty) return;
+        IChatAccountWriter? writer;
+        lock (_gate)
         {
-            return;
+            writer = CaptureWriter();
+            _messages.Remove(roomId);
+            PendingSends.Clear(roomId);
         }
-
-        _messages.TryRemove(roomId, out _);
         await EnqueueWriteAsync(writer, new DeleteRoomMessagesOp(roomId));
     }
 
@@ -814,10 +743,11 @@ public sealed class ChatDataCache : IChatDataCache
             return ValueTask.CompletedTask;
         }
 
-        var writer = CaptureWriter();
-        if (_messages.TryGetValue(roomId, out var entry))
+        IChatAccountWriter? writer;
+        lock (_gate)
         {
-            lock (entry)
+            writer = CaptureWriter();
+            if (_messages.TryGetValue(roomId, out var entry))
             {
                 var index = entry.Messages.FindIndex(message => message.Id == messageId);
                 if (index >= 0)
@@ -837,15 +767,12 @@ public sealed class ChatDataCache : IChatDataCache
 
     public async ValueTask RemoveRoomMessageAsync(Guid roomId, Guid messageId, string? clientMessageId = null)
     {
-        var writer = CaptureWriter();
-        if (roomId == Guid.Empty)
+        if (roomId == Guid.Empty) return;
+        IChatAccountWriter? writer;
+        lock (_gate)
         {
-            return;
-        }
-
-        if (_messages.TryGetValue(roomId, out var entry))
-        {
-            lock (entry)
+            writer = CaptureWriter();
+            if (_messages.TryGetValue(roomId, out var entry))
             {
                 for (var i = entry.Messages.Count - 1; i >= 0; i--)
                 {

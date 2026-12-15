@@ -186,11 +186,11 @@
                                             <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" Text="{x:Bind Initials}" />
                                         </Border>
                                             <controls:FastWin2DImage
+                                                x:Phase="1"
                                                 Width="40"
                                                 Height="40"
                                                 CornerRadius="20"
                                                 DecodeWidth="96"
-                                                PauseWhenOffscreen="False"
                                                 ShowPlaceholder="False"
                                                 Source="{x:Bind AvatarUrl}"
                                                 Stretch="UniformToFill" />

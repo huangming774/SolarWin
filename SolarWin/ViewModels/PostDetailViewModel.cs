@@ -59,10 +59,10 @@ public partial class PostDetailViewModel : ObservableObject
         _auth = auth;
     }
 
-    /// <summary>Detail attachment image URLs (full resolution preferred) for GpuImage.</summary>
-    public ObservableCollection<string> ImageUrls { get; } = [];
+    /// <summary>Detail attachment image URLs (full resolution preferred) for FastWin2DImage.</summary>
+    public RangeObservableCollection<string> ImageUrls { get; } = [];
 
-    public ObservableCollection<PostItemViewModel> Replies { get; } = [];
+    public RangeObservableCollection<PostItemViewModel> Replies { get; } = [];
 
     [ObservableProperty]
     public partial string? AvatarUrl { get; set; }
@@ -273,7 +273,8 @@ public partial class PostDetailViewModel : ObservableObject
     [ObservableProperty]
     public partial string PostIdText { get; set; } = string.Empty;
 
-    public ObservableCollection<SocialListItemViewModel> AwardItems { get; } = [];
+    public RangeObservableCollection<SocialListItemViewModel> AwardItems { get; } = [];
+    private bool _awardsLoaded;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmptyReplies))]
@@ -380,6 +381,7 @@ public partial class PostDetailViewModel : ObservableObject
 
         Replies.Clear();
         AwardItems.Clear();
+        _awardsLoaded = false;
         _replyOffset = 0;
     }
 
@@ -422,7 +424,6 @@ public partial class PostDetailViewModel : ObservableObject
             ApplyPost(post);
             await Task.WhenAll(
                 LoadSubscriptionStateAsync(ct),
-                LoadAwardsPreviewAsync(ct),
                 LoadRepliesInternalAsync(reset: true, ct)).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -643,25 +644,51 @@ public partial class PostDetailViewModel : ObservableObject
         }
     }
 
+    public void EnsureAwardsLoaded()
+    {
+        if (_awardsLoaded || _postId == Guid.Empty)
+        {
+            return;
+        }
+
+        _awardsLoaded = true;
+        _ = LoadAwardsPreviewSafeAsync(SessionToken);
+    }
+
+    private async Task LoadAwardsPreviewSafeAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await LoadAwardsPreviewAsync(cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            _awardsLoaded = false;
+        }
+    }
+
     private async Task LoadAwardsPreviewAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        AwardItems.Clear();
         try
         {
             var list = await _api
                 .GetPostAwardsAsync(_postId, take: 10, cancellationToken: cancellationToken)
                 .ConfigureAwait(true);
             cancellationToken.ThrowIfCancellationRequested();
+            var rows = new List<SocialListItemViewModel>(list.Count);
             foreach (var a in list)
             {
-                AwardItems.Add(new SocialListItemViewModel(
+                rows.Add(new SocialListItemViewModel(
                     a.Id.ToString("D"),
                     $"金额 {a.Amount:0.##}",
                     a.Message ?? "",
                     a.CreatedAt?.ToLocalTime().ToString("g") ?? "",
                     a));
             }
+
+            AwardItems.ReplaceAll(rows);
+            _awardsLoaded = true;
 
             AwardsSummary = list.Count == 0
                 ? "暂无打赏记录"
@@ -1028,12 +1055,33 @@ public partial class PostDetailViewModel : ObservableObject
             var replies = hasReplyLinkage
                 ? list.Where(reply => reply.RepliedPostId is not null || reply.RepliedPost is not null).ToList()
                 : list;
-            foreach (var reply in replies)
+            var prepared = await PostPrepPipeline.PrepareFeedBatchAsync(
+                replies,
+                existingIds: null,
+                maxCount: ReplyPageSize,
+                topLevelOnly: false,
+                requireNonEmptyId: false,
+                takeTailWhenOverMax: false,
+                priority: WorkPriority.High,
+                cancellationToken: cancellationToken).ConfigureAwait(true);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var built = new List<PostItemViewModel>(prepared.Count);
+            foreach (var data in prepared)
             {
-                Replies.Add(new PostItemViewModel(reply, _imageLoader, bindCachedImages: false)
+                built.Add(new PostItemViewModel(data)
                 {
-                    Depth = GetReplyDepth(reply),
+                    Depth = GetReplyDepth(data.Post),
                 });
+            }
+
+            if (reset && Replies.Count == 0)
+            {
+                Replies.ReplaceAll(built);
+            }
+            else if (built.Count > 0)
+            {
+                Replies.AddRange(built);
             }
 
             // Advance by the server page size, including discarded malformed
@@ -1205,10 +1253,9 @@ public partial class PostDetailViewModel : ObservableObject
 
     private void SetImageUrls(IReadOnlyList<string> urls)
     {
-        ImageUrls.Clear();
-        foreach (var url in urls)
+        if (!ImageUrls.SequenceEqual(urls, StringComparer.Ordinal))
         {
-            ImageUrls.Add(url);
+            ImageUrls.ReplaceAll(urls);
         }
 
         ImagesVisibility = ImageUrls.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

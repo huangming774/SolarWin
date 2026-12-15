@@ -13,31 +13,54 @@ namespace SolarWin.Views;
 public sealed partial class SettingsPage : Page
 {
     private readonly IToastService _toast;
+    private bool? _lastCompact;
+    private bool _hooksAttached;
 
     public SettingsViewModel ViewModel { get; }
 
     public SettingsPage()
     {
+        NavigationCacheMode = NavigationCacheMode.Enabled;
         ViewModel = App.Services.GetRequiredService<SettingsViewModel>();
         _toast = App.Services.GetRequiredService<IToastService>();
         InitializeComponent();
         SettingsSelectorBar.SelectedItem = GeneralTab;
-        ViewModel.LoggedOut += OnLoggedOut;
-        ViewModel.UpdateAvailableFound += OnUpdateAvailableFound;
-        SizeChanged += OnPageSizeChanged;
-        Unloaded += OnUnloaded;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        UpdateResponsiveLayout(ActualWidth);
+        if (!_hooksAttached)
+        {
+            _hooksAttached = true;
+            ViewModel.LoggedOut += OnLoggedOut;
+            ViewModel.UpdateAvailableFound += OnUpdateAvailableFound;
+            SizeChanged += OnPageSizeChanged;
+        }
+
+        ViewModel.OnPageEntered();
+        TriggerActiveSectionLazyLoad();
+        UpdateResponsiveLayout(ActualWidth, force: false);
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        ViewModel.OnPageLeft();
+        if (_hooksAttached)
+        {
+            _hooksAttached = false;
+            ViewModel.LoggedOut -= OnLoggedOut;
+            ViewModel.UpdateAvailableFound -= OnUpdateAvailableFound;
+            SizeChanged -= OnPageSizeChanged;
+        }
+
+        base.OnNavigatedFrom(e);
     }
 
     private void OnPageSizeChanged(object sender, SizeChangedEventArgs e)
-        => UpdateResponsiveLayout(e.NewSize.Width);
+        => UpdateResponsiveLayout(e.NewSize.Width, force: false);
 
-    private void UpdateResponsiveLayout(double width)
+    private void UpdateResponsiveLayout(double width, bool force)
     {
         if (width <= 0)
         {
@@ -45,6 +68,12 @@ public sealed partial class SettingsPage : Page
         }
 
         var compact = width < 640;
+        if (!force && _lastCompact == compact)
+        {
+            return;
+        }
+
+        _lastCompact = compact;
         var horizontal = compact ? 14 : 24;
         HeaderContainer.Padding = new Thickness(horizontal, compact ? 12 : 16, horizontal, 10);
         var panelPadding = new Thickness(horizontal, 6, horizontal, 36);
@@ -69,6 +98,13 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private void TriggerActiveSectionLazyLoad()
+    {
+        var tag = SettingsSelectorBar.SelectedItem?.Tag as string ?? "0";
+        if (tag == "1") ViewModel.EnsureNotificationsLoaded();
+        else if (tag == "2") ViewModel.EnsureCacheStatsLoaded();
+    }
+
     private void SettingsSelectorBar_OnSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         var tag = sender.SelectedItem?.Tag as string ?? "0";
@@ -90,7 +126,8 @@ public sealed partial class SettingsPage : Page
         if (NotificationsPanel is not null) NotificationsPanel.Visibility = ReferenceEquals(NotificationsPanel, selected) ? Visibility.Visible : Visibility.Collapsed;
         if (AccountDataPanel is not null) AccountDataPanel.Visibility = ReferenceEquals(AccountDataPanel, selected) ? Visibility.Visible : Visibility.Collapsed;
         if (AdvancedPanel is not null) AdvancedPanel.Visibility = ReferenceEquals(AdvancedPanel, selected) ? Visibility.Visible : Visibility.Collapsed;
-        UpdateResponsiveLayout(ActualWidth);
+        TriggerActiveSectionLazyLoad();
+        UpdateResponsiveLayout(ActualWidth, force: true);
     }
 
     private void Back_OnClick(object sender, RoutedEventArgs e)
@@ -252,13 +289,5 @@ public sealed partial class SettingsPage : Page
         {
             mainWindow.NavigateToLogin();
         }
-    }
-
-    private void OnUnloaded(object sender, RoutedEventArgs e)
-    {
-        ViewModel.LoggedOut -= OnLoggedOut;
-        ViewModel.UpdateAvailableFound -= OnUpdateAvailableFound;
-        SizeChanged -= OnPageSizeChanged;
-        Unloaded -= OnUnloaded;
     }
 }

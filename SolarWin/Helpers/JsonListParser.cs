@@ -60,6 +60,9 @@ public static class JsonListParser
         }
     }
 
+    public static List<T> ParseList<T>(JsonElement root)
+        => ParseListFromRoot<T>(root);
+
     private static List<T> ParseListFromRoot<T>(JsonElement root)
     {
         if (root.ValueKind == JsonValueKind.Array)
@@ -87,7 +90,8 @@ public static class JsonListParser
     }
 
     /// <summary>
-    /// Deserialize each array element independently so one bad item does not fail the whole list.
+    /// Fast single-pass array deserialization with per-element lenient fallback so one bad item
+    /// never drops the whole list while healthy payloads pay only a single serializer entry.
     /// </summary>
     public static List<T> DeserializeArrayLenient<T>(JsonElement array)
     {
@@ -96,7 +100,31 @@ public static class JsonListParser
             return [];
         }
 
-        var list = new List<T>(array.GetArrayLength());
+        var count = array.GetArrayLength();
+        if (count == 0)
+        {
+            return [];
+        }
+
+        try
+        {
+            var fast = array.Deserialize<List<T>>(JsonDefaults.Options);
+            if (fast is not null)
+            {
+                fast.RemoveAll(static item => item is null);
+                return fast;
+            }
+        }
+        catch (JsonException)
+        {
+            // Fall through to per-element lenient path.
+        }
+        catch (NotSupportedException)
+        {
+            // Fall through to per-element lenient path.
+        }
+
+        var list = new List<T>(count);
         foreach (var el in array.EnumerateArray())
         {
             try

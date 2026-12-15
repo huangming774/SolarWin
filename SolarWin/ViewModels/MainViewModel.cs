@@ -70,12 +70,6 @@ public partial class MainViewModel : ObservableObject
         }
 
         ApplyAccount(account);
-        if (account.Id != Guid.Empty
-            && OfflineCache.TryGetJson<SnAccount>(GetShellProfileCacheKey(account.Id), out var cached)
-            && cached?.Id == account.Id)
-        {
-            ApplyAccount(cached);
-        }
     }
 
     public async Task RefreshNotificationBadgeAsync()
@@ -153,7 +147,7 @@ public partial class MainViewModel : ObservableObject
             }
 
             StatusText = "同步中…";
-            var me = await _api.GetMeAsync().ConfigureAwait(true);
+            var me = _authService.CurrentAccount ?? await _api.GetMeAsync().ConfigureAwait(true);
             try
             {
                 me.Profile = await _api.GetMyProfileAsync().ConfigureAwait(true);
@@ -172,8 +166,6 @@ public partial class MainViewModel : ObservableObject
                     me,
                     ShellProfileCacheDuration);
             }
-
-            await RefreshNotificationBadgeAsync().ConfigureAwait(true);
         }
         catch (OperationCanceledException) { /* session changed */ }
         catch (SolarApiException ex)

@@ -1,4 +1,5 @@
 using SolarWin.Models;
+using SolarWin.Helpers;
 
 using SolarWin.Data;
 using SolarWin.Data.Entities;
@@ -80,6 +81,8 @@ public interface IChatDataCache
     void SetGroups(IReadOnlyList<SnChatGroup> groups);
 
     // —— Per-room messages ——
+    ChatSendTracker PendingSends { get; }
+
     bool TryGetRoomMessages(Guid roomId, out ChatRoomMessageCacheEntry entry);
 
     /// <summary>

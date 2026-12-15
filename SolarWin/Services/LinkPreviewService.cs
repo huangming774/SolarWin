@@ -67,7 +67,7 @@ public sealed class LinkPreviewService
                     return null;
                 }
 
-                using var request = new HttpRequestMessage(HttpMethod.Get, current);
+                using var request = HttpClientTransportDefaults.CreateRequest(client, HttpMethod.Get, current);
                 request.Headers.Accept.ParseAdd("text/html,application/xhtml+xml;q=0.9");
                 response = await client.SendAsync(
                         request,

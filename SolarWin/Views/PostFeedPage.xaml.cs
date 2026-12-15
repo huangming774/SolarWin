@@ -13,6 +13,7 @@ public sealed partial class PostFeedPage : Page
 {
     private readonly IToastService _toast;
     private readonly DysonFileImageLoader _imageLoader;
+    private readonly SolarWin.Controls.PostFeedViewport _viewport;
     private CancellationTokenSource? _thumbnailLoadCts;
 
     public PostFeedViewModel ViewModel { get; }
@@ -23,6 +24,7 @@ public sealed partial class PostFeedPage : Page
         _toast = App.Services.GetRequiredService<IToastService>();
         _imageLoader = App.Services.GetRequiredService<DysonFileImageLoader>();
         InitializeComponent();
+        _viewport = new SolarWin.Controls.PostFeedViewport(PostList, ViewModel.Items);
         _ = new SolarWin.Controls.ListImagePrefetch(PostList, ViewModel.Items, _imageLoader);
         ViewModel.OpenPost += OnOpenPost;
         SizeChanged += OnPageSizeChanged;
@@ -37,11 +39,14 @@ public sealed partial class PostFeedPage : Page
         if (e.Parameter is PostFeedNavArgs args)
         {
             ViewModel.Initialize(args);
+            _viewport.Restore(ViewModel.Anchor);
         }
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        ViewModel.Anchor = _viewport.Capture();
+        _viewport.Cancel();
         CancelThumbnailLoads();
         ViewModel.Cleanup();
         base.OnNavigatedFrom(e);
@@ -236,6 +241,7 @@ public sealed partial class PostFeedPage : Page
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _viewport.Cancel();
         CancelThumbnailLoads();
         SizeChanged -= OnPageSizeChanged;
         Unloaded -= OnUnloaded;

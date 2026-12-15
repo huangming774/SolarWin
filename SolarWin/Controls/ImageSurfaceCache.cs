@@ -34,8 +34,8 @@ internal sealed class ImageSurfaceCache
 
     private readonly DysonFileImageLoader _loader;
     private readonly object _deviceSync = new();
-    private readonly LeasedLruCache<string, CachedCompositionSurface> _cache =
-        new(MaxSurfaceCacheBytes, StringComparer.OrdinalIgnoreCase);
+    private readonly LeasedLruCache<SurfaceKey, CachedCompositionSurface> _cache =
+        new(MaxSurfaceCacheBytes, SurfaceKeyComparer.Instance);
     private readonly ImageLoadRegistry _inflight = new();
 
     private Compositor? _compositor;
@@ -52,47 +52,62 @@ internal sealed class ImageSurfaceCache
         CompositionTarget.SurfaceContentsLost += OnSurfaceContentsLost;
     }
 
-    internal bool TryAcquireCached(
-        string? fileIdOrUrl,
-        int decodeWidth,
-        out SurfaceLease? lease)
+    // Cache hits and higher-tier probes never format account IDs or concatenate URLs.
+    internal readonly record struct SurfaceKey(MediaSession.Scope Scope, string Source, int Width);
+
+    private sealed class SurfaceKeyComparer : IEqualityComparer<SurfaceKey>
+    {
+        internal static readonly SurfaceKeyComparer Instance = new();
+        public bool Equals(SurfaceKey x, SurfaceKey y) => x.Scope == y.Scope && x.Width == y.Width
+            && StringComparer.OrdinalIgnoreCase.Equals(x.Source, y.Source);
+        public int GetHashCode(SurfaceKey key) => HashCode.Combine(key.Scope, key.Width,
+            StringComparer.OrdinalIgnoreCase.GetHashCode(key.Source));
+    }
+
+    internal bool TryAcquireCached(string? fileIdOrUrl, int decodeWidth,
+        out SurfaceLease? lease, out SurfaceKey? request)
     {
         lease = null;
+        request = null;
         if (decodeWidth <= 0 || !_loader.TryBuildSurfaceKey(fileIdOrUrl, out var scope, out var key))
-        {
             return false;
-        }
 
+        request = new SurfaceKey(scope, key, decodeWidth);
         lease = AcquireOrHigherTier(scope, key, decodeWidth);
         return lease is not null;
     }
 
-    internal async Task<SurfaceLease?> LoadSurfaceAsync(
-        string? fileIdOrUrl,
-        int decodeWidth,
-        Compositor compositor,
-        WorkPriority priority,
-        CancellationToken cancellationToken)
+    internal Task<SurfaceLease?> LoadSurfaceAsync(string? fileIdOrUrl, int decodeWidth,
+        Compositor compositor, WorkPriority priority, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (decodeWidth <= 0 || !_loader.TryBuildSurfaceKey(fileIdOrUrl, out var scope, out var key))
-        {
-            return null;
-        }
+        return TryAcquireCached(fileIdOrUrl, decodeWidth, out var cached, out var request)
+            ? Task.FromResult(cached)
+            : LoadMissingAsync(request, compositor, priority, cancellationToken);
+    }
 
-        if (AcquireOrHigherTier(scope, key, decodeWidth) is { } cached)
-        {
-            return cached;
-        }
-
-        var effectiveKey = FormatKey(scope, key, decodeWidth);
+    internal async Task<SurfaceLease?> LoadMissingAsync(SurfaceKey? request, Compositor compositor,
+        WorkPriority priority, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request is not { } effectiveKey) return null;
+        var (scope, key, decodeWidth) = effectiveKey;
         var workKey = FormatWorkKey(effectiveKey);
         using var scopedCancel = _loader.LinkScopeCancellation(scope, cancellationToken);
         try
         {
             var loaded = await _inflight.RunAsync(workKey, priority,
-                op => _loader.LoadAndUploadAsync(key, scope, decodeWidth, op,
-                    decoded => PublishSurface(decoded, compositor, scope, effectiveKey, decodeWidth, op.Token)),
+                op =>
+                {
+                    // Another request can publish between the UI probe and becoming the owner.
+                    if (_cache.TryAcquire(effectiveKey, out var existing))
+                    {
+                        existing?.Dispose();
+                        return Task.FromResult(true);
+                    }
+                    return _loader.LoadAndUploadAsync(key, scope, decodeWidth, op,
+                        decoded => PublishSurface(decoded, compositor, scope, effectiveKey, decodeWidth, op.Token));
+                },
                 scopedCancel.Token).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return loaded ? AcquireExact(scope, effectiveKey) : null;
@@ -110,7 +125,7 @@ internal sealed class ImageSurfaceCache
             return false;
         }
 
-        var effectiveKey = FormatKey(scope, key, decodeWidth);
+        var effectiveKey = new SurfaceKey(scope, key, decodeWidth);
         return _inflight.Promote(FormatWorkKey(effectiveKey), priority);
     }
 
@@ -123,7 +138,7 @@ internal sealed class ImageSurfaceCache
         ImageDecodePolicy.GetLookupTiers(decodeWidth, tiers, out var count);
         for (var i = 0; i < count; i++)
         {
-            if (AcquireExact(scope, FormatKey(scope, key, tiers[i])) is { } lease)
+            if (AcquireExact(scope, new SurfaceKey(scope, key, tiers[i])) is { } lease)
             {
                 return lease;
             }
@@ -132,7 +147,7 @@ internal sealed class ImageSurfaceCache
         return null;
     }
 
-    private SurfaceLease? AcquireExact(MediaSession.Scope scope, string effectiveKey)
+    private SurfaceLease? AcquireExact(MediaSession.Scope scope, SurfaceKey effectiveKey)
     {
         if (!_cache.TryAcquire(effectiveKey, out var inner) || inner is null)
         {
@@ -149,7 +164,7 @@ internal sealed class ImageSurfaceCache
     }
 
     private bool PublishSurface(DysonFileImageLoader.DecodedSoftwareFrame decoded, Compositor compositor,
-        MediaSession.Scope scope, string effectiveKey, int decodeWidth, CancellationToken token)
+        MediaSession.Scope scope, SurfaceKey effectiveKey, int decodeWidth, CancellationToken token)
     {
         var (device, generation) = EnsureGraphicsDevice(compositor, decoded.UploadDevice);
         var surface = CreateSurfaceDirectly(decoded, device);
@@ -267,11 +282,8 @@ internal sealed class ImageSurfaceCache
         Invalidated?.Invoke(this, EventArgs.Empty);
     }
 
-    private static string FormatKey(MediaSession.Scope scope, string key, int decodeWidth)
-        => $"{scope.OperationKey}:{decodeWidth}:{key}";
-
-    private static string FormatWorkKey(string effectiveKey)
-        => $"surf:{effectiveKey}";
+    private static string FormatWorkKey(SurfaceKey key)
+        => $"surf:{key.Scope.OperationKey}:{key.Width}:{key.Source}";
 
     internal sealed class CachedCompositionSurface(
         CompositionDrawingSurface surface,
@@ -294,9 +306,9 @@ internal sealed class ImageSurfaceCache
         }
     }
 
-    internal sealed class SurfaceLease(LeasedLruCache<string, CachedCompositionSurface>.Lease inner) : IDisposable
+    internal sealed class SurfaceLease(LeasedLruCache<SurfaceKey, CachedCompositionSurface>.Lease inner) : IDisposable
     {
-        private LeasedLruCache<string, CachedCompositionSurface>.Lease? _inner = inner;
+        private LeasedLruCache<SurfaceKey, CachedCompositionSurface>.Lease? _inner = inner;
 
         public bool TryGetSurface(out CompositionDrawingSurface? surface, out BitmapSize pixels)
             => TryGetSurface(out surface, out pixels, out _);

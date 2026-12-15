@@ -16,6 +16,8 @@ public sealed class PasswordVaultTokenStorage : ITokenStorage, IMultiAccountToke
     private const string AccessExpiresUserName = "access_token_expires_at";
 
     private readonly PasswordVault _vault = new();
+    private readonly object _gate = new();
+    private readonly Dictionary<(string Resource, string UserName), string?> _cache = [];
 
     public Task SaveTokensAsync(
         string accessToken,
@@ -186,11 +188,58 @@ public sealed class PasswordVaultTokenStorage : ITokenStorage, IMultiAccountToke
 
     private void Upsert(string resource, string userName, string secret)
     {
-        TryRemove(resource, userName);
-        _vault.Add(new PasswordCredential(resource, userName, secret));
+        lock (_gate)
+        {
+            var key = (resource, userName);
+            if (!_cache.TryGetValue(key, out var existing))
+            {
+                existing = TryGetCore_NoLock(resource, userName);
+                _cache[key] = existing;
+            }
+
+            if (string.Equals(existing, secret, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            TryRemoveCore_NoLock(resource, userName);
+            _vault.Add(new PasswordCredential(resource, userName, secret));
+            _cache[key] = secret;
+        }
     }
 
     private string? TryGet(string resource, string userName)
+    {
+        lock (_gate)
+        {
+            var key = (resource, userName);
+            if (_cache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+
+            var value = TryGetCore_NoLock(resource, userName);
+            _cache[key] = value;
+            return value;
+        }
+    }
+
+    private void TryRemove(string resource, string userName)
+    {
+        lock (_gate)
+        {
+            var key = (resource, userName);
+            if (_cache.TryGetValue(key, out var cached) && cached is null)
+            {
+                return;
+            }
+
+            TryRemoveCore_NoLock(resource, userName);
+            _cache[key] = null;
+        }
+    }
+
+    private string? TryGetCore_NoLock(string resource, string userName)
     {
         try
         {
@@ -204,7 +253,7 @@ public sealed class PasswordVaultTokenStorage : ITokenStorage, IMultiAccountToke
         }
     }
 
-    private void TryRemove(string resource, string userName)
+    private void TryRemoveCore_NoLock(string resource, string userName)
     {
         try
         {

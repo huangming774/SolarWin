@@ -64,6 +64,9 @@ public sealed partial class PostDetailPage : Page
         base.OnNavigatedFrom(e);
     }
 
+    private void AwardsExpander_OnExpanding(Expander sender, ExpanderExpandingEventArgs args)
+        => ViewModel.EnsureAwardsLoaded();
+
     private void OnPageSizeChanged(object sender, SizeChangedEventArgs args)
         => UpdateResponsiveLayout(args.NewSize.Width);
 

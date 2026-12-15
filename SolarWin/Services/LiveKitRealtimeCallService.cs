@@ -33,6 +33,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     private const int SurfaceShrinkAfterFrames = 120;
 
     private readonly object _gate = new();
+    private readonly object _canvasDeviceGate = new();
     private readonly ConcurrentDictionary<string, RemoteAudioSink> _audioSinks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _videoLoops = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _qualityByIdentity = new(StringComparer.Ordinal);
@@ -40,7 +41,10 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     // Per-tile frame handoff: latest-wins gate + double buffer so a slow UI thread
     // drops frames instead of piling multi-MB closures onto the DispatcherQueue.
     private readonly ConcurrentDictionary<string, TileFrameState> _frameStates = new(StringComparer.Ordinal);
-    private readonly CanvasDevice _videoCanvasDevice = CanvasDevice.GetSharedDevice();
+    private CanvasDevice? _videoCanvasDevice;
+    private volatile bool _videoPreviewVisible = true;
+    private const int MaxPreviewSurfaceWidth = 640;
+    private const int MaxPreviewSurfaceHeight = 360;
 
     private Room? _room;
     private AudioSource? _audioSource;
@@ -588,6 +592,57 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         });
     }
 
+    public void SetVideoPreviewVisible(bool visible)
+    {
+        _videoPreviewVisible = visible;
+    }
+
+    private CanvasDevice GetOrCreateVideoCanvasDevice()
+    {
+        var existing = _videoCanvasDevice;
+        if (existing is not null) return existing;
+
+        lock (_canvasDeviceGate)
+        {
+            if (_videoCanvasDevice is null)
+            {
+                var device = new CanvasDevice();
+                device.DeviceLost += OnVideoCanvasDeviceLost;
+                _videoCanvasDevice = device;
+            }
+
+            return _videoCanvasDevice;
+        }
+    }
+
+    private void OnVideoCanvasDeviceLost(CanvasDevice sender, object args)
+    {
+        lock (_canvasDeviceGate)
+        {
+            if (ReferenceEquals(_videoCanvasDevice, sender))
+            {
+                sender.DeviceLost -= OnVideoCanvasDeviceLost;
+                _videoCanvasDevice = null;
+            }
+        }
+
+        foreach (var state in _frameStates.Values)
+        {
+            state.ResetGpuBitmap();
+        }
+
+        EnqueueUi(() =>
+        {
+            foreach (var tile in VideoTiles)
+            {
+                tile.GpuSurface = null;
+                tile.SurfaceWidth = 0;
+                tile.SurfaceHeight = 0;
+                tile.Bitmap = null;
+            }
+        });
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
@@ -597,6 +652,18 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
         _disposed = true;
         await DisconnectAsync().ConfigureAwait(false);
+        CanvasDevice? deviceToDispose;
+        lock (_canvasDeviceGate)
+        {
+            deviceToDispose = _videoCanvasDevice;
+            _videoCanvasDevice = null;
+        }
+
+        if (deviceToDispose is not null)
+        {
+            deviceToDispose.DeviceLost -= OnVideoCanvasDeviceLost;
+            deviceToDispose.Dispose();
+        }
     }
 
     // —— Media setup ——
@@ -818,23 +885,21 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                 throw new InvalidOperationException("未找到摄像头彩色帧源");
             }
 
+            var preferredFormat = SelectBestCameraFormat(colorSource.SupportedFormats, width, height);
             string? subtype = null;
-            foreach (var fmt in colorSource.SupportedFormats)
+            if (preferredFormat is not null)
             {
-                if (string.Equals(fmt.Subtype, MediaEncodingSubtypes.Bgra8, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(fmt.Subtype, "BGRA8", StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    subtype = fmt.Subtype;
-                    try
+                    await colorSource.SetFormatAsync(preferredFormat);
+                    if (IsBgra8Subtype(preferredFormat.Subtype))
                     {
-                        await colorSource.SetFormatAsync(fmt);
+                        subtype = preferredFormat.Subtype;
                     }
-                    catch
-                    {
-                        // ignore
-                    }
-
-                    break;
+                }
+                catch
+                {
+                    // Fall back to default camera format if driver rejects format switch.
                 }
             }
 
@@ -889,8 +954,9 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             // frameRef alone never releases it and the frame pool eventually stalls.
             SoftwareBitmap? converted = null;
             var bgra = sb;
+            // Camera frames are opaque (BitmapAlphaMode.Ignore or Premultiplied); skip CPU conversion when already Bgra8.
             if (sb.BitmapPixelFormat != BitmapPixelFormat.Bgra8
-                || sb.BitmapAlphaMode != BitmapAlphaMode.Premultiplied)
+                || (sb.BitmapAlphaMode != BitmapAlphaMode.Premultiplied && sb.BitmapAlphaMode != BitmapAlphaMode.Ignore))
             {
                 converted = SoftwareBitmap.Convert(sb, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
                 bgra = converted;
@@ -908,9 +974,15 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
                 const string key = "local:camera";
                 var state = _frameStates.GetOrAdd(key, static _ => new TileFrameState());
-                var scratch = state.GetWriteBuffer(needed);
-                bgra.CopyToBuffer(scratch.AsBuffer(0, needed));
-                _videoSource.CaptureFrame(new VideoFrame(w, h, VideoBufferType.Bgra, scratch));
+                var scratch = state.GetWriteBuffer(needed, out var writeSlice);
+                bgra.CopyToBuffer(writeSlice);
+                _videoSource.CaptureFrame(state.GetReusableVideoFrame(w, h, scratch));
+
+                // Pause local GPU preview uploads & UI blits when call panel is closed or hidden.
+                if (!_videoPreviewVisible)
+                {
+                    return;
+                }
 
                 // Latest-wins: skip preview GPU upload & UI blit while a previous one is still queued.
                 if (Interlocked.CompareExchange(ref state.UiPending, 1, 0) != 0)
@@ -919,7 +991,8 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                 }
 
                 // Upload CPU pixels → GPU CanvasBitmap on the camera thread (zero UI-thread pixel upload).
-                if (!state.UploadFrame(_videoCanvasDevice, scratch, needed, w, h))
+                var device = GetOrCreateVideoCanvasDevice();
+                if (!state.UploadFrame(device, writeSlice, w, h))
                 {
                     Interlocked.Exchange(ref state.UiPending, 0);
                     return;
@@ -929,8 +1002,9 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                 {
                     try
                     {
+                        if (!_videoPreviewVisible) return;
                         var tile = UpsertTile(key, "我", isLocal: true, screen: false);
-                        PresentUploadedFrame(tile, state, w, h);
+                        PresentUploadedFrame(tile, state, device, w, h);
                         var previousLocal = LocalVideo;
                         LocalVideo = tile.Bitmap;
                         if (!ReferenceEquals(previousLocal, LocalVideo))
@@ -946,7 +1020,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                     {
                         Interlocked.Exchange(ref state.UiPending, 0);
                     }
-                }, () => Interlocked.Exchange(ref state.UiPending, 0));
+                }, state.ClearPendingAction);
             }
             finally
             {
@@ -1194,6 +1268,12 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                         continue;
                     }
 
+                    // Skip CPU copy, GPU upload, and UI dispatch when the call video panel is hidden.
+                    if (!_videoPreviewVisible)
+                    {
+                        continue;
+                    }
+
                     var state = _frameStates.GetOrAdd(key, static _ => new TileFrameState());
                     // Latest-wins: UI still busy with the previous frame → drop this one
                     // before spending a copy on it. Prevents unbounded DispatcherQueue growth.
@@ -1211,12 +1291,13 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                             continue;
                         }
 
-                        var buf = state.GetWriteBuffer(needed);
+                        var buf = state.GetWriteBuffer(needed, out var writeSlice);
                         span[..needed].CopyTo(buf);
 
                         // Upload CPU pixels → GPU texture on the decode thread so the UI thread
                         // only performs a lightweight GPU-to-GPU blit onto the CanvasImageSource.
-                        if (!state.UploadFrame(_videoCanvasDevice, buf, needed, w, h))
+                        var device = GetOrCreateVideoCanvasDevice();
+                        if (!state.UploadFrame(device, writeSlice, w, h))
                         {
                             Interlocked.Exchange(ref state.UiPending, 0);
                             continue;
@@ -1226,12 +1307,13 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                         {
                             try
                             {
+                                if (!_videoPreviewVisible) return;
                                 if (!_tilesByKey.TryGetValue(key, out var tile))
                                 {
                                     tile = UpsertTile(key, displayName, isLocal: false, screen: isScreen);
                                 }
 
-                                PresentUploadedFrame(tile, state, w, h);
+                                PresentUploadedFrame(tile, state, device, w, h);
                                 if (tile.Bitmap is null) return;
 
                                 var previousFocused = FocusedRemoteVideo;
@@ -1258,7 +1340,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                             {
                                 Interlocked.Exchange(ref state.UiPending, 0);
                             }
-                        }, () => Interlocked.Exchange(ref state.UiPending, 0));
+                        }, state.ClearPendingAction);
                     }
                     catch
                     {
@@ -1307,6 +1389,12 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     {
         var identity = e.Participant?.Identity ?? "local";
         var q = MapQuality(e.Quality);
+        if (_qualityByIdentity.TryGetValue(identity, out var previousQuality)
+            && string.Equals(previousQuality, q, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         _qualityByIdentity[identity] = q;
 
         if (e.Participant is LocalParticipant || string.Equals(identity, _room?.LocalParticipant?.Identity, StringComparison.Ordinal))
@@ -1512,19 +1600,84 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         return screen ? $"remote:{identity}:screen" : $"remote:{identity}";
     }
 
-    private void PresentUploadedFrame(CallVideoTile tile, TileFrameState state, int width, int height)
+    private static bool IsBgra8Subtype(string? subtype)
+        => string.Equals(subtype, MediaEncodingSubtypes.Bgra8, StringComparison.OrdinalIgnoreCase)
+           || string.Equals(subtype, "BGRA8", StringComparison.OrdinalIgnoreCase);
+
+    private static MediaFrameFormat? SelectBestCameraFormat(
+        IReadOnlyList<MediaFrameFormat> formats,
+        int targetWidth,
+        int targetHeight)
+    {
+        MediaFrameFormat? best = null;
+        var bestRank = int.MaxValue;
+        long bestAreaDelta = long.MaxValue;
+        double bestFpsPenalty = double.MaxValue;
+        var targetArea = (long)targetWidth * targetHeight;
+
+        for (var i = 0; i < formats.Count; i++)
+        {
+            var fmt = formats[i];
+            var w = (int)(fmt.VideoFormat?.Width ?? 0);
+            var h = (int)(fmt.VideoFormat?.Height ?? 0);
+            if (w <= 0 || h <= 0) continue;
+
+            var fps = fmt.FrameRate.Denominator > 0
+                ? (double)fmt.FrameRate.Numerator / fmt.FrameRate.Denominator
+                : 30.0;
+            var meetsMinSize = w >= targetWidth && h >= targetHeight;
+            var isBgra = IsBgra8Subtype(fmt.Subtype);
+            var reasonableFps = fps >= 15.0 && fps <= 31.0;
+
+            // Lower rank wins: prefer meeting 640x360, <=30fps, and native BGRA8 without picking 4K60.
+            var rank = (meetsMinSize ? 0 : 4) + (reasonableFps ? 0 : 2) + (isBgra ? 0 : 1);
+            var area = (long)w * h;
+            var areaDelta = meetsMinSize ? area - targetArea : targetArea - area;
+            var fpsPenalty = Math.Abs(fps - 30.0);
+
+            if (rank < bestRank
+                || (rank == bestRank && areaDelta < bestAreaDelta)
+                || (rank == bestRank && areaDelta == bestAreaDelta && fpsPenalty < bestFpsPenalty))
+            {
+                best = fmt;
+                bestRank = rank;
+                bestAreaDelta = areaDelta;
+                bestFpsPenalty = fpsPenalty;
+            }
+        }
+
+        return best;
+    }
+
+    private static (int Width, int Height) FitPreviewSurfaceSize(int width, int height)
+    {
+        if (width <= MaxPreviewSurfaceWidth && height <= MaxPreviewSurfaceHeight)
+        {
+            return (width, height);
+        }
+
+        var scale = Math.Min(
+            (double)MaxPreviewSurfaceWidth / width,
+            (double)MaxPreviewSurfaceHeight / height);
+        return (Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
+    }
+
+    private void PresentUploadedFrame(CallVideoTile tile, TileFrameState state, CanvasDevice device, int width, int height)
     {
         if (width <= 0 || height <= 0)
         {
             return;
         }
 
+        // Cap surface to panel preview dimensions so 1080p/4K remote streams never allocate 8–33 MB D2D surfaces.
+        var (boundedWidth, boundedHeight) = FitPreviewSurfaceSize(width, height);
+
         // CanvasImageSource (Win2D for WinUI 3) has no deterministic Dispose API — the
-        // D2D surface is reclaimed only via finalization. Keep the largest surface seen
+        // D2D surface is reclaimed only via finalization. Keep the largest bounded surface seen
         // by this tile and scale subsequent smaller adaptive-resolution frames into it,
         // so resolution oscillation does not continuously allocate native surfaces.
         var surfaceArea = (long)tile.SurfaceWidth * tile.SurfaceHeight;
-        var frameArea = (long)width * height;
+        var frameArea = (long)boundedWidth * boundedHeight;
         if (surfaceArea > frameArea * 2)
         {
             tile.SurfaceSmallFrameCount++;
@@ -1536,15 +1689,15 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
         var shouldShrinkSurface = tile.SurfaceSmallFrameCount >= SurfaceShrinkAfterFrames;
         if (tile.GpuSurface is null
-            || width > tile.SurfaceWidth
-            || height > tile.SurfaceHeight
+            || boundedWidth > tile.SurfaceWidth
+            || boundedHeight > tile.SurfaceHeight
             || shouldShrinkSurface)
         {
-            var surfaceWidth = shouldShrinkSurface ? width : Math.Max(width, tile.SurfaceWidth);
-            var surfaceHeight = shouldShrinkSurface ? height : Math.Max(height, tile.SurfaceHeight);
+            var surfaceWidth = shouldShrinkSurface ? boundedWidth : Math.Max(boundedWidth, tile.SurfaceWidth);
+            var surfaceHeight = shouldShrinkSurface ? boundedHeight : Math.Max(boundedHeight, tile.SurfaceHeight);
             tile.Bitmap = null;
             tile.GpuSurface = null;
-            tile.GpuSurface = new CanvasImageSource(_videoCanvasDevice, surfaceWidth, surfaceHeight, 96);
+            tile.GpuSurface = new CanvasImageSource(device, surfaceWidth, surfaceHeight, 96);
             tile.SurfaceWidth = surfaceWidth;
             tile.SurfaceHeight = surfaceHeight;
             tile.SurfaceSmallFrameCount = 0;
@@ -1833,16 +1986,28 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         private const int ShrinkAfterFrames = 120;
 
         public int UiPending;
+        public Action ClearPendingAction { get; }
 
         private readonly object _bitmapGate = new();
         private byte[]? _buffer;
+        private Windows.Storage.Streams.IBuffer? _cachedSlice;
+        private int _cachedSliceLength;
+        private VideoFrame? _cachedVideoFrame;
+        private int _cachedVideoFrameWidth;
+        private int _cachedVideoFrameHeight;
+        private byte[]? _cachedVideoFrameBuffer;
         private int _smallFrameCount;
         private CanvasBitmap? _gpuBitmap;
         private int _gpuWidth;
         private int _gpuHeight;
         private bool _disposed;
 
-        public byte[] GetWriteBuffer(int needed)
+        public TileFrameState()
+        {
+            ClearPendingAction = () => Interlocked.Exchange(ref UiPending, 0);
+        }
+
+        public byte[] GetWriteBuffer(int needed, out Windows.Storage.Streams.IBuffer slice)
         {
             var currentCapacity = _buffer?.Length ?? 0;
             if (currentCapacity > (long)needed * 2)
@@ -1851,6 +2016,8 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                 if (_smallFrameCount >= ShrinkAfterFrames)
                 {
                     _buffer = new byte[needed];
+                    _cachedSlice = null;
+                    _cachedVideoFrame = null;
                     _smallFrameCount = 0;
                 }
             }
@@ -1862,21 +2029,43 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             if (_buffer is null || _buffer.Length < needed)
             {
                 _buffer = new byte[needed];
+                _cachedSlice = null;
+                _cachedVideoFrame = null;
             }
 
+            if (_cachedSlice is null || _cachedSliceLength != needed)
+            {
+                _cachedSlice = _buffer.AsBuffer(0, needed);
+                _cachedSliceLength = needed;
+            }
+
+            slice = _cachedSlice;
             return _buffer;
         }
 
-        public bool UploadFrame(CanvasDevice device, byte[] bgra, int byteLength, int width, int height)
+        public VideoFrame GetReusableVideoFrame(int width, int height, byte[] buffer)
         {
-            if (width <= 0 || height <= 0 || byteLength <= 0 || bgra.Length < byteLength)
+            if (_cachedVideoFrame is null
+                || _cachedVideoFrameWidth != width
+                || _cachedVideoFrameHeight != height
+                || !ReferenceEquals(_cachedVideoFrameBuffer, buffer))
+            {
+                _cachedVideoFrame = new VideoFrame(width, height, VideoBufferType.Bgra, buffer);
+                _cachedVideoFrameWidth = width;
+                _cachedVideoFrameHeight = height;
+                _cachedVideoFrameBuffer = buffer;
+            }
+
+            return _cachedVideoFrame;
+        }
+
+        public bool UploadFrame(CanvasDevice device, Windows.Storage.Streams.IBuffer slice, int width, int height)
+        {
+            if (width <= 0 || height <= 0 || slice.Length == 0)
             {
                 return false;
             }
 
-            // Slice exact byte length so oversized reusable buffers after resolution shrink
-            // never fail Win2D's SetPixelBytes / CreateFromBytes buffer-size validation.
-            var slice = bgra.AsBuffer(0, byteLength);
             lock (_bitmapGate)
             {
                 if (_disposed)
@@ -1884,7 +2073,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                     return false;
                 }
 
-                if (_gpuBitmap is null || _gpuWidth != width || _gpuHeight != height)
+                if (_gpuBitmap is null || _gpuWidth != width || _gpuHeight != height || !ReferenceEquals(_gpuBitmap.Device, device))
                 {
                     _gpuBitmap?.Dispose();
                     _gpuBitmap = CanvasBitmap.CreateFromBytes(
@@ -1905,6 +2094,17 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             }
         }
 
+        public void ResetGpuBitmap()
+        {
+            lock (_bitmapGate)
+            {
+                _gpuBitmap?.Dispose();
+                _gpuBitmap = null;
+                _gpuWidth = 0;
+                _gpuHeight = 0;
+            }
+        }
+
         public void DrawUploadedToSurface(
             CanvasImageSource surface,
             int surfaceWidth,
@@ -1914,7 +2114,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         {
             lock (_bitmapGate)
             {
-                if (_disposed || _gpuBitmap is null)
+                if (_disposed || _gpuBitmap is null || !ReferenceEquals(_gpuBitmap.Device, surface.Device))
                 {
                     return;
                 }
@@ -1942,6 +2142,9 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                 _gpuWidth = 0;
                 _gpuHeight = 0;
                 _buffer = null;
+                _cachedSlice = null;
+                _cachedVideoFrame = null;
+                _cachedVideoFrameBuffer = null;
             }
         }
     }

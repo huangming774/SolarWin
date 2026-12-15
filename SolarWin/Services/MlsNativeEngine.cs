@@ -78,6 +78,9 @@ public sealed class MlsNativeEngine : IMlsNativeEngine
     public async Task<byte[]> ExportGroupInfoAsync(byte[] groupId, byte[] signer, CancellationToken cancellationToken = default)
         => (await CallAsync<object, BytesValue>("export_group_info", new { group_id = groupId, signer }, cancellationToken)).GroupInfo!;
 
+    public Task<MlsNativeGroupSnapshot> ExportGroupSnapshotAsync(byte[] groupId, byte[] signer, CancellationToken cancellationToken = default)
+        => CallAsync<object, MlsNativeGroupSnapshot>("export_group_snapshot", new { group_id = groupId, signer }, cancellationToken);
+
     public Task<MlsNativeAddMembersResult> AddMembersAsync(byte[] groupId, byte[] signer, IReadOnlyList<byte[]> keyPackages, CancellationToken cancellationToken = default)
         => CallAsync<object, MlsNativeAddMembersResult>("add_members", new { group_id = groupId, signer, key_packages = keyPackages }, cancellationToken);
 
@@ -103,10 +106,16 @@ public sealed class MlsNativeEngine : IMlsNativeEngine
         => CallAsync<object, MlsNativeCommitResult>("remove_members", new { group_id = groupId, signer, member_indices = memberIndices }, cancellationToken);
 
     public async Task<byte[]> EncryptAsync(byte[] groupId, byte[] signer, byte[] message, byte[]? aad = null, CancellationToken cancellationToken = default)
-        => (await CallAsync<object, BytesValue>("create_message", new { group_id = groupId, signer, message, aad }, cancellationToken)).Ciphertext!;
+        => (await EncryptWithEpochAsync(groupId, signer, message, aad, cancellationToken).ConfigureAwait(false)).Ciphertext;
+
+    public Task<MlsNativeEncryptResult> EncryptWithEpochAsync(byte[] groupId, byte[] signer, byte[] message, byte[]? aad = null, CancellationToken cancellationToken = default)
+        => CallAsync<object, MlsNativeEncryptResult>("create_message", new { group_id = groupId, signer, message, aad }, cancellationToken);
 
     public Task<MlsNativeProcessedMessage> ProcessAsync(byte[] groupId, byte[] message, CancellationToken cancellationToken = default)
         => CallAsync<object, MlsNativeProcessedMessage>("process_message", new { group_id = groupId, message }, cancellationToken);
+
+    public Task<MlsNativeProcessBatchResult> ProcessBatchAsync(byte[] groupId, IReadOnlyList<byte[]> messages, CancellationToken cancellationToken = default)
+        => CallAsync<object, MlsNativeProcessBatchResult>("process_messages_batch", new { group_id = groupId, messages }, cancellationToken);
 
     public Task DeleteGroupAsync(byte[] groupId, CancellationToken cancellationToken = default)
         => CallNoResultAsync("delete_group", new { group_id = groupId }, cancellationToken);
@@ -124,21 +133,16 @@ public sealed class MlsNativeEngine : IMlsNativeEngine
             var requestJson = new byte[serialized.Length + 1]; // C ABI expects NUL-terminated UTF-8.
             serialized.CopyTo(requestJson, 0);
             CryptographicOperations.ZeroMemory(serialized);
-            byte[]? responseJson = null;
             try
             {
-                responseJson = await Task.Run(() =>
+                var response = await Task.Run(() =>
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var pointer = NativeMethods.Call(_handle, operation, requestJson);
                     if (pointer == 0) throw new MlsNativeException("MLS 原生桥接未返回结果。");
-                    var length = 0;
                     try
                     {
-                        while (Marshal.ReadByte(pointer, length) != 0) length++;
-                        var bytes = new byte[length];
-                        Marshal.Copy(pointer, bytes, 0, length);
-                        return bytes;
+                        return DeserializeResponseFromPointer<TValue>(pointer);
                     }
                     finally
                     {
@@ -146,17 +150,14 @@ public sealed class MlsNativeEngine : IMlsNativeEngine
                         // do not alter its bytes before the owning Rust allocator frees it.
                         NativeMethods.FreeString(pointer);
                     }
-                }, cancellationToken).ConfigureAwait(false);
-
-            var response = JsonSerializer.Deserialize<BridgeResponse<TValue>>(responseJson, JsonDefaults.Options)
-                ?? throw new MlsNativeException("MLS 原生桥接返回了无效 JSON。");
-            if (!response.Ok) throw new MlsNativeException(response.Error ?? "MLS 操作失败。");
-            return response.Value ?? throw new MlsNativeException("MLS 原生桥接响应缺少 value。");
+                }, cancellationToken).ConfigureAwait(false)
+                    ?? throw new MlsNativeException("MLS 原生桥接返回了无效 JSON。");
+                if (!response.Ok) throw new MlsNativeException(response.Error ?? "MLS 操作失败。");
+                return response.Value ?? throw new MlsNativeException("MLS 原生桥接响应缺少 value。");
             }
             finally
             {
                 CryptographicOperations.ZeroMemory(requestJson);
-                if (responseJson is not null) CryptographicOperations.ZeroMemory(responseJson);
             }
         }
         finally
@@ -178,6 +179,12 @@ public sealed class MlsNativeEngine : IMlsNativeEngine
             _gate.Release();
             _gate.Dispose();
         }
+    }
+
+    private static unsafe BridgeResponse<TValue>? DeserializeResponseFromPointer<TValue>(nint pointer)
+    {
+        var span = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)pointer);
+        return JsonSerializer.Deserialize<BridgeResponse<TValue>>(span, JsonDefaults.Options);
     }
 
     private sealed record BridgeResponse<T>(bool Ok, T? Value, string? Error);

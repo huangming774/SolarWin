@@ -22,13 +22,22 @@ public sealed class DeepLinkService : IDeepLinkService
                 return;
             }
 
+            var expectedCmd = $"\"{exe}\" \"%1\"";
+            using (var existingCmd = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{DeepLinkParser.ProtocolScheme}\shell\open\command"))
+            {
+                if (string.Equals(existingCmd?.GetValue(string.Empty) as string, expectedCmd, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+            }
+
             using var key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{DeepLinkParser.ProtocolScheme}");
             key?.SetValue(string.Empty, "URL:Solar Network Protocol");
             key?.SetValue("URL Protocol", string.Empty);
             using var icon = key?.CreateSubKey("DefaultIcon");
             icon?.SetValue(string.Empty, $"\"{exe}\",0");
             using var cmd = key?.CreateSubKey(@"shell\open\command");
-            cmd?.SetValue(string.Empty, $"\"{exe}\" \"%1\"");
+            cmd?.SetValue(string.Empty, expectedCmd);
         }
         catch
         {

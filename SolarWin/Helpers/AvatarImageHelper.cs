@@ -49,7 +49,7 @@ public static class AvatarImageHelper
         try
         {
             var client = httpClientFactory.CreateClient(SolarApiClient.HttpClientName);
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            using var request = HttpClientTransportDefaults.CreateRequest(client, HttpMethod.Get, uri);
             var token = await tokenStorage.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(token))
             {

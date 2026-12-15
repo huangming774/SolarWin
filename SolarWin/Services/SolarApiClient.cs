@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
@@ -19,6 +20,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     private const int MaxAttempts = 3;
 
+    private static readonly MediaTypeHeaderValue JsonMediaType = new("application/json") { CharSet = "utf-8" };
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ITokenStorage _tokenStorage;
     private readonly IMlsDeviceIdProvider _mlsDeviceIdProvider;
@@ -26,6 +28,7 @@ public sealed class SolarApiClient : ISolarApiClient
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly ConcurrentDictionary<(string Path, long Session), Lazy<Task<byte[]>>> _chatOverviewRequests = new();
     private string? _overrideBearer;
+    private volatile bool _preferApiUploadPrefix;
 
 
     public SolarApiClient(
@@ -50,14 +53,14 @@ public sealed class SolarApiClient : ISolarApiClient
         => SendAsync<TResponse>(HttpMethod.Get, relativePath, content: null, cancellationToken);
 
     public Task<TResponse> PostAsync<TRequest, TResponse>(string relativePath, TRequest body, CancellationToken cancellationToken = default)
-        => SendAsync<TResponse>(HttpMethod.Post, relativePath, JsonContent.Create(body, options: JsonDefaults.Options), cancellationToken);
+        => SendAsync<TResponse>(HttpMethod.Post, relativePath, CreateJsonContentFactory(body), cancellationToken);
 
     public async Task PostAsync<TRequest>(string relativePath, TRequest body, CancellationToken cancellationToken = default)
     {
         using var response = await SendCoreAsync(
                 HttpMethod.Post,
                 relativePath,
-                JsonContent.Create(body, options: JsonDefaults.Options),
+                CreateJsonContentFactory(body),
                 allowRefresh: true,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -66,7 +69,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task PostAsync(string relativePath, CancellationToken cancellationToken = default)
     {
-        using var response = await SendCoreAsync(HttpMethod.Post, relativePath, content: null, allowRefresh: true, cancellationToken)
+        using var response = await SendCoreAsync(HttpMethod.Post, relativePath, contentFactory: null, allowRefresh: true, cancellationToken)
             .ConfigureAwait(false);
         await EnsureSuccessAsync(response).ConfigureAwait(false);
     }
@@ -75,14 +78,14 @@ public sealed class SolarApiClient : ISolarApiClient
         => SendAsync<TResponse>(HttpMethod.Post, relativePath, content: null, cancellationToken);
 
     public Task<TResponse> PatchAsync<TRequest, TResponse>(string relativePath, TRequest body, CancellationToken cancellationToken = default)
-        => SendAsync<TResponse>(HttpMethod.Patch, relativePath, JsonContent.Create(body, options: JsonDefaults.Options), cancellationToken);
+        => SendAsync<TResponse>(HttpMethod.Patch, relativePath, CreateJsonContentFactory(body), cancellationToken);
 
     public async Task PatchAsync<TRequest>(string relativePath, TRequest body, CancellationToken cancellationToken = default)
     {
         using var response = await SendCoreAsync(
                 HttpMethod.Patch,
                 relativePath,
-                JsonContent.Create(body, options: JsonDefaults.Options),
+                CreateJsonContentFactory(body),
                 allowRefresh: true,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -91,7 +94,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task DeleteAsync(string relativePath, CancellationToken cancellationToken = default)
     {
-        using var response = await SendCoreAsync(HttpMethod.Delete, relativePath, content: null, allowRefresh: true, cancellationToken)
+        using var response = await SendCoreAsync(HttpMethod.Delete, relativePath, contentFactory: null, allowRefresh: true, cancellationToken)
             .ConfigureAwait(false);
         await EnsureSuccessAsync(response).ConfigureAwait(false);
     }
@@ -101,7 +104,7 @@ public sealed class SolarApiClient : ISolarApiClient
         using var response = await SendCoreAsync(
                 HttpMethod.Delete,
                 relativePath,
-                JsonContent.Create(body, options: JsonDefaults.Options),
+                CreateJsonContentFactory(body),
                 allowRefresh: true,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -160,20 +163,7 @@ public sealed class SolarApiClient : ISolarApiClient
         }
         catch (SolarApiException)
         {
-            // fall through
-        }
-
-        try
-        {
-            var padlock = await GetAsync<SnAccount>("/stargate/accounts/me", cancellationToken).ConfigureAwait(false);
-            if (padlock.Profile is not null)
-            {
-                return padlock.Profile;
-            }
-        }
-        catch (SolarApiException)
-        {
-            // fall through
+            // fall through to /stargate/auth/me
         }
 
         var me = await GetMeAsync(cancellationToken).ConfigureAwait(false);
@@ -330,6 +320,8 @@ public sealed class SolarApiClient : ISolarApiClient
         }
     }
 
+    private static readonly string[] UnreadCountKeys = ["count", "unread", "data", "total"];
+
     public async Task<int> GetChatUnreadCountAsync(CancellationToken cancellationToken = default)
     {
         var json = await GetStringAsync("/messager/chat/unread", cancellationToken).ConfigureAwait(false);
@@ -337,7 +329,7 @@ public sealed class SolarApiClient : ISolarApiClient
         var root = doc.RootElement;
         if (root.ValueKind == JsonValueKind.Number && root.TryGetInt32(out var count)) return count;
         if (root.ValueKind == JsonValueKind.Object)
-            foreach (var key in new[] { "count", "unread", "data", "total" })
+            foreach (var key in UnreadCountKeys)
                 if (root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out count))
                     return count;
         throw new SolarApiException("Unread count response has an unsupported shape.");
@@ -430,8 +422,7 @@ public sealed class SolarApiClient : ISolarApiClient
         take = take <= 0 ? 20 : take;
         offset = Math.Max(0, offset);
         var path = $"/messager/chat/{roomId:D}/messages/{messageId:D}/reactions?offset={offset}&take={take}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnChatReaction>(json);
+        return await GetListAsync<SnChatReaction>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnChatMessagePin> PinMessageAsync(
@@ -453,8 +444,7 @@ public sealed class SolarApiClient : ISolarApiClient
         CancellationToken cancellationToken = default)
     {
         var path = $"/messager/chat/{roomId:D}/pins?includeExpired={(includeExpired ? "true" : "false")}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnChatMessagePin>(json);
+        return await GetListAsync<SnChatMessagePin>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnChatMessage> SendPlaceholderMessageAsync(
@@ -571,8 +561,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnChatMember>> GetChatMembersAsync(Guid roomId, CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync($"/messager/chat/{roomId:D}/members", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnChatMember>(json);
+        return await GetListAsync<SnChatMember>($"/messager/chat/{roomId:D}/members", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnChatMember> GetMyChatMembershipAsync(Guid roomId, CancellationToken cancellationToken = default)
@@ -639,8 +628,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnChatRoom>> GetChatInvitesAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/messager/chat/invites", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnChatRoom>(json);
+        return await GetListAsync<SnChatRoom>("/messager/chat/invites", cancellationToken).ConfigureAwait(false);
     }
 
     public Task AcceptChatInviteAsync(Guid roomId, CancellationToken cancellationToken = default)
@@ -653,17 +641,13 @@ public sealed class SolarApiClient : ISolarApiClient
         Guid roomId,
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync($"/messager/chat/{roomId:D}/subscriptions", cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<RoomSubscriptionEntry>(json);
+        return await GetListAsync<RoomSubscriptionEntry>($"/messager/chat/{roomId:D}/subscriptions", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<AccountSubscriptionEntry>> GetMyChatSubscriptionsAsync(
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/messager/chat/accounts/me/subscriptions", cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<AccountSubscriptionEntry>(json);
+        return await GetListAsync<AccountSubscriptionEntry>("/messager/chat/accounts/me/subscriptions", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<ChatAccountStatusResponse> GetMyChatStatusAsync(CancellationToken cancellationToken = default)
@@ -671,8 +655,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnChatGroup>> GetChatGroupsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/messager/chat/groups", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnChatGroup>(json);
+        return await GetListAsync<SnChatGroup>("/messager/chat/groups", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnChatGroup> UpdateChatGroupAsync(
@@ -696,50 +679,81 @@ public sealed class SolarApiClient : ISolarApiClient
         return PatchAsync($"/messager/chat/rooms/{roomId:D}/group", body, cancellationToken);
     }
 
-    public async Task<List<Autocompletion>> AutocompleteChatAsync(
+    public Task<List<Autocompletion>> AutocompleteChatAsync(
         Guid roomId,
         string content,
         CancellationToken cancellationToken = default)
     {
         var body = new AutocompletionRequest { Content = content };
-        var json = await PostForStringAsync(
-                $"/messager/chat/{roomId:D}/autocomplete",
-                body,
-                cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<Autocompletion>(json);
+        return PostListAsync<AutocompletionRequest, Autocompletion>(
+            $"/messager/chat/{roomId:D}/autocomplete",
+            body,
+            cancellationToken);
     }
 
     public async Task<List<ChatBotCommand>> GetBotCommandsAsync(Guid roomId, CancellationToken cancellationToken = default)
     {
         // OpenAPI: object map { "botKey": [ SnBotCommand, ... ], ... } — sometimes a bare array.
-        var json = await GetStringAsync($"/messager/chat/{roomId:D}/bots/commands", cancellationToken)
+        using var response = await SendCoreAsync(
+                HttpMethod.Get,
+                $"/messager/chat/{roomId:D}/bots/commands",
+                contentFactory: null,
+                allowRefresh: true,
+                cancellationToken)
             .ConfigureAwait(false);
-        return ParseBotCommandsMap(json);
-    }
-
-    private static List<ChatBotCommand> ParseBotCommandsMap(string json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
+        await EnsureSuccessAsync(response).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        if (stream.CanSeek && stream.Length == 0)
         {
             return [];
         }
 
         try
         {
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            var list = new List<ChatBotCommand>();
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            return ParseBotCommandsMap(doc.RootElement);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
 
-            if (root.ValueKind == JsonValueKind.Array)
+    private static List<ChatBotCommand> ParseBotCommandsMap(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            return JsonListParser.DeserializeArrayLenient<ChatBotCommand>(root);
+        }
+
+        var list = new List<ChatBotCommand>();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            // Prefer nested data if present without re-serializing to a raw JSON string.
+            if (root.TryGetProperty("data", out var data) && data.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
             {
-                foreach (var el in root.EnumerateArray())
+                return ParseBotCommandsMap(data);
+            }
+
+            foreach (var prop in root.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var cmd in JsonListParser.DeserializeArrayLenient<ChatBotCommand>(prop.Value))
+                    {
+                        cmd.BotKey = prop.Name;
+                        list.Add(cmd);
+                    }
+                }
+                else if (prop.Value.ValueKind == JsonValueKind.Object)
                 {
                     try
                     {
-                        var cmd = el.Deserialize<ChatBotCommand>(JsonDefaults.Options);
+                        var cmd = prop.Value.Deserialize<ChatBotCommand>(JsonDefaults.Options);
                         if (cmd is not null)
                         {
+                            cmd.BotKey ??= prop.Name;
                             list.Add(cmd);
                         }
                     }
@@ -748,66 +762,10 @@ public sealed class SolarApiClient : ISolarApiClient
                         // skip
                     }
                 }
-
-                return list;
             }
-
-            if (root.ValueKind == JsonValueKind.Object)
-            {
-                // Prefer nested data if present
-                if (root.TryGetProperty("data", out var data) && data.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
-                {
-                    return ParseBotCommandsMap(data.GetRawText());
-                }
-
-                foreach (var prop in root.EnumerateObject())
-                {
-                    if (prop.Value.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var el in prop.Value.EnumerateArray())
-                        {
-                            try
-                            {
-                                var cmd = el.Deserialize<ChatBotCommand>(JsonDefaults.Options);
-                                if (cmd is null)
-                                {
-                                    continue;
-                                }
-
-                                cmd.BotKey = prop.Name;
-                                list.Add(cmd);
-                            }
-                            catch (JsonException)
-                            {
-                                // skip
-                            }
-                        }
-                    }
-                    else if (prop.Value.ValueKind == JsonValueKind.Object)
-                    {
-                        try
-                        {
-                            var cmd = prop.Value.Deserialize<ChatBotCommand>(JsonDefaults.Options);
-                            if (cmd is not null)
-                            {
-                                cmd.BotKey ??= prop.Name;
-                                list.Add(cmd);
-                            }
-                        }
-                        catch (JsonException)
-                        {
-                            // skip
-                        }
-                    }
-                }
-            }
-
-            return list;
         }
-        catch (JsonException)
-        {
-            return JsonListParser.ParseList<ChatBotCommand>(json);
-        }
+
+        return list;
     }
 
     public Task MarkDeviceJoinedRoomAsync(Guid roomId, CancellationToken cancellationToken = default)
@@ -1006,9 +964,7 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<List<SnChatRoom>> GetRealmChatRoomsAsync(string slug, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(slug);
-        var json = await GetStringAsync($"/messager/realms/{Uri.EscapeDataString(slug)}/chat", cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<SnChatRoom>(json);
+        return await GetListAsync<SnChatRoom>($"/messager/realms/{Uri.EscapeDataString(slug)}/chat", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<JoinCallResponse> JoinRealtimeCallAsync(Guid roomId, CancellationToken cancellationToken = default)
@@ -1031,9 +987,7 @@ public sealed class SolarApiClient : ISolarApiClient
         Guid roomId,
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync($"/messager/chat/realtime/{roomId:D}/participants", cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<CallParticipant>(json);
+        return await GetListAsync<CallParticipant>($"/messager/chat/realtime/{roomId:D}/participants", cancellationToken).ConfigureAwait(false);
     }
 
     public Task InviteToRealtimeCallAsync(Guid roomId, Guid targetAccountId, CancellationToken cancellationToken = default)
@@ -1082,12 +1036,29 @@ public sealed class SolarApiClient : ISolarApiClient
         return await JsonListParser.ParseListAsync<T>(stream, cancellationToken).ConfigureAwait(false);
     }
 
+    private async Task<List<TResponse>> PostListAsync<TRequest, TResponse>(
+        string relativePath,
+        TRequest body,
+        CancellationToken cancellationToken)
+    {
+        using var response = await SendCoreAsync(
+                HttpMethod.Post,
+                relativePath,
+                CreateJsonContentFactory(body),
+                allowRefresh: true,
+                cancellationToken)
+            .ConfigureAwait(false);
+        await EnsureSuccessAsync(response).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        return await JsonListParser.ParseListAsync<TResponse>(stream, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task<string> PostForStringAsync<TRequest>(string relativePath, TRequest body, CancellationToken cancellationToken)
     {
         using var response = await SendCoreAsync(
                 HttpMethod.Post,
                 relativePath,
-                JsonContent.Create(body, options: JsonDefaults.Options),
+                CreateJsonContentFactory(body),
                 allowRefresh: true,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -1127,9 +1098,7 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<List<NotificationPreference>> GetNotificationPreferencesAsync(
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/ring/notifications/preferences", cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<NotificationPreference>(json);
+        return await GetListAsync<NotificationPreference>("/ring/notifications/preferences", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<NotificationPreference> GetNotificationPreferenceAsync(
@@ -1157,9 +1126,7 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<List<NotificationPushSubscription>> GetNotificationPushSubscriptionsAsync(
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/ring/notifications/subscription", cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<NotificationPushSubscription>(json);
+        return await GetListAsync<NotificationPushSubscription>("/ring/notifications/subscription", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<NotificationPushSubscription> RegisterNotificationPushSubscriptionAsync(
@@ -1222,8 +1189,7 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<List<PostWatchPreference>> GetPostWatchPreferencesAsync(
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/posts/watch", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<PostWatchPreference>(json);
+        return await GetListAsync<PostWatchPreference>("/sphere/posts/watch", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<PostWatchPreference>> UpdatePostWatchPreferencesAsync(
@@ -1233,12 +1199,12 @@ public sealed class SolarApiClient : ISolarApiClient
         using var response = await SendCoreAsync(
             HttpMethod.Put,
             "/sphere/posts/watch",
-            JsonContent.Create(request, options: JsonDefaults.Options),
+            CreateJsonContentFactory(request),
             allowRefresh: true,
             cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response).ConfigureAwait(false);
-        var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<PostWatchPreference>(json);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        return await JsonListParser.ParseListAsync<PostWatchPreference>(stream, cancellationToken).ConfigureAwait(false);
     }
 
     // —— Drive ——
@@ -1441,23 +1407,26 @@ public sealed class SolarApiClient : ISolarApiClient
         };
 
         CreateUploadTaskResponse task;
+        var useApiPrefix = _preferApiUploadPrefix;
         try
         {
             task = await PostAsync<CreateUploadTaskRequest, CreateUploadTaskResponse>(
-                    "/drive/files/upload/create",
+                    useApiPrefix ? "/api/files/upload/create" : "/drive/files/upload/create",
                     createBody,
                     cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
+            useApiPrefix = !useApiPrefix;
             try
             {
                 task = await PostAsync<CreateUploadTaskRequest, CreateUploadTaskResponse>(
-                        "/api/files/upload/create",
+                        useApiPrefix ? "/api/files/upload/create" : "/drive/files/upload/create",
                         createBody,
                         cancellationToken)
                     .ConfigureAwait(false);
+                _preferApiUploadPrefix = useApiPrefix;
             }
             catch (SolarApiException fallbackEx) when (fallbackEx.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
             {
@@ -1522,19 +1491,20 @@ public sealed class SolarApiClient : ISolarApiClient
         }
 
         progress?.Report(0.96);
+        var completePrimary = _preferApiUploadPrefix
+            ? $"/api/files/upload/complete/{Uri.EscapeDataString(task.TaskId)}"
+            : $"/drive/files/upload/complete/{Uri.EscapeDataString(task.TaskId)}";
+        var completeFallback = _preferApiUploadPrefix
+            ? $"/drive/files/upload/complete/{Uri.EscapeDataString(task.TaskId)}"
+            : $"/api/files/upload/complete/{Uri.EscapeDataString(task.TaskId)}";
         try
         {
-            return await PostAsync<SnCloudFile>(
-                    $"/drive/files/upload/complete/{Uri.EscapeDataString(task.TaskId)}",
-                    cancellationToken)
-                .ConfigureAwait(false);
+            return await PostAsync<SnCloudFile>(completePrimary, cancellationToken).ConfigureAwait(false);
         }
         catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
-            return await PostAsync<SnCloudFile>(
-                    $"/api/files/upload/complete/{Uri.EscapeDataString(task.TaskId)}",
-                    cancellationToken)
-                .ConfigureAwait(false);
+            _preferApiUploadPrefix = !_preferApiUploadPrefix;
+            return await PostAsync<SnCloudFile>(completeFallback, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -1549,19 +1519,27 @@ public sealed class SolarApiClient : ISolarApiClient
             return multipart;
         }
 
-        var drivePath = $"/drive/files/upload/chunk/{Uri.EscapeDataString(taskId)}/{chunkIndex}";
+        var escapedTaskId = Uri.EscapeDataString(taskId);
+        var useApi = _preferApiUploadPrefix;
+        var primaryPath = useApi
+            ? $"/api/files/upload/chunk/{escapedTaskId}/{chunkIndex}"
+            : $"/drive/files/upload/chunk/{escapedTaskId}/{chunkIndex}";
         try
         {
-            using var response = await SendCoreAsync(HttpMethod.Post, drivePath, BuildMultipart, allowRefresh: true, cancellationToken)
+            using var response = await SendCoreAsync(HttpMethod.Post, primaryPath, BuildMultipart, allowRefresh: true, cancellationToken)
                 .ConfigureAwait(false);
             await EnsureSuccessAsync(response).ConfigureAwait(false);
         }
         catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
-            var apiPath = $"/api/files/upload/chunk/{Uri.EscapeDataString(taskId)}/{chunkIndex}";
-            using var response = await SendCoreAsync(HttpMethod.Post, apiPath, BuildMultipart, allowRefresh: true, cancellationToken)
+            useApi = !useApi;
+            var fallbackPath = useApi
+                ? $"/api/files/upload/chunk/{escapedTaskId}/{chunkIndex}"
+                : $"/drive/files/upload/chunk/{escapedTaskId}/{chunkIndex}";
+            using var response = await SendCoreAsync(HttpMethod.Post, fallbackPath, BuildMultipart, allowRefresh: true, cancellationToken)
                 .ConfigureAwait(false);
             await EnsureSuccessAsync(response).ConfigureAwait(false);
+            _preferApiUploadPrefix = useApi;
         }
     }
 
@@ -1602,7 +1580,7 @@ public sealed class SolarApiClient : ISolarApiClient
         ArgumentNullException.ThrowIfNull(destination);
 
         var client = _httpClientFactory.CreateClient(HttpClientName);
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = HttpClientTransportDefaults.CreateRequest(client, HttpMethod.Get, url);
         var target = request.RequestUri!.IsAbsoluteUri ? request.RequestUri : new Uri(client.BaseAddress!, request.RequestUri);
         if (TrustedMediaOrigin.IsTrusted(target.AbsoluteUri))
             await AttachBearerAsync(request, cancellationToken).ConfigureAwait(false);
@@ -1615,17 +1593,30 @@ public sealed class SolarApiClient : ISolarApiClient
         var total = response.Content.Headers.ContentLength ?? -1;
         await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
 
-        var buffer = new byte[81920];
-        long readTotal = 0;
-        int read;
-        while ((read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false)) > 0)
+        var buffer = ArrayPool<byte>.Shared.Rent(81920);
+        try
         {
-            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-            readTotal += read;
-            if (total > 0)
+            long readTotal = 0;
+            long lastReportTick = 0;
+            int read;
+            while ((read = await source.ReadAsync(buffer.AsMemory(0, 81920), cancellationToken).ConfigureAwait(false)) > 0)
             {
-                progress?.Report(Math.Clamp((double)readTotal / total, 0, 1));
+                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                readTotal += read;
+                if (total > 0 && progress is not null)
+                {
+                    var now = Environment.TickCount64;
+                    if (lastReportTick == 0 || now - lastReportTick >= 50 || readTotal >= total)
+                    {
+                        lastReportTick = now;
+                        progress.Report(Math.Clamp((double)readTotal / total, 0, 1));
+                    }
+                }
             }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
 
         progress?.Report(1);
@@ -1642,7 +1633,7 @@ public sealed class SolarApiClient : ISolarApiClient
         body.Position = 0;
         var multipart = new MultipartFormDataContent();
         var voiceStream = new ProgressStream(body, fileSize, progress: null, leaveOpen: true);
-        var fileContent = new StreamContent(voiceStream);
+        var fileContent = new StreamContent(voiceStream, 65536);
         if (!string.IsNullOrWhiteSpace(contentType))
         {
             fileContent.Headers.ContentType = new MediaTypeHeaderValue(contentType);
@@ -1683,7 +1674,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
         // leaveOpen: caller owns the stream; it is re-read from position 0 on retry.
         var progressStream = new ProgressStream(body, fileSize, progress, leaveOpen: true);
-        var fileContent = new StreamContent(progressStream);
+        var fileContent = new StreamContent(progressStream, 65536);
         fileContent.Headers.ContentType = new MediaTypeHeaderValue(contentType);
         multipart.Add(fileContent, "file", fileName);
         return multipart;
@@ -1691,32 +1682,14 @@ public sealed class SolarApiClient : ISolarApiClient
 
     private async Task<List<SnCloudFile>> GetFileListFlexibleAsync(string path, CancellationToken cancellationToken)
     {
-        // Response may be a bare array or a paged object with items/data/files.
-        using var response = await SendCoreAsync(HttpMethod.Get, path, content: null, allowRefresh: true, cancellationToken)
-            .ConfigureAwait(false);
-        await EnsureSuccessAsync(response).ConfigureAwait(false);
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
-        var root = doc.RootElement;
-
-        if (root.ValueKind == JsonValueKind.Array)
+        try
         {
-            return JsonListParser.DeserializeArrayLenient<SnCloudFile>(root);
+            return await GetListAsync<SnCloudFile>(path, cancellationToken).ConfigureAwait(false);
         }
-
-        if (root.ValueKind == JsonValueKind.Object)
+        catch (JsonException ex)
         {
-            foreach (var prop in new[] { "items", "data", "files", "results", "content" })
-            {
-                if (root.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array)
-                {
-                    return JsonListParser.DeserializeArrayLenient<SnCloudFile>(arr);
-                }
-            }
+            throw new SolarApiException("Unexpected file list response shape.", HttpStatusCode.OK, null, ex);
         }
-
-        throw new SolarApiException("Unexpected file list response shape.", response.StatusCode);
     }
 
     public async Task<SnWallet?> GetWalletAsync(CancellationToken cancellationToken = default)
@@ -1739,8 +1712,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnWallet>> GetWalletsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/stargate/wallets/all", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnWallet>(json);
+        return await GetListAsync<SnWallet>("/stargate/wallets/all", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnWallet> CreateWalletAsync(
@@ -1795,8 +1767,7 @@ public sealed class SolarApiClient : ISolarApiClient
             path += $"&type={Uri.EscapeDataString(type.Trim())}";
         }
 
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnWalletTransaction>(json);
+        return await GetListAsync<SnWalletTransaction>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnWalletTransaction> TransferWalletAsync(
@@ -2137,14 +2108,12 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<List<SnPublisher>> GetAccountPublishersAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         var path = $"/sphere/publishers/of/{accountId:D}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPublisher>(json);
+        return await GetListAsync<SnPublisher>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnPublisher>> GetMyPublishersAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/publishers", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPublisher>(json);
+        return await GetListAsync<SnPublisher>("/sphere/publishers", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnPublisher> GetPublisherAsync(string name, CancellationToken cancellationToken = default)
@@ -2172,8 +2141,7 @@ public sealed class SolarApiClient : ISolarApiClient
         take = take <= 0 ? 20 : Math.Min(take, 50);
         var path =
             $"/sphere/publishers/search?query={Uri.EscapeDataString(query.Trim())}&take={take}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPublisher>(json);
+        return await GetListAsync<SnPublisher>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnPublisher> CreateIndividualPublisherAsync(
@@ -2209,8 +2177,7 @@ public sealed class SolarApiClient : ISolarApiClient
         offset = Math.Max(0, offset);
         var path =
             $"/sphere/publishers/{Uri.EscapeDataString(name.Trim())}/members?offset={offset}&take={take}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPublisherMember>(json);
+        return await GetListAsync<SnPublisherMember>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<SnPublisherMember?> GetMyPublisherMembershipAsync(
@@ -2263,8 +2230,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnPublisherMember>> GetPublisherInvitesAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/publishers/invites", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPublisherMember>(json);
+        return await GetListAsync<SnPublisherMember>("/sphere/publishers/invites", cancellationToken).ConfigureAwait(false);
     }
 
     public Task AcceptPublisherInviteAsync(string name, CancellationToken cancellationToken = default)
@@ -2347,8 +2313,7 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<List<SnPublisherSubscription>> GetMyPublisherSubscriptionsAsync(
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/publishers/subscriptions", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPublisherSubscription>(json);
+        return await GetListAsync<SnPublisherSubscription>("/sphere/publishers/subscriptions", cancellationToken).ConfigureAwait(false);
     }
 
     public Task SubscribePostAsync(Guid postId, CancellationToken cancellationToken = default)
@@ -2361,8 +2326,7 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         try
         {
-            var json = await GetStringAsync("/sphere/posts/subscriptions", cancellationToken).ConfigureAwait(false);
-            return JsonListParser.ParseList<SnPostSubscription>(json);
+            return await GetListAsync<SnPostSubscription>("/sphere/posts/subscriptions", cancellationToken).ConfigureAwait(false);
         }
         catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound)
         {
@@ -2391,10 +2355,9 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         take = take <= 0 ? 20 : take;
         offset = Math.Max(0, offset);
-        var json = await GetStringAsync(
+        return await GetListAsync<SnPost>(
             $"/sphere/posts/bookmarks?offset={offset}&take={take}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPost>(json);
     }
 
     public async Task<List<SnPost>> GetDraftPostsAsync(
@@ -2411,20 +2374,17 @@ public sealed class SolarApiClient : ISolarApiClient
             path += $"&pub={Uri.EscapeDataString(pub.Trim())}";
         }
 
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPost>(json);
+        return await GetListAsync<SnPost>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnPost>> GetFeaturedPostsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/posts/featured", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPost>(json);
+        return await GetListAsync<SnPost>("/sphere/posts/featured", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnPostTag>> GetPostTagsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/posts/tags", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPostTag>(json);
+        return await GetListAsync<SnPostTag>("/sphere/posts/tags", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<SnPostTag?> GetPostTagAsync(string slug, CancellationToken cancellationToken = default)
@@ -2443,8 +2403,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnPostCategory>> GetPostCategoriesAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/posts/categories", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPostCategory>(json);
+        return await GetListAsync<SnPostCategory>("/sphere/posts/categories", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<SnPostCategory?> GetPostCategoryAsync(string slug, CancellationToken cancellationToken = default)
@@ -2465,10 +2424,9 @@ public sealed class SolarApiClient : ISolarApiClient
         string publisherName,
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnPostCollection>(
             $"/sphere/publishers/{Uri.EscapeDataString(publisherName.Trim())}/collections",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPostCollection>(json);
     }
 
     public async Task<SnPostCollection?> GetPublisherCollectionAsync(
@@ -2493,10 +2451,9 @@ public sealed class SolarApiClient : ISolarApiClient
         string slug,
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnPost>(
             $"/sphere/publishers/{Uri.EscapeDataString(publisherName.Trim())}/collections/{Uri.EscapeDataString(slug.Trim())}/posts",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPost>(json);
     }
 
     public Task SubscribeCollectionAsync(string publisherName, string slug, CancellationToken cancellationToken = default)
@@ -2511,8 +2468,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<StickerPackOwnership>> GetMyStickerPacksAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/stickers/me", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<StickerPackOwnership>(json);
+        return await GetListAsync<StickerPackOwnership>("/sphere/stickers/me", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<StickerPack>> SearchStickerPacksAsync(
@@ -2526,8 +2482,7 @@ public sealed class SolarApiClient : ISolarApiClient
         var path = string.IsNullOrWhiteSpace(query)
             ? $"/sphere/stickers?take={take}"
             : $"/sphere/stickers?query={Uri.EscapeDataString(query.Trim())}&take={take}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<StickerPack>(json);
+        return await GetListAsync<StickerPack>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnSticker>> SearchStickersAsync(
@@ -2539,16 +2494,14 @@ public sealed class SolarApiClient : ISolarApiClient
         var path = string.IsNullOrWhiteSpace(query)
             ? $"/sphere/stickers/search?take={take}"
             : $"/sphere/stickers/search?query={Uri.EscapeDataString(query.Trim())}&take={take}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnSticker>(json);
+        return await GetListAsync<SnSticker>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnSticker>> GetStickerPackContentAsync(Guid packId, CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnSticker>(
             $"/sphere/stickers/{packId:D}/content",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnSticker>(json);
     }
 
     public Task OwnStickerPackAsync(Guid packId, CancellationToken cancellationToken = default)
@@ -2597,16 +2550,11 @@ public sealed class SolarApiClient : ISolarApiClient
 
         try
         {
-            using var response = await SendCoreAsync(
-                    HttpMethod.Post,
+            return await PostListAsync<BatchStickerLookupRequest, SnStickerBatchLookupItem>(
                     "/sphere/stickers/lookup/batch",
-                    JsonContent.Create(new BatchStickerLookupRequest { Placeholders = list }, options: JsonDefaults.Options),
-                    allowRefresh: true,
+                    new BatchStickerLookupRequest { Placeholders = list },
                     cancellationToken)
                 .ConfigureAwait(false);
-            await EnsureSuccessAsync(response).ConfigureAwait(false);
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            return JsonListParser.ParseList<SnStickerBatchLookupItem>(json);
         }
         catch (SolarApiException)
         {
@@ -2633,10 +2581,9 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         take = take <= 0 ? 20 : take;
         offset = Math.Max(0, offset);
-        var json = await GetStringAsync(
+        return await GetListAsync<SnPostAward>(
             $"/sphere/posts/{postId:D}/awards?offset={offset}&take={take}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPostAward>(json);
     }
 
     public Task<PostAwardResponse> AwardPostAsync(Guid postId, PostAwardRequest request, CancellationToken cancellationToken = default)
@@ -2665,28 +2612,25 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnAccountBadge>> GetAccountBadgesAsync(string name, CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnAccountBadge>(
             $"/passport/accounts/{Uri.EscapeDataString(name.Trim())}/badges",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccountBadge>(json);
     }
 
     public async Task<List<SnAccountBoardItem>> GetAccountBoardAsync(string name, CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnAccountBoardItem>(
             $"/stargate/accounts/{Uri.EscapeDataString(name.Trim())}/board",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccountBoardItem>(json);
     }
 
     public async Task<List<PublicAccountConnectionResponse>> GetAccountConnectionsAsync(
         string name,
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<PublicAccountConnectionResponse>(
             $"/stargate/accounts/{Uri.EscapeDataString(name.Trim())}/connections",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<PublicAccountConnectionResponse>(json);
     }
 
     public async Task<SnAccountStatus?> GetAccountStatusAsync(string name, CancellationToken cancellationToken = default)
@@ -2705,8 +2649,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnAccountBadge>> GetMyBadgesAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/accounts/me/badges", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccountBadge>(json);
+        return await GetListAsync<SnAccountBadge>("/passport/accounts/me/badges", cancellationToken).ConfigureAwait(false);
     }
 
     public Task ActivateMyBadgeAsync(Guid badgeId, CancellationToken cancellationToken = default)
@@ -2714,28 +2657,25 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnAccountBoardItem>> GetMyBoardAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/stargate/accounts/me/board", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccountBoardItem>(json);
+        return await GetListAsync<SnAccountBoardItem>("/stargate/accounts/me/board", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnActionLog>> GetMyActionsAsync(int offset = 0, int take = 20, CancellationToken cancellationToken = default)
     {
         take = take <= 0 ? 20 : take;
         offset = Math.Max(0, offset);
-        var json = await GetStringAsync(
+        return await GetListAsync<SnActionLog>(
             $"/passport/accounts/me/actions?offset={offset}&take={take}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnActionLog>(json);
     }
 
     public async Task<List<SnExperienceRecord>> GetMyLevelingAsync(int offset = 0, int take = 20, CancellationToken cancellationToken = default)
     {
         take = take <= 0 ? 20 : take;
         offset = Math.Max(0, offset);
-        var json = await GetStringAsync(
+        return await GetListAsync<SnExperienceRecord>(
             $"/passport/accounts/me/leveling?offset={offset}&take={take}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnExperienceRecord>(json);
     }
 
     public async Task<List<SnSocialCreditRecord>> GetMyCreditsHistoryAsync(
@@ -2745,17 +2685,14 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         take = take <= 0 ? 20 : take;
         offset = Math.Max(0, offset);
-        var json = await GetStringAsync(
+        return await GetListAsync<SnSocialCreditRecord>(
             $"/passport/accounts/me/credits/history?offset={offset}&take={take}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnSocialCreditRecord>(json);
     }
 
     public async Task<List<ProgressionAchievementState>> GetMyAchievementsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/accounts/me/progression/achievements", cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<ProgressionAchievementState>(json);
+        return await GetListAsync<ProgressionAchievementState>("/passport/accounts/me/progression/achievements", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ProgressionAchievementStats?> GetMyAchievementStatsAsync(CancellationToken cancellationToken = default)
@@ -2774,16 +2711,12 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<ProgressionQuestState>> GetMyQuestsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/accounts/me/progression/quests", cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<ProgressionQuestState>(json);
+        return await GetListAsync<ProgressionQuestState>("/passport/accounts/me/progression/quests", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnProgressRewardGrant>> GetMyProgressGrantsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/accounts/me/progression/grants", cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<SnProgressRewardGrant>(json);
+        return await GetListAsync<SnProgressRewardGrant>("/passport/accounts/me/progression/grants", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnAccountRelationship>> GetRelationshipsAsync(
@@ -2793,29 +2726,25 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         take = take <= 0 ? 50 : take;
         offset = Math.Max(0, offset);
-        var json = await GetStringAsync(
+        return await GetListAsync<SnAccountRelationship>(
             $"/stargate/relationships?offset={offset}&take={take}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccountRelationship>(json);
     }
 
     public async Task<List<SnAccountRelationship>> GetRelationshipRequestsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/stargate/relationships/requests", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccountRelationship>(json);
+        return await GetListAsync<SnAccountRelationship>("/stargate/relationships/requests", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<FriendOverviewItem>> GetFriendsOverviewAsync(CancellationToken cancellationToken = default, bool includeOffline = false)
     {
         var path = includeOffline ? "/stargate/friends/overview?includeOffline=true" : "/stargate/friends/overview";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<FriendOverviewItem>(json);
+        return await GetListAsync<FriendOverviewItem>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnAccount>> GetCloseFriendsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/stargate/relationships/close-friends", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccount>(json);
+        return await GetListAsync<SnAccount>("/stargate/relationships/close-friends", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<SnAccountRelationship?> GetRelationshipAsync(Guid accountId, CancellationToken cancellationToken = default)
@@ -2900,14 +2829,12 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnRealm>> GetMyRealmsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/realms", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnRealm>(json);
+        return await GetListAsync<SnRealm>("/passport/realms", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnRealm>> GetPublicRealmsAsync(CancellationToken cancellationToken = default, int offset = 0, int take = 10)
     {
-        var json = await GetStringAsync($"/passport/realms/public?offset={offset}&take={take}", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnRealm>(json);
+        return await GetListAsync<SnRealm>($"/passport/realms/public?offset={offset}&take={take}", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnRealm> GetRealmAsync(string slug, CancellationToken cancellationToken = default)
@@ -2921,16 +2848,14 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnRealmMember>> GetRealmMembersAsync(string slug, CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnRealmMember>(
             $"/passport/realms/{Uri.EscapeDataString(slug.Trim())}/members",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnRealmMember>(json);
     }
 
     public async Task<List<SnRealmMember>> GetRealmInvitesAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/realms/invites", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnRealmMember>(json);
+        return await GetListAsync<SnRealmMember>("/passport/realms/invites", cancellationToken).ConfigureAwait(false);
     }
 
     public Task InviteToRealmAsync(string slug, RealmMemberRequest request, CancellationToken cancellationToken = default)
@@ -2958,10 +2883,9 @@ public sealed class SolarApiClient : ISolarApiClient
         string slug,
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnRealmRolePermission>(
             $"/passport/realms/{Uri.EscapeDataString(slug.Trim())}/permissions/roles",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnRealmRolePermission>(json);
     }
 
     public async Task<RealmQuotaResponse?> GetRealmQuotaAsync(CancellationToken cancellationToken = default)
@@ -2987,7 +2911,7 @@ public sealed class SolarApiClient : ISolarApiClient
                 return payload.Deserialize<DailyEventResponse>(JsonDefaults.Options);
             if (payload.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
                 return null;
-            return JsonListParser.ParseList<DailyEventResponse>(payload.GetRawText())
+            return JsonListParser.ParseList<DailyEventResponse>(payload)
                 .FirstOrDefault(day => day.Date?.Date == today.Date);
         }
         catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound)
@@ -3022,15 +2946,12 @@ public sealed class SolarApiClient : ISolarApiClient
             path += "?" + string.Join("&", qs);
         }
 
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnUserCalendarEvent>(json);
+        return await GetListAsync<SnUserCalendarEvent>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<EventCountdownItem>> GetMyCalendarCountdownAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/accounts/me/calendar/countdown", cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<EventCountdownItem>(json);
+        return await GetListAsync<EventCountdownItem>("/passport/accounts/me/calendar/countdown", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnUserCalendarEvent> CreateCalendarEventAsync(
@@ -3049,8 +2970,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnTicket>> GetMyTicketsAsync(CancellationToken cancellationToken = default, int offset = 0, int take = 20)
     {
-        var json = await GetStringAsync($"/passport/tickets/me?offset={offset}&take={take}", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnTicket>(json);
+        return await GetListAsync<SnTicket>($"/passport/tickets/me?offset={offset}&take={take}", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnTicket> GetTicketAsync(Guid ticketId, CancellationToken cancellationToken = default)
@@ -3082,16 +3002,14 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnLocationPin>> GetMyPinsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/pins/me", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnLocationPin>(json);
+        return await GetListAsync<SnLocationPin>("/passport/pins/me", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnLocationPin>> GetNearbyPinsAsync(CancellationToken cancellationToken = default, string? locationWkt = null)
     {
         var path = "/passport/pins/nearby";
         if (!string.IsNullOrWhiteSpace(locationWkt)) path += $"?locationWkt={Uri.EscapeDataString(locationWkt)}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnLocationPin>(json);
+        return await GetListAsync<SnLocationPin>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnLocationPin> CreatePinAsync(CreatePinRequest request, CancellationToken cancellationToken = default)
@@ -3105,16 +3023,14 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnMeet>> GetMyMeetsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/meets", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnMeet>(json);
+        return await GetListAsync<SnMeet>("/passport/meets", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnMeet>> GetNearbyMeetsAsync(CancellationToken cancellationToken = default, string? locationWkt = null)
     {
         var path = "/passport/meets/nearby";
         if (!string.IsNullOrWhiteSpace(locationWkt)) path += $"?locationWkt={Uri.EscapeDataString(locationWkt)}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnMeet>(json);
+        return await GetListAsync<SnMeet>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnMeet> CreateMeetAsync(CreateMeetRequest request, CancellationToken cancellationToken = default)
@@ -3134,8 +3050,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<NfcTagResponse>> GetMyNfcTagsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/nfc/tags", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<NfcTagResponse>(json);
+        return await GetListAsync<NfcTagResponse>("/passport/nfc/tags", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<NfcResolveResponse?> LookupNfcAsync(string query, CancellationToken cancellationToken = default)
@@ -3161,8 +3076,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<FortuneSaying>> GetFortuneSayingsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/passport/fortune", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<FortuneSaying>(json);
+        return await GetListAsync<FortuneSaying>("/passport/fortune", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<FortuneSaying>> GetRandomFortuneAsync(
@@ -3172,8 +3086,7 @@ public sealed class SolarApiClient : ISolarApiClient
         var path = string.IsNullOrWhiteSpace(language)
             ? "/passport/fortune/random"
             : $"/passport/fortune/random?language={Uri.EscapeDataString(language.Trim())}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<FortuneSaying>(json);
+        return await GetListAsync<FortuneSaying>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<IpCheckResponse?> GetIpCheckAsync(CancellationToken cancellationToken = default)
@@ -3219,8 +3132,7 @@ public sealed class SolarApiClient : ISolarApiClient
         var y = year ?? DateTime.Now.Year;
         var path =
             $"/passport/notable-days?year={y}&region={Uri.EscapeDataString(region)}&take={take}";
-        var json = await GetStringAsync(path, cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnNotableDay>(json);
+        return await GetListAsync<SnNotableDay>(path, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnNotableDay> CreateNotableDayAsync(
@@ -3313,8 +3225,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<ThoughtAgent>> GetThoughtAgentsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/personality/agents", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<ThoughtAgent>(json);
+        return await GetListAsync<ThoughtAgent>("/personality/agents", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<ThoughtConversation>> GetThoughtConversationsAsync(
@@ -3324,10 +3235,9 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         take = take <= 0 ? 20 : take;
         offset = Math.Max(0, offset);
-        var json = await GetStringAsync(
+        return await GetListAsync<ThoughtConversation>(
             $"/personality/conversations?offset={offset}&take={take}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<ThoughtConversation>(json);
     }
 
     public Task<ThoughtConversation> CreateThoughtConversationAsync(
@@ -3350,10 +3260,9 @@ public sealed class SolarApiClient : ISolarApiClient
         ArgumentException.ThrowIfNullOrWhiteSpace(conversationId);
         take = take <= 0 ? 50 : take;
         offset = Math.Max(0, offset);
-        var json = await GetStringAsync(
+        var list = await GetListAsync<ThoughtMessage>(
             $"/personality/conversations/{Uri.EscapeDataString(conversationId.Trim())}/messages?offset={offset}&take={take}",
             cancellationToken).ConfigureAwait(false);
-        var list = JsonListParser.ParseList<ThoughtMessage>(json);
         // Solian SDK reverses to chronological; ensure oldest → newest for UI.
         return list.OrderBy(m => m.Sequence).ThenBy(m => m.CreatedAt).ToList();
     }
@@ -3614,10 +3523,9 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         take = take <= 0 ? 50 : take;
         offset = Math.Max(0, offset);
-        var json = await GetStringAsync(
+        return await GetListAsync<SnAuthClientWithSessions>(
             $"/stargate/devices?offset={offset}&take={take}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAuthClientWithSessions>(json);
     }
 
     public Task DeleteDeviceAsync(Guid deviceId, CancellationToken cancellationToken = default)
@@ -3637,8 +3545,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnAuthSession>> GetSessionsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/stargate/sessions", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAuthSession>(json);
+        return await GetListAsync<SnAuthSession>("/stargate/sessions", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<SnAuthSession?> GetCurrentSessionAsync(CancellationToken cancellationToken = default)
@@ -3660,16 +3567,14 @@ public sealed class SolarApiClient : ISolarApiClient
         Guid sessionId,
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnAuthSession>(
             $"/stargate/sessions/{sessionId:D}/children",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAuthSession>(json);
     }
 
     public async Task<List<SnAccountContact>> GetContactsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/stargate/contacts", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccountContact>(json);
+        return await GetListAsync<SnAccountContact>("/stargate/contacts", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnAccountContact> CreateContactAsync(ContactRequest request, CancellationToken cancellationToken = default)
@@ -3701,8 +3606,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<AuthorizedAppResponse>> GetAuthorizedAppsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/stargate/authorized-apps", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<AuthorizedAppResponse>(json);
+        return await GetListAsync<AuthorizedAppResponse>("/stargate/authorized-apps", cancellationToken).ConfigureAwait(false);
     }
 
     public Task RevokeAuthorizedAppAsync(Guid id, CancellationToken cancellationToken = default)
@@ -3710,8 +3614,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnApiKey>> GetApiKeysAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/stargate/api-keys", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnApiKey>(json);
+        return await GetListAsync<SnApiKey>("/stargate/api-keys", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnApiKey> CreateApiKeyAsync(CreateApiKeyRequest request, CancellationToken cancellationToken = default)
@@ -3728,8 +3631,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnAccountConnection>> GetConnectionsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/stargate/connections", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccountConnection>(json);
+        return await GetListAsync<SnAccountConnection>("/stargate/connections", cancellationToken).ConfigureAwait(false);
     }
 
     public Task DeleteConnectionAsync(Guid id, CancellationToken cancellationToken = default)
@@ -3743,8 +3645,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnAccountAuthFactor>> GetAccountFactorsAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/stargate/factors", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccountAuthFactor>(json);
+        return await GetListAsync<SnAccountAuthFactor>("/stargate/factors", cancellationToken).ConfigureAwait(false);
     }
 
     public Task EnableFactorAsync(Guid factorId, CancellationToken cancellationToken = default)
@@ -3781,8 +3682,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnAuthChallenge>> GetPendingChallengesAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/stargate/auth/challenge/pending", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAuthChallenge>(json);
+        return await GetListAsync<SnAuthChallenge>("/stargate/auth/challenge/pending", cancellationToken).ConfigureAwait(false);
     }
 
     public Task ApproveChallengeAsync(Guid challengeId, CancellationToken cancellationToken = default)
@@ -3798,10 +3698,9 @@ public sealed class SolarApiClient : ISolarApiClient
         Guid challengeId,
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnAccountAuthFactor>(
             $"/stargate/auth/challenge/{challengeId:D}/factors",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAccountAuthFactor>(json);
     }
 
     public Task RequestChallengeFactorAsync(
@@ -3855,17 +3754,14 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnSurvey>> GetMySurveysAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/surveys/me", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnSurvey>(json);
+        return await GetListAsync<SnSurvey>("/sphere/surveys/me", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<List<SnSurvey>> GetSurveysAsync(int offset = 0, int take = 30, CancellationToken cancellationToken = default)
     {
         take = take <= 0 ? 30 : take;
         offset = Math.Max(0, offset);
-        var json = await GetStringAsync($"/sphere/surveys?offset={offset}&take={take}", cancellationToken)
-            .ConfigureAwait(false);
-        return JsonListParser.ParseList<SnSurvey>(json);
+        return await GetListAsync<SnSurvey>($"/sphere/surveys?offset={offset}&take={take}", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnSurvey> GetSurveyAsync(Guid id, CancellationToken cancellationToken = default)
@@ -3910,10 +3806,9 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<List<SnSurveyAnswer>> GetSurveyFeedbackAsync(
         Guid id, int offset = 0, int take = 20, CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnSurveyAnswer>(
             $"/sphere/surveys/{id:D}/feedback?offset={Math.Max(0, offset)}&take={(take <= 0 ? 20 : take)}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnSurveyAnswer>(json);
     }
 
     // —— Scrap / translate ——
@@ -3995,10 +3890,9 @@ public sealed class SolarApiClient : ISolarApiClient
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(query);
         take = take <= 0 ? 20 : take;
-        var json = await GetStringAsync(
+        return await GetListAsync<SnFediverseActor>(
             $"/sphere/fediverse/actors/search?query={Uri.EscapeDataString(query.Trim())}&take={take}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnFediverseActor>(json);
     }
 
     public Task<SnFediverseActor> GetFediverseActorAsync(Guid id, CancellationToken cancellationToken = default)
@@ -4043,17 +3937,15 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<List<SnPost>> GetFediverseActorPostsAsync(
         Guid id, int offset = 0, int take = 20, CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnPost>(
             $"/sphere/fediverse/actors/{id:D}/posts?offset={Math.Max(0, offset)}&take={(take <= 0 ? 20 : take)}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPost>(json);
     }
 
     public async Task<List<FediverseModerationRule>> GetFediverseModerationRulesAsync(
         CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/fediverse/moderation/rules", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<FediverseModerationRule>(json);
+        return await GetListAsync<FediverseModerationRule>("/sphere/fediverse/moderation/rules", cancellationToken).ConfigureAwait(false);
     }
 
     public Task ToggleFediverseModerationRuleAsync(Guid id, CancellationToken cancellationToken = default)
@@ -4101,8 +3993,7 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<List<SnAutomodRule>> GetAutomodRulesAsync(CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync("/sphere/automod/rules", cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnAutomodRule>(json);
+        return await GetListAsync<SnAutomodRule>("/sphere/automod/rules", cancellationToken).ConfigureAwait(false);
     }
 
     public Task<SnAutomodRule> CreateAutomodRuleAsync(AutomodRuleDto request, CancellationToken cancellationToken = default)
@@ -4124,10 +4015,9 @@ public sealed class SolarApiClient : ISolarApiClient
         string name, int offset = 0, int take = 20, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        var json = await GetStringAsync(
+        return await GetListAsync<PublicAdvertisingPostStats>(
             $"/sphere/ads/{Uri.EscapeDataString(name.Trim())}?offset={Math.Max(0, offset)}&take={(take <= 0 ? 20 : take)}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<PublicAdvertisingPostStats>(json);
     }
 
     public async Task<SphereAdminStats?> GetSphereAdminStatsAsync(CancellationToken cancellationToken = default)
@@ -4166,10 +4056,9 @@ public sealed class SolarApiClient : ISolarApiClient
     public async Task<List<SnPost>> AdminListPostsAsync(
         int offset = 0, int take = 20, CancellationToken cancellationToken = default)
     {
-        var json = await GetStringAsync(
+        return await GetListAsync<SnPost>(
             $"/sphere/admin/posts?offset={Math.Max(0, offset)}&take={(take <= 0 ? 20 : take)}",
             cancellationToken).ConfigureAwait(false);
-        return JsonListParser.ParseList<SnPost>(json);
     }
 
     // —— Transport ——
@@ -4224,7 +4113,7 @@ public sealed class SolarApiClient : ISolarApiClient
             _session.ThrowIfChanged(sessionVersion);
 
             var client = _httpClientFactory.CreateClient(HttpClientName);
-            using var request = new HttpRequestMessage(method, NormalizePath(relativePath));
+            using var request = HttpClientTransportDefaults.CreateRequest(client, method, NormalizePath(relativePath));
             if (contentFactory is not null)
             {
                 request.Content = contentFactory();
@@ -4401,9 +4290,15 @@ public sealed class SolarApiClient : ISolarApiClient
     private async Task<TokenExchangeResponse> ExchangeRefreshAsync(string path, TokenExchangeRequest body, CancellationToken cancellationToken)
     {
         using var response = await SendCoreAsync(HttpMethod.Post, path,
-            JsonContent.Create(body, options: JsonDefaults.Options), allowRefresh: false, cancellationToken).ConfigureAwait(false);
+            CreateJsonContentFactory(body), allowRefresh: false, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response).ConfigureAwait(false);
         return await ReadResponseAsync<TokenExchangeResponse>(response, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static Func<HttpContent> CreateJsonContentFactory<TRequest>(TRequest body)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(body, JsonDefaults.Options);
+        return () => CreateBody(bytes, JsonMediaType, contentHeaders: null);
     }
 
     private async Task AttachBearerAsync(HttpRequestMessage request, CancellationToken cancellationToken)

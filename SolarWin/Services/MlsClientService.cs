@@ -193,10 +193,6 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
             await ResumeFanoutLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
             await PreparePendingGroupLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
             var groupBytes = Encoding.UTF8.GetBytes(groupId);
-            if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false))
-            {
-                await BootstrapOrRecoverLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
-            }
 
             clientMessageId = string.IsNullOrWhiteSpace(clientMessageId) ? Guid.NewGuid().ToString("N") : clientMessageId;
             var plaintextEnvelope = new Dictionary<string, object?>
@@ -210,8 +206,26 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
             var plaintext = JsonSerializer.SerializeToUtf8Bytes(plaintextEnvelope, JsonDefaults.Options);
             try
             {
-                var ciphertext = await context.Engine.EncryptAsync(groupBytes, context.Identity.Signer, plaintext, cancellationToken: cancellationToken).ConfigureAwait(false);
-                var epoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
+                MlsNativeEncryptResult encrypted;
+                try
+                {
+                    encrypted = await context.Engine.EncryptWithEpochAsync(groupBytes, context.Identity.Signer, plaintext, cancellationToken: cancellationToken).ConfigureAwait(false);
+                }
+                catch (MlsNativeException)
+                {
+                    if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false))
+                    {
+                        await BootstrapOrRecoverLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
+                        encrypted = await context.Engine.EncryptWithEpochAsync(groupBytes, context.Identity.Signer, plaintext, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        throw;
+                    }
+                }
+
+                var ciphertext = encrypted.Ciphertext;
+                var epoch = encrypted.Epoch;
                 var deviceId = await _deviceIds.GetDeviceIdAsync(cancellationToken).ConfigureAwait(false);
                 _authSession.ThrowIfChanged(version);
                 var header = JsonSerializer.SerializeToUtf8Bytes(new { v = 1, scheme = "mls", device_id = deviceId, epoch }, JsonDefaults.Options);
@@ -315,6 +329,123 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         }
 
         return false;
+    }
+
+    public async Task<int> TryDecryptMessagesBatchAsync(
+        SnChatRoom room,
+        IReadOnlyList<SnChatMessage> messages,
+        CancellationToken cancellationToken = default,
+        Guid? expectedAccountId = null)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        if (messages.Count == 0) return 0;
+        if (messages.Count == 1)
+        {
+            return await TryDecryptMessageAsync(room, messages[0], cancellationToken, expectedAccountId).ConfigureAwait(false) ? 1 : 0;
+        }
+
+        var groupId = RequireMlsGroup(room);
+        var accountId = expectedAccountId ?? _accounts.ActiveAccountId;
+        if (accountId is null || accountId != _accounts.ActiveAccountId) return 0;
+
+        var version = _authSession.Version;
+        using var session = _authSession.LinkCancellation(version, cancellationToken);
+        cancellationToken = session.Token;
+
+        var pending = new List<(SnChatMessage Message, SnChatEncryptionMeta Meta, string? DedupKey)>(messages.Count);
+        for (var i = 0; i < messages.Count; i++)
+        {
+            var msg = messages[i];
+            var meta = msg.GetEncryptionMeta();
+            if (meta is null || !string.Equals(meta.Scheme, Scheme, StringComparison.Ordinal)) continue;
+            var key = msg.Id == Guid.Empty ? null : Convert.ToHexString(SHA256.HashData(meta.Ciphertext));
+            pending.Add((msg, meta, key));
+        }
+
+        if (pending.Count == 0) return 0;
+        if (pending.Count == 1)
+        {
+            return await TryDecryptMessageAsync(room, pending[0].Message, cancellationToken, expectedAccountId).ConfigureAwait(false) ? 1 : 0;
+        }
+
+        var decryptedCount = 0;
+        var groupBytes = Encoding.UTF8.GetBytes(groupId);
+
+        for (var attempt = 0; attempt < 2 && pending.Count > 0; attempt++)
+        {
+            await RefreshPendingPageAsync(version, force: attempt != 0, cancellationToken,
+                allowDecryptionDuringBackoff: attempt == 0).ConfigureAwait(false);
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var context = await EnsureContextLockedAsync(version, cancellationToken).ConfigureAwait(false);
+                if (accountId != context.AccountId) return decryptedCount;
+
+                // Filter out messages already processed in this session before touching SQLCipher.
+                var batchEntries = new List<(SnChatMessage Message, SnChatEncryptionMeta Meta, string? DedupKey)>(pending.Count);
+                for (var i = 0; i < pending.Count; i++)
+                {
+                    var entry = pending[i];
+                    if (entry.DedupKey is not null && context.ProcessedMessages.Contains((groupId, entry.Message.Id, entry.DedupKey)))
+                    {
+                        if (!string.IsNullOrEmpty(entry.Message.Content)) decryptedCount++;
+                        continue;
+                    }
+
+                    batchEntries.Add(entry);
+                }
+
+                if (batchEntries.Count == 0) return decryptedCount;
+
+                await PreparePendingGroupLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
+
+                var ciphertexts = new byte[batchEntries.Count][];
+                for (var i = 0; i < batchEntries.Count; i++)
+                {
+                    ciphertexts[i] = batchEntries[i].Meta.Ciphertext;
+                }
+
+                var batchResult = await context.Engine.ProcessBatchAsync(groupBytes, ciphertexts, cancellationToken).ConfigureAwait(false);
+                if (!batchResult.Active) return decryptedCount;
+
+                var retryable = new List<(SnChatMessage Message, SnChatEncryptionMeta Meta, string? DedupKey)>();
+                var itemCount = Math.Min(batchEntries.Count, batchResult.Items.Length);
+                for (var i = 0; i < itemCount; i++)
+                {
+                    var entry = batchEntries[i];
+                    var item = batchResult.Items[i];
+                    if (item.Ok && item.ApplicationMessage is { } plaintext)
+                    {
+                        if (!string.Equals(item.MessageType, "application", StringComparison.Ordinal)
+                            || version != _authSession.Version || _authSession.IsTransitioning)
+                        {
+                            CryptographicOperations.ZeroMemory(plaintext);
+                            // Zero any remaining plaintexts before aborting on session change.
+                            for (var j = i + 1; j < itemCount; j++)
+                            {
+                                if (batchResult.Items[j].ApplicationMessage is { } rem) CryptographicOperations.ZeroMemory(rem);
+                            }
+
+                            _authSession.ThrowIfChanged(version);
+                            continue;
+                        }
+
+                        ApplyPlaintextEnvelope(entry.Message, plaintext);
+                        if (entry.DedupKey is not null) context.ProcessedMessages.Add((groupId, entry.Message.Id, entry.DedupKey));
+                        decryptedCount++;
+                    }
+                    else if (!item.Ok && attempt == 0 && entry.Meta.Epoch is { } remoteEpoch && remoteEpoch > batchResult.LocalEpoch)
+                    {
+                        retryable.Add(entry);
+                    }
+                }
+
+                pending = retryable;
+            }
+            finally { _gate.Release(); }
+        }
+
+        return decryptedCount;
     }
 
     public async Task<int> ProcessPendingEnvelopesAsync(CancellationToken cancellationToken = default)
@@ -527,15 +658,47 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         var groupId = RequireMlsGroup(room);
         var deviceId = await _deviceIds.GetDeviceIdAsync(cancellationToken).ConfigureAwait(false);
         var members = await _api.GetChatMembersAsync(room.Id, cancellationToken).ConfigureAwait(false);
+        var distinctAccountIds = members.Select(x => x.AccountId).Where(x => x != Guid.Empty).Distinct().ToList();
         var packages = new List<byte[]>();
         var targets = new Dictionary<Guid, List<string>>();
-        foreach (var accountId in members.Select(x => x.AccountId).Where(x => x != Guid.Empty).Distinct())
+        if (distinctAccountIds.Count > 0)
         {
-            var devices = await _api.GetMlsDeviceKeyPackagesAsync(accountId, consume: true, cancellationToken).ConfigureAwait(false);
-            foreach (var device in devices.Where(x => x.KeyPackage is { Length: > 0 } && !string.Equals(x.DeviceId, deviceId, StringComparison.Ordinal)))
+            var results = new List<MlsDeviceKeyPackageResponse>[distinctAccountIds.Count];
+            using var concurrency = new SemaphoreSlim(4, 4);
+            var fetchTasks = new Task[distinctAccountIds.Count];
+            for (var i = 0; i < distinctAccountIds.Count; i++)
             {
-                packages.Add(device.KeyPackage!);
-                targets.GetOrAdd(accountId).Add(device.DeviceId!);
+                var idx = i;
+                var accountId = distinctAccountIds[idx];
+                fetchTasks[idx] = Task.Run(async () =>
+                {
+                    await concurrency.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        results[idx] = await _api.GetMlsDeviceKeyPackagesAsync(accountId, consume: true, cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        concurrency.Release();
+                    }
+                }, cancellationToken);
+            }
+
+            await Task.WhenAll(fetchTasks).ConfigureAwait(false);
+
+            for (var i = 0; i < distinctAccountIds.Count; i++)
+            {
+                var accountId = distinctAccountIds[i];
+                var devices = results[i];
+                if (devices is null) continue;
+                foreach (var device in devices)
+                {
+                    if (device.KeyPackage is { Length: > 0 } && !string.Equals(device.DeviceId, deviceId, StringComparison.Ordinal))
+                    {
+                        packages.Add(device.KeyPackage);
+                        targets.GetOrAdd(accountId).Add(device.DeviceId!);
+                    }
+                }
             }
         }
         if (packages.Count == 0) return;
@@ -832,7 +995,11 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
                 _authSession.ThrowIfChanged(version);
                 await _api.AddMlsDeviceMembershipAsync(deviceId, new AddMlsDeviceMembershipBody { GroupId = groupId, Epoch = epoch }, token).ConfigureAwait(false);
             }
-            await PublishGroupInfoLockedAsync(context, groupId, token).ConfigureAwait(false);
+            // Defer uploading group_info when more envelopes for this same group are already queued behind it.
+            if (!context.Inbox.HasMoreForGroup(groupId, envelope.Id))
+            {
+                await PublishGroupInfoLockedAsync(context, groupId, token).ConfigureAwait(false);
+            }
             _authSession.ThrowIfChanged(version);
             await _api.AckMlsEnvelopeAsync(envelope.Id, token).ConfigureAwait(false);
             context.Inbox.Acknowledge(envelope.Id);
@@ -853,16 +1020,14 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
     private async Task PublishGroupInfoLockedAsync(Context context, string groupId, CancellationToken cancellationToken)
     {
         var groupBytes = Encoding.UTF8.GetBytes(groupId);
-        if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false)) return;
-        var epoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
-        var groupInfo = await context.Engine.ExportGroupInfoAsync(groupBytes, context.Identity.Signer, cancellationToken).ConfigureAwait(false);
-        var ratchetTree = await context.Engine.ExportRatchetTreeAsync(groupBytes, cancellationToken).ConfigureAwait(false);
+        var snapshot = await context.Engine.ExportGroupSnapshotAsync(groupBytes, context.Identity.Signer, cancellationToken).ConfigureAwait(false);
+        if (!snapshot.Active || snapshot.GroupInfo is null || snapshot.RatchetTree is null) return;
         _authSession.ThrowIfChanged(context.SessionVersion);
         await _api.UploadMlsGroupInfoAsync(groupId, new UploadGroupInfoBody
         {
-            Epoch = epoch,
-            GroupInfo = groupInfo,
-            RatchetTree = ratchetTree,
+            Epoch = snapshot.Epoch,
+            GroupInfo = snapshot.GroupInfo,
+            RatchetTree = snapshot.RatchetTree,
         }, cancellationToken).ConfigureAwait(false);
     }
 

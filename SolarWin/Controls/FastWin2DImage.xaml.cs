@@ -114,6 +114,8 @@ public sealed partial class FastWin2DImage : UserControl
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _resolutionDebounceTimer;
     private bool _isInEffectiveViewport = true;
     private bool _isDirectlyVisible = true;
+    private bool _hasViewportSample;
+    private bool _viewportFallbackQueued;
     private bool _trackingViewport;
     private bool _isLoaded;
     private bool _loadScheduled;
@@ -474,12 +476,38 @@ public sealed partial class FastWin2DImage : UserControl
     {
         if (_trackingViewport == enabled) return;
         _trackingViewport = enabled;
-        if (enabled) EffectiveViewportChanged += OnEffectiveViewportChanged;
+        if (enabled)
+        {
+            _hasViewportSample = false;
+            _isInEffectiveViewport = false;
+            _isDirectlyVisible = false;
+            EffectiveViewportChanged += OnEffectiveViewportChanged;
+        }
         else
         {
             EffectiveViewportChanged -= OnEffectiveViewportChanged;
+            _hasViewportSample = false;
+            _viewportFallbackQueued = false;
             _isInEffectiveViewport = true;
             _isDirectlyVisible = true;
+        }
+    }
+
+    private void ScheduleViewportFallback()
+    {
+        if (_viewportFallbackQueued || !_isLoaded) return;
+        _viewportFallbackQueued = true;
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _viewportFallbackQueued = false;
+            if (!_isLoaded || !_trackingViewport || _hasViewportSample) return;
+            _hasViewportSample = true;
+            _isInEffectiveViewport = true;
+            _isDirectlyVisible = false;
+            RestartLoad();
+        }))
+        {
+            _viewportFallbackQueued = false;
         }
     }
 
@@ -493,15 +521,17 @@ public sealed partial class FastWin2DImage : UserControl
         var visible = directlyVisible
             || (Math.Abs(args.BringIntoViewDistanceY) <= ViewportHysteresisMargin
                 && Math.Abs(args.BringIntoViewDistanceX) <= ViewportHysteresisMargin);
+        var firstSample = !_hasViewportSample;
+        _hasViewportSample = true;
         var wasDirectlyVisible = _isDirectlyVisible;
         _isDirectlyVisible = directlyVisible;
 
-        if (directlyVisible != wasDirectlyVisible || _isInEffectiveViewport != visible)
+        if (!firstSample && (directlyVisible != wasDirectlyVisible || _isInEffectiveViewport != visible))
         {
             _loader.NotifyScrollActivity();
         }
 
-        if (_isInEffectiveViewport == visible)
+        if (!firstSample && _isInEffectiveViewport == visible)
         {
             // Dynamic priority promotion: image scrolled from the 360px prefetch band into the
             // actual visible screen while its Low-priority decode is still queued.
@@ -560,6 +590,13 @@ public sealed partial class FastWin2DImage : UserControl
             : (!double.IsNaN(Width) && Width > 0
                 ? Width
                 : (!double.IsNaN(MaxWidth) && double.IsFinite(MaxWidth) && MaxWidth > 0 ? MaxWidth : 0));
+        if (_arrangedSize.X <= 1f
+            && ReservedAspectRatio > 0
+            && !double.IsNaN(MaxHeight) && double.IsFinite(MaxHeight) && MaxHeight > 0)
+        {
+            var heightBoundWidth = MaxHeight * ReservedAspectRatio;
+            layoutWidth = layoutWidth > 0 ? Math.Min(layoutWidth, heightBoundWidth) : heightBoundWidth;
+        }
         var scale = XamlRoot?.RasterizationScale ?? 1.0;
         return ImageDecodePolicy.ResolveDecodeWidth(requestedWidth, layoutWidth, scale);
     }
@@ -570,6 +607,12 @@ public sealed partial class FastWin2DImage : UserControl
         var fallbackSource = FallbackSource;
         var requestedWidth = DecodeWidth;
         TrackViewport(_isLoaded && PauseWhenOffscreen && !string.IsNullOrWhiteSpace(source) && requestedWidth > 0);
+
+        if (_trackingViewport && !_hasViewportSample)
+        {
+            ScheduleViewportFallback();
+            return;
+        }
 
         if (!_isLoaded || !_isInEffectiveViewport || string.IsNullOrWhiteSpace(source) || requestedWidth <= 0)
         {
@@ -597,7 +640,7 @@ public sealed partial class FastWin2DImage : UserControl
 
         // Fast path: CompositionDrawingSurface (exact or higher tier) is already cached.
         // Swap the brush surface synchronously on the UI thread in <0.01ms with zero D2D flush.
-        if (_surfaces.TryAcquireCached(source, effectiveWidth, out var cached)
+        if (_surfaces.TryAcquireCached(source, effectiveWidth, out var cached, out var surfaceRequest)
             && cached is not null
             && cached.TryGetSurface(out var cachedSurface, out var cachedPixels, out var cachedTierWidth)
             && cachedSurface is not null)
@@ -632,7 +675,8 @@ public sealed partial class FastWin2DImage : UserControl
         _inFlightEffectiveDecodeWidth = effectiveWidth;
         _inFlightPriority = priority;
         _loadCancellation = new CancellationTokenSource();
-        _ = LoadAsync(source, fallbackSource, requestedWidth, effectiveWidth, priority, keepCurrentSurface, _loadCancellation);
+        _ = LoadAsync(source, fallbackSource, requestedWidth, effectiveWidth, surfaceRequest,
+            priority, keepCurrentSurface, _loadCancellation);
     }
 
     private async Task LoadAsync(
@@ -640,6 +684,7 @@ public sealed partial class FastWin2DImage : UserControl
         string? fallbackSource,
         int requestedDecodeWidth,
         int effectiveDecodeWidth,
+        ImageSurfaceCache.SurfaceKey? surfaceRequest,
         WorkPriority priority,
         bool isInPlaceUpgrade,
         CancellationTokenSource request)
@@ -655,20 +700,17 @@ public sealed partial class FastWin2DImage : UserControl
             }
 
             lease = await _surfaces
-                .LoadSurfaceAsync(source, effectiveDecodeWidth, compositor, priority, request.Token)
+                .LoadMissingAsync(surfaceRequest, compositor, priority, request.Token)
                 .ConfigureAwait(true);
 
             if (lease is null
                 && !string.IsNullOrWhiteSpace(fallbackSource)
                 && !string.Equals(source, fallbackSource, StringComparison.OrdinalIgnoreCase))
             {
-                if (!_surfaces.TryAcquireCached(fallbackSource, effectiveDecodeWidth, out lease) || lease is null)
-                {
-                    var fallbackPriority = _isDirectlyVisible ? WorkPriority.High : priority;
-                    lease = await _surfaces
-                        .LoadSurfaceAsync(fallbackSource, effectiveDecodeWidth, compositor, fallbackPriority, request.Token)
-                        .ConfigureAwait(true);
-                }
+                var fallbackPriority = _isDirectlyVisible ? WorkPriority.High : priority;
+                lease = await _surfaces
+                    .LoadSurfaceAsync(fallbackSource, effectiveDecodeWidth, compositor, fallbackPriority, request.Token)
+                    .ConfigureAwait(true);
             }
 
             if (lease is null

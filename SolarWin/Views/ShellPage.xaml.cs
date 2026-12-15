@@ -49,7 +49,6 @@ public sealed partial class ShellPage : Page
 
     private void NavView_OnLoaded(object sender, RoutedEventArgs e)
     {
-        ViewModel.RefreshFromAuth();
         if (ViewModel.RefreshProfileCommand.CanExecute(null))
         {
             _ = ViewModel.RefreshProfileCommand.ExecuteAsync(null);
@@ -81,7 +80,7 @@ public sealed partial class ShellPage : Page
             // ignore
         }
 
-        if (App.Window is MainWindow mw)
+        if (App.Window is MainWindow mw && WallpaperHelper.IsEnabled)
         {
             mw.ApplyWallpaper();
             // Re-apply after wallpaper changes Mica / chrome
@@ -98,6 +97,7 @@ public sealed partial class ShellPage : Page
 
         WallpaperHelper.Changed += OnWallpaperSettingsChanged;
 
+        _badgeTimer?.Stop();
         _badgeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
         _badgeTimer.Tick += async (_, _) => await ViewModel.RefreshNotificationBadgeAsync();
         _badgeTimer.Start();

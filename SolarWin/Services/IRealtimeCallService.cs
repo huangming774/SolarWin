@@ -85,6 +85,8 @@ public interface IRealtimeCallService : IAsyncDisposable
     Task RefreshDeviceListsAsync();
 
     void SetFocusedIdentity(string? identity);
+
+    void SetVideoPreviewVisible(bool visible);
 }
 
 public sealed class MediaDeviceInfo

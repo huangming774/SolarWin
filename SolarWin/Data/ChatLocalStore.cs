@@ -54,30 +54,33 @@ public sealed class ChatLocalStore : IChatLocalStore
 
         try
         {
-            await using var db = _dbFactory.CreateDbContext(binding.AccountId);
-            var cursor = newerThan.Value;
-            var room = roomId.ToString("D").ToUpperInvariant();
-            var message = cursor.MessageId.ToString("D").ToUpperInvariant();
-            var rows = await db.Messages.FromSqlInterpolated($"""
-                SELECT * FROM chat_messages
-                WHERE RoomId = {room} AND (RoomSequence, MessageId) > ({cursor.RoomSequence}, {message})
-                ORDER BY RoomSequence, MessageId
-                LIMIT {take}
-                """).AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
-
-            if (rows.Count == 0)
+            return await Task.Run<IReadOnlyList<SnChatMessage>>(async () =>
             {
-                return Array.Empty<SnChatMessage>();
-            }
+                await using var db = _dbFactory.CreateDbContext(binding.AccountId);
+                var cursor = newerThan.Value;
+                var room = roomId.ToString("D").ToUpperInvariant();
+                var message = cursor.MessageId.ToString("D").ToUpperInvariant();
+                var rows = await db.Messages.FromSqlInterpolated($"""
+                    SELECT * FROM chat_messages
+                    WHERE RoomId = {room} AND (RoomSequence, MessageId) > ({cursor.RoomSequence}, {message})
+                    ORDER BY RoomSequence, MessageId
+                    LIMIT {take}
+                    """).AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
 
-            var list = new List<SnChatMessage>(rows.Count);
-            foreach (var row in rows)
-            {
-                list.Add(ChatMessageMapper.ToDto(row));
-            }
+                if (rows.Count == 0)
+                {
+                    return Array.Empty<SnChatMessage>();
+                }
 
-            _dbFactory.EnsureCurrentBinding(binding);
-            return list;
+                var list = new List<SnChatMessage>(rows.Count);
+                foreach (var row in rows)
+                {
+                    list.Add(ChatMessageMapper.ToDto(row));
+                }
+
+                _dbFactory.EnsureCurrentBinding(binding);
+                return list;
+            }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -114,14 +117,17 @@ public sealed class ChatLocalStore : IChatLocalStore
 
         try
         {
-            await using var db = _dbFactory.CreateDbContext(binding.AccountId);
-            var entity = await db.Messages.AsNoTracking()
-                .FirstOrDefaultAsync(
-                    m => m.RoomId == roomId && m.MessageId == messageId,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            _dbFactory.EnsureCurrentBinding(binding);
-            return entity is null ? null : ChatMessageMapper.ToDto(entity);
+            return await Task.Run(async () =>
+            {
+                await using var db = _dbFactory.CreateDbContext(binding.AccountId);
+                var entity = await db.Messages.AsNoTracking()
+                    .FirstOrDefaultAsync(
+                        m => m.RoomId == roomId && m.MessageId != Guid.Empty && m.MessageId == messageId,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                _dbFactory.EnsureCurrentBinding(binding);
+                return entity is null ? null : ChatMessageMapper.ToDto(entity);
+            }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -159,46 +165,49 @@ public sealed class ChatLocalStore : IChatLocalStore
 
         try
         {
-            await using var db = _dbFactory.CreateDbContext(binding.AccountId);
-
-            List<Entities.ChatMessageEntity> rows;
-            if (olderThan is { } cursor)
+            return await Task.Run<IReadOnlyList<SnChatMessage>>(async () =>
             {
-                var room = roomId.ToString("D").ToUpperInvariant();
-                var message = cursor.MessageId.ToString("D").ToUpperInvariant();
-                rows = await db.Messages.FromSqlInterpolated($"""
-                    SELECT * FROM chat_messages
-                    WHERE RoomId = {room} AND (RoomSequence, MessageId) < ({cursor.RoomSequence}, {message})
-                    ORDER BY RoomSequence DESC, MessageId DESC
-                    LIMIT {take}
-                    """).AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                rows = await db.Messages.AsNoTracking()
-                    .Where(m => m.RoomId == roomId)
-                    .OrderByDescending(m => m.RoomSequence)
-                    .ThenByDescending(m => m.MessageId)
-                    .Take(take)
-                    .ToListAsync(cancellationToken)
-                    .ConfigureAwait(false);
-            }
+                await using var db = _dbFactory.CreateDbContext(binding.AccountId);
 
-            if (rows.Count == 0)
-            {
-                return Array.Empty<SnChatMessage>();
-            }
+                List<Entities.ChatMessageEntity> rows;
+                if (olderThan is { } cursor)
+                {
+                    var room = roomId.ToString("D").ToUpperInvariant();
+                    var message = cursor.MessageId.ToString("D").ToUpperInvariant();
+                    rows = await db.Messages.FromSqlInterpolated($"""
+                        SELECT * FROM chat_messages
+                        WHERE RoomId = {room} AND (RoomSequence, MessageId) < ({cursor.RoomSequence}, {message})
+                        ORDER BY RoomSequence DESC, MessageId DESC
+                        LIMIT {take}
+                        """).AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    rows = await db.Messages.AsNoTracking()
+                        .Where(m => m.RoomId == roomId)
+                        .OrderByDescending(m => m.RoomSequence)
+                        .ThenByDescending(m => m.MessageId)
+                        .Take(take)
+                        .ToListAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                }
 
-            // UI expects ascending (oldest → newest within the page).
-            rows.Reverse();
-            var list = new List<SnChatMessage>(rows.Count);
-            foreach (var row in rows)
-            {
-                list.Add(ChatMessageMapper.ToDto(row));
-            }
+                if (rows.Count == 0)
+                {
+                    return Array.Empty<SnChatMessage>();
+                }
 
-            _dbFactory.EnsureCurrentBinding(binding);
-            return list;
+                // UI expects ascending (oldest → newest within the page).
+                rows.Reverse();
+                var list = new List<SnChatMessage>(rows.Count);
+                foreach (var row in rows)
+                {
+                    list.Add(ChatMessageMapper.ToDto(row));
+                }
+
+                _dbFactory.EnsureCurrentBinding(binding);
+                return list;
+            }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {

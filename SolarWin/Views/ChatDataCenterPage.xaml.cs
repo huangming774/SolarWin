@@ -41,6 +41,11 @@ public sealed partial class ChatDataCenterPage : Page
         ViewModel.UpdateTheme(ActualTheme == ElementTheme.Dark);
         try
         {
+            if (_requestedConversationId is { } requestedBeforeInit)
+            {
+                ViewModel.SetInitialConversation(requestedBeforeInit);
+            }
+
             if (ViewModel.InitializeCommand.CanExecute(null))
             {
                 await ViewModel.InitializeCommand.ExecuteAsync(null);

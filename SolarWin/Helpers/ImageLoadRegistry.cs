@@ -98,6 +98,7 @@ internal sealed class ImageLoadRegistry
         internal string Key { get; } = key;
         internal TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal CancellationToken Token => _stop.Token;
+        internal WorkPriority Priority => (WorkPriority)Volatile.Read(ref _priority);
 
         internal Task<T> RunStageAsync<T>(BoundedPriorityWorkQueue queue, Func<CancellationToken, Task<T>> run)
         {

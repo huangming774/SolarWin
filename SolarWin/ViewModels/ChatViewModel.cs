@@ -1040,9 +1040,10 @@ public partial class ChatViewModel : ObservableObject
 
         // Clear unread immediately when entering
         NoteLocalUnreadChange();
-        item.MarkReadLocal();
-        RoomSelected?.Invoke(this, item);
-        _ = MarkRoomReadAsync(item.RoomId);
+        // The detail page marks the local row during initialization and sends
+        // the read receipt when the room session starts.
+        if (RoomSelected is not null) RoomSelected.Invoke(this, item);
+        else _ = MarkRoomReadAsync(item.RoomId);
     }
 
     [RelayCommand]

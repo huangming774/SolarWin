@@ -837,12 +837,19 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         }
 
         await using var db = _dbFactory.CreateDbContext(accountId.Value);
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
         await using var transaction = await db.Database
             .BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
         try
         {
             await PrefetchBatchRowsAsync(db, writeOps, cancellationToken).ConfigureAwait(false);
+
+            var roomIndex = new Dictionary<Guid, ChatRoomEntity>();
+            foreach (var entry in db.ChangeTracker.Entries<ChatRoomEntity>())
+            {
+                roomIndex[entry.Entity.RoomId] = entry.Entity;
+            }
 
             MessageBatchIndex? messageIndex = null;
             foreach (var op in writeOps)
@@ -856,9 +863,9 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                         {
                             if (applied.DeletedAt is null)
                             {
-                                UpdateRoomPreviewIfNewer(db, upsert.RoomId, applied);
+                                UpdateRoomPreviewIfNewer(roomIndex, upsert.RoomId, applied);
                             }
-                            else if (db.Rooms.Local.FirstOrDefault(row => row.RoomId == upsert.RoomId) is { } room
+                            else if (roomIndex.TryGetValue(upsert.RoomId, out var room)
                                 && room.LastMessageId == applied.Id)
                             {
                                 ChatRoomMapper.ApplyLastMessage(room, applied);
@@ -890,27 +897,27 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                         break;
 
                     case UpsertRoomOp roomOp:
-                        UpsertRoom(db, roomOp.Room, roomOp.Summary, roomOp.Source, roomOp.LastReadSequence);
+                        UpsertRoom(db, roomIndex, roomOp.Room, roomOp.Summary, roomOp.Source, roomOp.LastReadSequence);
                         break;
 
                     case UpsertRoomsBatchOp roomsBatch:
-                        await UpsertRoomsBatchAsync(db, roomsBatch, cancellationToken).ConfigureAwait(false);
+                        await UpsertRoomsBatchAsync(db, roomIndex, roomsBatch, cancellationToken).ConfigureAwait(false);
                         break;
 
                     case UpdateRoomReadOp readOp:
-                        UpdateRoomRead(db, readOp);
+                        UpdateRoomRead(roomIndex, readOp);
                         break;
 
                     case MarkRoomsReadOp readAll:
-                        ApplyReadBoundaries(db, readAll);
+                        ApplyReadBoundaries(roomIndex, readAll);
                         break;
 
                     case UpdateRoomPreviewOp previewOp:
-                        UpdateRoomPreview(db, previewOp);
+                        UpdateRoomPreview(roomIndex, previewOp);
                         break;
 
                     case DeleteRoomListOp delList:
-                        DetachTrackedRoom(db, delList.RoomId);
+                        DetachTrackedRoom(db, roomIndex, delList.RoomId);
                         await db.Rooms
                             .Where(r => r.RoomId == delList.RoomId)
                             .ExecuteDeleteAsync(cancellationToken)
@@ -919,6 +926,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                 }
             }
 
+            db.ChangeTracker.DetectChanges();
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             return EstimateRows(writeOps);
@@ -1276,6 +1284,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 
     private static void UpsertRoom(
         SolarWinDbContext db,
+        Dictionary<Guid, ChatRoomEntity> roomIndex,
         SnChatRoom room,
         ChatSummaryResponse? summary,
         ChatMessageSource source,
@@ -1286,11 +1295,11 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             return;
         }
 
-        var existing = db.Rooms.Local.FirstOrDefault(r => r.RoomId == room.Id);
-
-        if (existing is null)
+        if (!roomIndex.TryGetValue(room.Id, out var existing))
         {
-            db.Rooms.Add(ChatRoomMapper.ToEntity(room, summary, source, lastReadSequence));
+            var created = ChatRoomMapper.ToEntity(room, summary, source, lastReadSequence);
+            db.Rooms.Add(created);
+            roomIndex[room.Id] = created;
         }
         else
         {
@@ -1308,6 +1317,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 
     private static async Task UpsertRoomsBatchAsync(
         SolarWinDbContext db,
+        Dictionary<Guid, ChatRoomEntity> roomIndex,
         UpsertRoomsBatchOp batch,
         CancellationToken cancellationToken)
     {
@@ -1320,7 +1330,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             }
 
             serverIds.Add(room.Id);
-            UpsertRoom(db, room, summary, batch.Source, lastReadSequence: null);
+            UpsertRoom(db, roomIndex, room, summary, batch.Source, lastReadSequence: null);
         }
 
         if (!batch.RemoveMissing || serverIds.Count == 0)
@@ -1333,6 +1343,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         {
             if (!serverIds.Contains(entry.Entity.RoomId))
             {
+                roomIndex.Remove(entry.Entity.RoomId);
                 entry.State = EntityState.Detached;
             }
         }
@@ -1343,15 +1354,9 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             .ConfigureAwait(false);
     }
 
-    private static void UpdateRoomRead(SolarWinDbContext db, UpdateRoomReadOp op)
+    private static void UpdateRoomRead(Dictionary<Guid, ChatRoomEntity> roomIndex, UpdateRoomReadOp op)
     {
-        if (op.RoomId == Guid.Empty)
-        {
-            return;
-        }
-
-        var row = db.Rooms.Local.FirstOrDefault(r => r.RoomId == op.RoomId);
-        if (row is null)
+        if (op.RoomId == Guid.Empty || !roomIndex.TryGetValue(op.RoomId, out var row))
         {
             return;
         }
@@ -1365,12 +1370,11 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         row.SyncedAt = DateTimeOffset.UtcNow;
     }
 
-    private static void ApplyReadBoundaries(SolarWinDbContext db, MarkRoomsReadOp op)
+    private static void ApplyReadBoundaries(Dictionary<Guid, ChatRoomEntity> roomIndex, MarkRoomsReadOp op)
     {
-        var boundaries = op.Rooms.ToDictionary(room => room.RoomId, room => room.Sequence);
-        foreach (var row in db.Rooms.Local)
+        foreach (var (roomId, sequence) in op.Rooms)
         {
-            if (!boundaries.TryGetValue(row.RoomId, out var sequence))
+            if (!roomIndex.TryGetValue(roomId, out var row))
             {
                 continue;
             }
@@ -1386,17 +1390,11 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
     }
 
     private static void UpdateRoomPreviewIfNewer(
-        SolarWinDbContext db,
+        Dictionary<Guid, ChatRoomEntity> roomIndex,
         Guid roomId,
         SnChatMessage message)
     {
-        if (roomId == Guid.Empty || message is null)
-        {
-            return;
-        }
-
-        var row = db.Rooms.Local.FirstOrDefault(r => r.RoomId == roomId);
-        if (row is null)
+        if (roomId == Guid.Empty || message is null || !roomIndex.TryGetValue(roomId, out var row))
         {
             return;
         }
@@ -1427,8 +1425,8 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             return;
         }
 
-        UpdateRoomPreview(
-            db,
+        UpdateRoomPreviewCore(
+            row,
             new UpdateRoomPreviewOp(
                 roomId,
                 message,
@@ -1436,19 +1434,19 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                 LastActivity: message.CreatedAt ?? DateTimeOffset.UtcNow));
     }
 
-    private static void UpdateRoomPreview(SolarWinDbContext db, UpdateRoomPreviewOp op)
+    private static void UpdateRoomPreview(Dictionary<Guid, ChatRoomEntity> roomIndex, UpdateRoomPreviewOp op)
     {
-        if (op.RoomId == Guid.Empty)
-        {
-            return;
-        }
-
-        var row = db.Rooms.Local.FirstOrDefault(r => r.RoomId == op.RoomId);
-        if (row is null)
+        if (op.RoomId == Guid.Empty || !roomIndex.TryGetValue(op.RoomId, out var row))
         {
             // Room list may not be hydrated yet; skip preview-only update.
             return;
         }
+
+        UpdateRoomPreviewCore(row, op);
+    }
+
+    private static void UpdateRoomPreviewCore(ChatRoomEntity row, UpdateRoomPreviewOp op)
+    {
 
         var previousSequence = row.LastMessageSequence ?? 0;
         var previousActivity = row.LastActivity;
@@ -1524,6 +1522,25 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             return message;
         }
 
+        if (existing.MessageId != Guid.Empty && message.Id == Guid.Empty)
+        {
+            return null;
+        }
+
+        if (existing.DeletedAt is not null && existing.RoomSequence > 0 && message.DeletedAt is null)
+        {
+            return null;
+        }
+
+        if (existing.DeletedAt is null
+            && message.DeletedAt is null
+            && existing.MessageId != Guid.Empty
+            && existing.MessageId == message.Id
+            && ChatMessageMapper.IsPersistedStateUnchanged(existing, message, effectiveRoom, out _))
+        {
+            return null;
+        }
+
         var previous = ChatMessageMapper.ToDto(existing);
         var merged = ChatMessageMapper.MergeExistingMessage(previous, message, source);
         if (ReferenceEquals(previous, merged))
@@ -1531,8 +1548,13 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             return null;
         }
 
+        if (ChatMessageMapper.IsPersistedStateUnchanged(existing, merged, effectiveRoom, out var nextPayload))
+        {
+            return null;
+        }
+
         index.Remove(existing);
-        ChatMessageMapper.UpdateEntity(existing, merged, effectiveRoom, source);
+        ChatMessageMapper.UpdateEntity(existing, merged, effectiveRoom, source, syncedAt: null, preSerializedPayload: nextPayload);
         index.Add(existing);
         return merged;
     }
@@ -1602,7 +1624,10 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             var clientId = del.ClientMessageId;
             DetachTrackedMessages(db, del.RoomId, messageId: null, clientId);
             await db.Messages
-                .Where(m => m.RoomId == del.RoomId && m.ClientMessageId == clientId)
+                .Where(m => m.RoomId == del.RoomId
+                            && m.ClientMessageId != null
+                            && m.ClientMessageId != ""
+                            && m.ClientMessageId == clientId)
                 .ExecuteDeleteAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -1661,14 +1686,14 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         }
     }
 
-    private static void DetachTrackedRoom(SolarWinDbContext db, Guid roomId)
+    private static void DetachTrackedRoom(
+        SolarWinDbContext db,
+        Dictionary<Guid, ChatRoomEntity> roomIndex,
+        Guid roomId)
     {
-        foreach (var entry in db.ChangeTracker.Entries<ChatRoomEntity>().ToList())
+        if (roomIndex.Remove(roomId, out var row))
         {
-            if (entry.Entity.RoomId == roomId)
-            {
-                entry.State = EntityState.Detached;
-            }
+            db.Entry(row).State = EntityState.Detached;
         }
     }
 

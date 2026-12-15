@@ -219,13 +219,18 @@ public partial class AiViewModel : ObservableObject
         Messages.Add(assistantBubble);
 
         _sendCts?.Cancel();
+        _sendCts?.Dispose();
         _sendCts = new CancellationTokenSource();
         var ct = _sendCts.Token;
         var sendGeneration = _chatGeneration;
 
+        var bufGate = new object();
         var contentBuf = new StringBuilder();
         var reasoningBuf = new StringBuilder();
-        var lastUiFlush = Environment.TickCount64;
+        var lastUiFlush = 0L;
+        var flushedContentLen = 0;
+        var flushedReasoningLen = 0;
+        var uiFlushPending = 0;
 
         try
         {
@@ -242,42 +247,95 @@ public partial class AiViewModel : ObservableObject
 
             var result = await _ai.StreamCompleteAsync(
                 request,
-                async delta =>
+                delta =>
                 {
                     if (!ViewModelRaceOwnership.OwnsConversation(sendGeneration, _chatGeneration))
                     {
-                        return;
+                        return Task.CompletedTask;
                     }
 
-                    if (!string.IsNullOrEmpty(delta.Content))
+                    bool hasAny;
+                    lock (bufGate)
                     {
-                        contentBuf.Append(delta.Content);
+                        if (!string.IsNullOrEmpty(delta.Content))
+                        {
+                            contentBuf.Append(delta.Content);
+                        }
+
+                        if (!string.IsNullOrEmpty(delta.Reasoning))
+                        {
+                            reasoningBuf.Append(delta.Reasoning);
+                        }
+
+                        hasAny = contentBuf.Length > 0 || reasoningBuf.Length > 0;
                     }
 
-                    if (!string.IsNullOrEmpty(delta.Reasoning))
+                    if (!hasAny)
                     {
-                        reasoningBuf.Append(delta.Reasoning);
+                        return Task.CompletedTask;
                     }
 
-                    // Throttle UI updates ~30ms for smooth streaming
+                    // Throttle UI updates (~50ms) across both reasoning and content phases without blocking SSE reads.
                     var now = Environment.TickCount64;
-                    if (now - lastUiFlush < 30 && contentBuf.Length > 0)
+                    if (lastUiFlush != 0 && now - lastUiFlush < 50)
                     {
-                        return;
+                        return Task.CompletedTask;
+                    }
+
+                    if (Interlocked.CompareExchange(ref uiFlushPending, 1, 0) != 0)
+                    {
+                        return Task.CompletedTask;
                     }
 
                     lastUiFlush = now;
-                    var c = contentBuf.ToString();
-                    var r = reasoningBuf.ToString();
-                    await App.DispatcherQueue.EnqueueAsync(() =>
+                    var dq = App.DispatcherQueue;
+                    if (dq is null || !dq.TryEnqueue(() =>
                     {
-                        assistantBubble.Content = c.Length > 0 ? c : "…";
-                        if (r.Length > 0)
+                        Volatile.Write(ref uiFlushPending, 0);
+                        if (!ViewModelRaceOwnership.OwnsConversation(sendGeneration, _chatGeneration))
                         {
-                            assistantBubble.ReasoningText = r;
+                            return;
+                        }
+
+                        string? nextContent = null;
+                        string? nextReasoning = null;
+                        bool hasContent;
+                        lock (bufGate)
+                        {
+                            hasContent = contentBuf.Length > 0;
+                            if (contentBuf.Length != flushedContentLen)
+                            {
+                                nextContent = contentBuf.ToString();
+                                flushedContentLen = contentBuf.Length;
+                            }
+
+                            if (reasoningBuf.Length != flushedReasoningLen)
+                            {
+                                nextReasoning = reasoningBuf.ToString();
+                                flushedReasoningLen = reasoningBuf.Length;
+                            }
+                        }
+
+                        if (nextContent is not null)
+                        {
+                            assistantBubble.Content = nextContent;
+                        }
+                        else if (!hasContent && assistantBubble.Content.Length == 0)
+                        {
+                            assistantBubble.Content = "…";
+                        }
+
+                        if (nextReasoning is not null)
+                        {
+                            assistantBubble.ReasoningText = nextReasoning;
                             assistantBubble.HasReasoning = true;
                         }
-                    }).ConfigureAwait(false);
+                    }))
+                    {
+                        Volatile.Write(ref uiFlushPending, 0);
+                    }
+
+                    return Task.CompletedTask;
                 },
                 ct).ConfigureAwait(true);
 
