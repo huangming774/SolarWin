@@ -175,4 +175,37 @@ public sealed class LuckinTokenStoreTests : IDisposable
         store.SaveToken("fresh-token-value");
         Assert.Equal("fresh-token-value", store.GetToken());
     }
+
+    [Fact]
+    public void GetToken_CachesInMemoryWithoutRepeatedUnprotectCalls()
+    {
+        var unprotectCalls = 0;
+        byte[] CountingUnprotect(byte[] bytes)
+        {
+            Interlocked.Increment(ref unprotectCalls);
+            return TestUnprotect(bytes);
+        }
+
+        var writer = CreateStore();
+        writer.SaveToken("cached-secret-token");
+
+        var reader = new LuckinTokenStore(TestProtect, CountingUnprotect, filePath: _tokenPath);
+        for (var i = 0; i < 50; i++)
+        {
+            Assert.True(reader.HasToken());
+            Assert.Equal("cached-secret-token", reader.GetToken());
+        }
+
+        // Only a single disk read + DPAPI unprotect across 100 lookups.
+        Assert.Equal(1, unprotectCalls);
+
+        reader.SaveToken("updated-secret-token");
+        Assert.Equal("updated-secret-token", reader.GetToken());
+        Assert.Equal(1, unprotectCalls);
+
+        reader.ClearToken();
+        Assert.Null(reader.GetToken());
+        Assert.False(reader.HasToken());
+        Assert.Equal(1, unprotectCalls);
+    }
 }

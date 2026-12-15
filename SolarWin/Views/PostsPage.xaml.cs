@@ -19,6 +19,7 @@ public sealed partial class PostsPage : Page
 {
     private readonly IToastService _toast;
     private readonly DysonFileImageLoader _imageLoader;
+    private readonly SolarWin.Controls.PostFeedViewport _viewport;
     private CancellationTokenSource? _thumbnailLoadCts;
     private ScrollViewer? _feedScrollViewer;
     private bool _syncingSelectorBar;
@@ -33,6 +34,7 @@ public sealed partial class PostsPage : Page
         _toast = App.Services.GetRequiredService<IToastService>();
         _imageLoader = App.Services.GetRequiredService<DysonFileImageLoader>();
         InitializeComponent();
+        _viewport = new SolarWin.Controls.PostFeedViewport(PostList, ViewModel.Items);
         _ = new SolarWin.Controls.ListImagePrefetch(PostList, ViewModel.Items, _imageLoader);
         SizeChanged += OnPageSizeChanged;
         Unloaded += OnPageUnloaded;
@@ -42,6 +44,9 @@ public sealed partial class PostsPage : Page
     {
         base.OnNavigatedTo(e);
         ResetThumbnailLoads();
+        ViewModel.CaptureViewport = _viewport.Capture;
+        ViewModel.RestoreViewport = _viewport.Restore;
+        _viewport.Restore(ViewModel.Anchor);
         SyncFeedSelectorBar();
         UpdateResponsiveLayout(ActualWidth);
         if (ViewModel.NeedsInitialLoad && ViewModel.LoadCommand.CanExecute(null))
@@ -52,6 +57,8 @@ public sealed partial class PostsPage : Page
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        ViewModel.Anchor = _viewport.Capture();
+        DetachViewport();
         CancelThumbnailLoads();
         base.OnNavigatedFrom(e);
     }
@@ -61,7 +68,18 @@ public sealed partial class PostsPage : Page
 
     private void OnPageUnloaded(object sender, RoutedEventArgs args)
     {
+        DetachViewport();
         DetachScrollViewer();
+    }
+
+    private void DetachViewport()
+    {
+        _viewport.Cancel();
+        if (ReferenceEquals(ViewModel.CaptureViewport?.Target, _viewport))
+        {
+            ViewModel.CaptureViewport = null;
+            ViewModel.RestoreViewport = null;
+        }
     }
 
     private void UpdateResponsiveLayout(double width)

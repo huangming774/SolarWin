@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -10,6 +11,9 @@ namespace SolarWin.Helpers;
 /// </summary>
 public sealed class FlexibleDateTimeOffsetConverter : JsonConverter<DateTimeOffset?>
 {
+    private static readonly string[] SecondsKeys = ["seconds", "epoch_seconds", "epochSeconds", "unix", "epoch"];
+    private static readonly string[] MillisecondsKeys = ["milliseconds", "epoch_milliseconds", "epochMilliseconds", "ms"];
+
     public override DateTimeOffset? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         switch (reader.TokenType)
@@ -18,6 +22,11 @@ public sealed class FlexibleDateTimeOffsetConverter : JsonConverter<DateTimeOffs
                 return null;
             case JsonTokenType.String:
             {
+                if (reader.TryGetDateTimeOffset(out var fastDto))
+                {
+                    return fastDto;
+                }
+
                 var s = reader.GetString();
                 if (string.IsNullOrWhiteSpace(s))
                 {
@@ -57,7 +66,7 @@ public sealed class FlexibleDateTimeOffsetConverter : JsonConverter<DateTimeOffs
                 using var doc = JsonDocument.ParseValue(ref reader);
                 var root = doc.RootElement;
                 // Common shapes: { "seconds": n }, { "epoch_seconds": n }, { "value": "iso" }
-                foreach (var key in new[] { "seconds", "epoch_seconds", "epochSeconds", "unix", "epoch" })
+                foreach (var key in SecondsKeys)
                 {
                     if (root.TryGetProperty(key, out var p) && p.TryGetInt64(out var sec))
                     {
@@ -65,7 +74,7 @@ public sealed class FlexibleDateTimeOffsetConverter : JsonConverter<DateTimeOffs
                     }
                 }
 
-                foreach (var key in new[] { "milliseconds", "epoch_milliseconds", "epochMilliseconds", "ms" })
+                foreach (var key in MillisecondsKeys)
                 {
                     if (root.TryGetProperty(key, out var p) && p.TryGetInt64(out var ms))
                     {
@@ -109,7 +118,7 @@ public sealed class FlexibleDateTimeOffsetConverter : JsonConverter<DateTimeOffs
         }
         else
         {
-            writer.WriteStringValue(value.Value.ToUniversalTime().ToString("O"));
+            writer.WriteStringValue(value.Value.ToUniversalTime());
         }
     }
 
@@ -219,6 +228,11 @@ public sealed class FlexibleGuidConverter : JsonConverter<Guid>
                 return Guid.Empty;
             case JsonTokenType.String:
             {
+                if (reader.TryGetGuid(out var fastGuid))
+                {
+                    return fastGuid;
+                }
+
                 var s = reader.GetString();
                 return Guid.TryParse(s, out var g) ? g : Guid.Empty;
             }
@@ -229,7 +243,7 @@ public sealed class FlexibleGuidConverter : JsonConverter<Guid>
     }
 
     public override void Write(Utf8JsonWriter writer, Guid value, JsonSerializerOptions options)
-        => writer.WriteStringValue(value.ToString());
+        => writer.WriteStringValue(value);
 }
 
 /// <summary>Accept Guid? as string; empty / invalid → null.</summary>
@@ -243,6 +257,11 @@ public sealed class FlexibleNullableGuidConverter : JsonConverter<Guid?>
                 return null;
             case JsonTokenType.String:
             {
+                if (reader.TryGetGuid(out var fastGuid))
+                {
+                    return fastGuid;
+                }
+
                 var s = reader.GetString();
                 if (string.IsNullOrWhiteSpace(s))
                 {
@@ -265,7 +284,7 @@ public sealed class FlexibleNullableGuidConverter : JsonConverter<Guid?>
         }
         else
         {
-            writer.WriteStringValue(value.Value.ToString());
+            writer.WriteStringValue(value.Value);
         }
     }
 }
@@ -281,6 +300,16 @@ public sealed class FlexibleByteArrayConverter : JsonConverter<byte[]?>
                 return null;
             case JsonTokenType.String:
             {
+                if (!reader.HasValueSequence && reader.ValueSpan.IsEmpty)
+                {
+                    return null;
+                }
+
+                if (reader.TryGetBytesFromBase64(out var fastBytes))
+                {
+                    return fastBytes.Length == 0 ? null : fastBytes;
+                }
+
                 var s = reader.GetString();
                 if (string.IsNullOrWhiteSpace(s))
                 {
@@ -363,7 +392,7 @@ public sealed class FlexibleEnumConverterFactory : JsonConverterFactory
             => ReadEnum<T>(ref reader);
 
         public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
-            => writer.WriteNumberValue(Convert.ToInt32(value));
+            => writer.WriteNumberValue(EnumCodec<T>.ToInt32(value));
     }
 
     private sealed class FlexibleNullableEnumConverter<T> : JsonConverter<T?> where T : struct, Enum
@@ -386,7 +415,7 @@ public sealed class FlexibleEnumConverterFactory : JsonConverterFactory
                 return;
             }
 
-            writer.WriteNumberValue(Convert.ToInt32(value.Value));
+            writer.WriteNumberValue(EnumCodec<T>.ToInt32(value.Value));
         }
     }
 
@@ -394,7 +423,7 @@ public sealed class FlexibleEnumConverterFactory : JsonConverterFactory
     {
         if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var n))
         {
-            return (T)Enum.ToObject(typeof(T), n);
+            return EnumCodec<T>.FromInt32(n);
         }
 
         if (reader.TokenType == JsonTokenType.String)
@@ -412,7 +441,7 @@ public sealed class FlexibleEnumConverterFactory : JsonConverterFactory
 
             if (int.TryParse(s, out var ni))
             {
-                return (T)Enum.ToObject(typeof(T), ni);
+                return EnumCodec<T>.FromInt32(ni);
             }
         }
 
@@ -423,5 +452,38 @@ public sealed class FlexibleEnumConverterFactory : JsonConverterFactory
 
         reader.Skip();
         return default;
+    }
+
+    private static class EnumCodec<T> where T : struct, Enum
+    {
+        private static readonly bool IsSigned =
+            Enum.GetUnderlyingType(typeof(T)) is var u
+            && (u == typeof(sbyte) || u == typeof(short) || u == typeof(int) || u == typeof(long));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static T FromInt32(int value)
+        {
+            return Unsafe.SizeOf<T>() switch
+            {
+                sizeof(byte) => Unsafe.BitCast<byte, T>((byte)value),
+                sizeof(short) => Unsafe.BitCast<short, T>((short)value),
+                sizeof(int) => Unsafe.BitCast<int, T>(value),
+                sizeof(long) => Unsafe.BitCast<long, T>(value),
+                _ => (T)Enum.ToObject(typeof(T), value),
+            };
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int ToInt32(T value)
+        {
+            return Unsafe.SizeOf<T>() switch
+            {
+                sizeof(byte) => IsSigned ? Unsafe.BitCast<T, sbyte>(value) : Unsafe.BitCast<T, byte>(value),
+                sizeof(short) => IsSigned ? Unsafe.BitCast<T, short>(value) : Unsafe.BitCast<T, ushort>(value),
+                sizeof(int) => Unsafe.BitCast<T, int>(value),
+                sizeof(long) => checked((int)Unsafe.BitCast<T, long>(value)),
+                _ => Convert.ToInt32(value),
+            };
+        }
     }
 }

@@ -98,12 +98,27 @@ public static class WallpaperHelper
         set => SettingsStore.SetString(EffectKey, ((int)value).ToString());
     }
 
+    private static string? _hasImageCachedPath;
+    private static bool _hasImageCachedResult;
+
     public static bool HasImage
     {
         get
         {
             var p = ImagePath;
-            return !string.IsNullOrWhiteSpace(p) && File.Exists(p);
+            if (string.IsNullOrWhiteSpace(p)) return false;
+            lock (CacheGate)
+            {
+                if (string.Equals(_hasImageCachedPath, p, StringComparison.Ordinal))
+                {
+                    return _hasImageCachedResult;
+                }
+
+                var exists = File.Exists(p);
+                _hasImageCachedPath = p;
+                _hasImageCachedResult = exists;
+                return exists;
+            }
         }
     }
 
@@ -113,6 +128,8 @@ public static class WallpaperHelper
     {
         lock (CacheGate)
         {
+            _hasImageCachedPath = null;
+            _hasImageCachedResult = false;
             _fullImageSource = null;
             _previewImageSource = null;
             _fullEdge = 0;
@@ -235,9 +252,6 @@ public static class WallpaperHelper
             enabled = false;
         }
 
-        // Re-evaluate enabled for overlays (file may be missing mid-apply).
-        enabled = IsEnabled && HasImage;
-
         var isDark = contentRoot?.ActualTheme == ElementTheme.Dark
                      || (contentRoot?.ActualTheme == ElementTheme.Default
                          && Application.Current.RequestedTheme == ApplicationTheme.Dark);
@@ -281,9 +295,14 @@ public static class WallpaperHelper
         {
             try
             {
-                window.SystemBackdrop = enabled
-                    ? null
-                    : new MicaBackdrop();
+                if (enabled)
+                {
+                    if (window.SystemBackdrop is not null) window.SystemBackdrop = null;
+                }
+                else if (window.SystemBackdrop is not MicaBackdrop)
+                {
+                    window.SystemBackdrop = new MicaBackdrop();
+                }
             }
             catch
             {

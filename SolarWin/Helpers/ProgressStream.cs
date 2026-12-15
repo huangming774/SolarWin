@@ -3,11 +3,14 @@ namespace SolarWin.Helpers;
 /// <summary>Read-only stream wrapper that reports progress (0..1).</summary>
 public sealed class ProgressStream : Stream
 {
+    private const long ReportIntervalMs = 50;
+
     private readonly Stream _inner;
     private readonly long _length;
     private readonly IProgress<double>? _progress;
     private readonly bool _leaveOpen;
     private long _position;
+    private long _lastReportTick;
 
     public ProgressStream(Stream inner, long length, IProgress<double>? progress, bool leaveOpen = false)
     {
@@ -72,9 +75,19 @@ public sealed class ProgressStream : Stream
         }
 
         _position += read;
-        if (_length > 0)
+        if (_length <= 0 || _progress is null)
         {
-            _progress?.Report(Math.Clamp((double)_position / _length, 0, 1));
+            return;
         }
+
+        var done = _position >= _length;
+        var now = Environment.TickCount64;
+        if (!done && _lastReportTick != 0 && now - _lastReportTick < ReportIntervalMs)
+        {
+            return;
+        }
+
+        _lastReportTick = now;
+        _progress.Report(Math.Clamp((double)_position / _length, 0, 1));
     }
 }

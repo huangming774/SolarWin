@@ -30,6 +30,8 @@ public sealed class ChatWebSocketService : IChatWebSocketService
     private readonly object _reconnectSync = new();
     private CancellationTokenSource _reconnectCts = new();
     private Task? _reconnectTask;
+    private long _reconnectRunId;
+    private bool _reconnectRequested;
     private bool _disposed;
     private bool _reconnectEnabled;
 
@@ -391,14 +393,21 @@ public sealed class ChatWebSocketService : IChatWebSocketService
     {
         lock (_reconnectSync)
         {
-            if (_disposed || !_reconnectEnabled || _reconnectCts.IsCancellationRequested
-                || _reconnectTask is { IsCompleted: false }) return;
+            if (_disposed || !_reconnectEnabled || _reconnectCts.IsCancellationRequested) return;
+            if (_reconnectTask is { IsCompleted: false })
+            {
+                _reconnectRequested = true;
+                return;
+            }
+
+            _reconnectRequested = false;
+            var runId = ++_reconnectRunId;
             var token = _reconnectCts.Token;
-            _reconnectTask = Task.Run(() => ReconnectLoopAsync(token));
+            _reconnectTask = Task.Run(() => ReconnectLoopAsync(runId, token));
         }
     }
 
-    private async Task ReconnectLoopAsync(CancellationToken cancellationToken)
+    private async Task ReconnectLoopAsync(long runId, CancellationToken cancellationToken)
     {
         try
         {
@@ -406,23 +415,42 @@ public sealed class ChatWebSocketService : IChatWebSocketService
             {
                 await _delay(TimeSpan.FromSeconds(Math.Min(30, 1.5 * Math.Pow(2, Math.Min(attempt, 5)))), cancellationToken).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(await _tokenStorage.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false))) return;
+                lock (_reconnectSync) _reconnectRequested = false;
                 try
                 {
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     timeout.CancelAfter(TimeSpan.FromSeconds(15));
                     await ConnectAsync(timeout.Token).ConfigureAwait(false);
-                    // Stay alive while connected, so an immediate second disconnect cannot lose its retry.
-                    while (State == ChatWsConnectionState.Connected)
+                    lock (_reconnectSync)
                     {
-                        attempt = -1;
-                        await _delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+                        if (!_reconnectRequested && State == ChatWsConnectionState.Connected)
+                        {
+                            if (_reconnectRunId == runId) _reconnectTask = null;
+                            return;
+                        }
+
+                        _reconnectRequested = false;
                     }
+
+                    // An immediate disconnect raced with ConnectAsync completing; reset backoff and retry.
+                    attempt = -1;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
                 catch (Exception ex) { Debug.WriteLine($"[WS] reconnect failed: {ex.GetType().Name}"); }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        finally
+        {
+            lock (_reconnectSync)
+            {
+                if (_reconnectRunId == runId)
+                {
+                    _reconnectTask = null;
+                    _reconnectRequested = false;
+                }
+            }
+        }
     }
 
     private async Task DisconnectCoreAsync()

@@ -47,11 +47,25 @@ public partial class OrderCustomizeState : ObservableObject
     public string Summary
         => string.Join(" / ", Groups.Select(x => x.SelectedOption?.Name).Where(x => !string.IsNullOrEmpty(x)));
 
+    private BitmapImage? _pictureSource;
+    private bool _pictureSourceResolved;
+
     public BitmapImage? PictureSource
-        => Uri.TryCreate(PictureUrl, UriKind.Absolute, out var uri)
-            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-            ? new BitmapImage(uri)
-            : null;
+    {
+        get
+        {
+            if (!_pictureSourceResolved)
+            {
+                _pictureSourceResolved = true;
+                if (Uri.TryCreate(PictureUrl, UriKind.Absolute, out var uri)
+                    && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+                {
+                    _pictureSource = new BitmapImage(uri) { DecodePixelWidth = 360 };
+                }
+            }
+            return _pictureSource;
+        }
+    }
 
     public void Apply(LuckinProductSpec spec, string fallbackSkuCode, double fallbackPrice)
     {

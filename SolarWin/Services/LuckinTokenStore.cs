@@ -19,6 +19,8 @@ public sealed class LuckinTokenStore
     private readonly Func<byte[], byte[]> _protect;
     private readonly Func<byte[], byte[]> _unprotect;
     private readonly object _sync = new();
+    private bool _loaded;
+    private string? _cachedToken;
 
     public LuckinTokenStore(
         Func<byte[], byte[]> protect,
@@ -117,6 +119,8 @@ public sealed class LuckinTokenStore
         lock (_sync)
         {
             WriteProtectedFile(normalized);
+            _cachedToken = normalized;
+            _loaded = true;
             TryInvokeLegacyRemover();
         }
 
@@ -127,9 +131,16 @@ public sealed class LuckinTokenStore
     {
         lock (_sync)
         {
+            if (_loaded)
+            {
+                return _cachedToken;
+            }
+
             var stored = TryReadProtectedFile();
             if (!string.IsNullOrWhiteSpace(stored))
             {
+                _cachedToken = stored;
+                _loaded = true;
                 return stored;
             }
 
@@ -146,6 +157,8 @@ public sealed class LuckinTokenStore
             var legacy = NormalizeToken(legacyRaw);
             if (string.IsNullOrWhiteSpace(legacy) || legacy.IndexOfAny(['\r', '\n']) >= 0)
             {
+                _cachedToken = null;
+                _loaded = true;
                 return null;
             }
 
@@ -159,6 +172,8 @@ public sealed class LuckinTokenStore
                 // Best-effort migration; still return the recovered token.
             }
 
+            _cachedToken = legacy;
+            _loaded = true;
             return legacy;
         }
     }
@@ -181,6 +196,8 @@ public sealed class LuckinTokenStore
                 // Best-effort cleanup.
             }
 
+            _cachedToken = null;
+            _loaded = true;
             TryInvokeLegacyRemover();
         }
     }

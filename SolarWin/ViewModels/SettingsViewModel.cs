@@ -54,6 +54,10 @@ public partial class SettingsViewModel : ObservableObject
     private bool _wallpaperReady;
     private bool _mcpReady;
     private int _cacheStatsVersion;
+    private Guid? _lastLoadedAccountId;
+    private bool _notificationsLoaded;
+    private bool _cacheStatsLoaded;
+    private CancellationTokenSource? _pageCts;
 
     public SettingsViewModel(
         IAuthService authService,
@@ -104,20 +108,64 @@ public partial class SettingsViewModel : ObservableObject
         RefreshMcpStatus();
         LoadWallpaperState();
         RefreshAccounts();
-        _ = RefreshCacheStatsAsync();
+        _lastLoadedAccountId = _authService.CurrentAccount?.Id;
         _themeReady = true;
         _wallpaperReady = true;
         _mcpReady = true;
+    }
+
+    public RangeObservableCollection<SavedAccountRowViewModel> SavedAccounts { get; } = [];
+
+    public RangeObservableCollection<NotificationPreferenceRowViewModel> NotificationPreferences { get; } = [];
+
+    public RangeObservableCollection<PostWatchPreferenceRowViewModel> PostWatchPreferences { get; } = [];
+
+    public RangeObservableCollection<NotificationPushSubscriptionRowViewModel> PushSubscriptions { get; } = [];
+
+    public void OnPageEntered()
+    {
+        _pageCts?.Cancel();
+        _pageCts?.Dispose();
+        _pageCts = new CancellationTokenSource();
+
+        RefreshMcpStatus();
+        RefreshAccounts();
+        var accountId = _authService.CurrentAccount?.Id;
+        if (_lastLoadedAccountId != accountId)
+        {
+            _lastLoadedAccountId = accountId;
+            _notificationsLoaded = false;
+            _cacheStatsLoaded = false;
+        }
+    }
+
+    public void OnPageLeft()
+    {
+        _pageCts?.Cancel();
+        _pageCts?.Dispose();
+        _pageCts = null;
+    }
+
+    public void EnsureNotificationsLoaded()
+    {
+        if (_notificationsLoaded || IsLoadingNotificationSettings)
+        {
+            return;
+        }
+
         _ = LoadNotificationSettingsAsync();
     }
 
-    public ObservableCollection<SavedAccountRowViewModel> SavedAccounts { get; } = [];
+    public void EnsureCacheStatsLoaded()
+    {
+        if (_cacheStatsLoaded)
+        {
+            return;
+        }
 
-    public ObservableCollection<NotificationPreferenceRowViewModel> NotificationPreferences { get; } = [];
-
-    public ObservableCollection<PostWatchPreferenceRowViewModel> PostWatchPreferences { get; } = [];
-
-    public ObservableCollection<NotificationPushSubscriptionRowViewModel> PushSubscriptions { get; } = [];
+        _cacheStatsLoaded = true;
+        _ = RefreshCacheStatsAsync();
+    }
 
     private static readonly (string Topic, string Description)[] NotificationTopics =
     [
@@ -133,7 +181,7 @@ public partial class SettingsViewModel : ObservableObject
     ];
 
     [ObservableProperty]
-    public partial string VersionText { get; set; } = "2.0.5";
+    public partial string VersionText { get; set; } = "2.0.6";
 
     [ObservableProperty]
     public partial string ThemeLabel { get; set; } = "跟随系统";
@@ -594,20 +642,22 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
 
+        var ct = _pageCts?.Token ?? CancellationToken.None;
         IsLoadingNotificationSettings = true;
         try
         {
-            var preferenceTask = _api.GetNotificationPreferencesAsync();
-            var watchTask = _api.GetPostWatchPreferencesAsync();
-            var pushTask = _api.GetNotificationPushSubscriptionsAsync();
+            var preferenceTask = _api.GetNotificationPreferencesAsync(ct);
+            var watchTask = _api.GetPostWatchPreferencesAsync(ct);
+            var pushTask = _api.GetNotificationPushSubscriptionsAsync(ct);
             await Task.WhenAll(preferenceTask, watchTask, pushTask).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
 
             var custom = (await preferenceTask.ConfigureAwait(true))
                 .ToDictionary(x => x.Topic, StringComparer.OrdinalIgnoreCase);
-            NotificationPreferences.Clear();
+            var prefRows = new List<NotificationPreferenceRowViewModel>(NotificationTopics.Length);
             foreach (var (topic, description) in NotificationTopics)
             {
-                NotificationPreferences.Add(new NotificationPreferenceRowViewModel(
+                prefRows.Add(new NotificationPreferenceRowViewModel(
                     topic,
                     description,
                     custom.TryGetValue(topic, out var value)
@@ -615,19 +665,32 @@ public partial class SettingsViewModel : ObservableObject
                         : NotificationPreferenceLevel.Normal));
             }
 
-            PostWatchPreferences.Clear();
-            foreach (var item in await watchTask.ConfigureAwait(true))
+            NotificationPreferences.ReplaceAll(prefRows);
+
+            var watchList = await watchTask.ConfigureAwait(true);
+            var watchRows = new List<PostWatchPreferenceRowViewModel>(watchList.Count);
+            foreach (var item in watchList)
             {
-                PostWatchPreferences.Add(new PostWatchPreferenceRowViewModel(item));
+                watchRows.Add(new PostWatchPreferenceRowViewModel(item));
             }
 
-            PushSubscriptions.Clear();
-            foreach (var item in await pushTask.ConfigureAwait(true))
+            PostWatchPreferences.ReplaceAll(watchRows);
+
+            var pushList = await pushTask.ConfigureAwait(true);
+            var pushRows = new List<NotificationPushSubscriptionRowViewModel>(pushList.Count);
+            foreach (var item in pushList)
             {
-                PushSubscriptions.Add(new NotificationPushSubscriptionRowViewModel(item));
+                pushRows.Add(new NotificationPushSubscriptionRowViewModel(item));
             }
 
+            PushSubscriptions.ReplaceAll(pushRows);
+
+            _notificationsLoaded = true;
             NotificationSettingsStatus = string.Empty;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Left settings page before cloud settings returned.
         }
         catch (Exception ex)
         {
@@ -750,11 +813,14 @@ public partial class SettingsViewModel : ObservableObject
                 : current.Nick ?? current.Name ?? "已登录")
             : "当前未登录";
 
-        SavedAccounts.Clear();
-        foreach (var p in _sessions.GetProfiles())
+        var profiles = _sessions.GetProfiles();
+        var rows = new List<SavedAccountRowViewModel>(profiles.Count);
+        foreach (var p in profiles)
         {
-            SavedAccounts.Add(new SavedAccountRowViewModel(p, activeId is { } id && p.AccountId == id));
+            rows.Add(new SavedAccountRowViewModel(p, activeId is { } id && p.AccountId == id));
         }
+
+        SavedAccounts.ReplaceAll(rows);
 
         OnPropertyChanged(nameof(SavedAccountsVisibility));
         OnPropertyChanged(nameof(SavedAccountsEmptyVisibility));
@@ -975,19 +1041,34 @@ public partial class SettingsViewModel : ObservableObject
     private async Task RefreshCacheStatsAsync()
     {
         var version = ++_cacheStatsVersion;
+        var ct = _pageCts?.Token ?? CancellationToken.None;
         var dbPath = _accountDb.BoundDatabasePath;
-        var stats = await Task.Run(() =>
+        (string json, string media, string dbSize) stats;
+        try
         {
-            var root = AppPaths.CacheDirectory;
-            var json = Measure(() => OfflineCache.DirectorySize(root, "*.json"));
-            var media = Measure(() => new[] { "image-thumbnails", "video-thumbnails", "videos" }
-                .Sum(folder => OfflineCache.DirectorySize(Path.Combine(root, folder), "*", recursive: true)));
-            var dbSize = string.IsNullOrWhiteSpace(dbPath)
-                ? "未登录"
-                : Measure(() => new[] { dbPath, dbPath + "-wal", dbPath + "-shm" }.Sum(DatabaseFileSize));
-            return (json, media, dbSize);
-        });
-        if (version != _cacheStatsVersion) return;
+            stats = await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var root = AppPaths.CacheDirectory;
+                var json = Measure(() => OfflineCache.DirectorySize(root, "*.json"));
+                ct.ThrowIfCancellationRequested();
+                var media = Measure(() => new[] { "image-thumbnails", "video-thumbnails", "videos" }
+                    .Sum(folder => OfflineCache.DirectorySize(Path.Combine(root, folder), "*", recursive: true)));
+                ct.ThrowIfCancellationRequested();
+                var dbSize = string.IsNullOrWhiteSpace(dbPath)
+                    ? "未登录"
+                    : Measure(() => new[] { dbPath, dbPath + "-wal", dbPath + "-shm" }.Sum(DatabaseFileSize));
+                return (json, media, dbSize);
+            }, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            _cacheStatsLoaded = false;
+            return;
+        }
+
+        if (version != _cacheStatsVersion || ct.IsCancellationRequested) return;
+        _cacheStatsLoaded = true;
         CacheSizeText = stats.json;
         MediaCacheSizeText = stats.media;
         LocalChatDataSizeText = dbPath == _accountDb.BoundDatabasePath ? stats.dbSize : "请刷新";

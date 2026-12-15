@@ -31,11 +31,25 @@ public partial class OrderProduct : ObservableObject
     public string PriceText => Price > 0 ? $"¥{Price:0.00}" : "价格以预览为准";
     public string AmountText => $"数量 {Amount}";
 
+    private BitmapImage? _pictureSource;
+    private bool _pictureSourceResolved;
+
     public BitmapImage? PictureSource
-        => Uri.TryCreate(PictureUrl, UriKind.Absolute, out var uri)
-            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-            ? new BitmapImage(uri)
-            : null;
+    {
+        get
+        {
+            if (!_pictureSourceResolved)
+            {
+                _pictureSourceResolved = true;
+                if (Uri.TryCreate(PictureUrl, UriKind.Absolute, out var uri)
+                    && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+                {
+                    _pictureSource = new BitmapImage(uri) { DecodePixelWidth = 360 };
+                }
+            }
+            return _pictureSource;
+        }
+    }
 }
 
 public sealed class OrderShop
@@ -209,22 +223,42 @@ public partial class OrderViewModel : ObservableObject
     public Visibility ProductsVisibility => Products.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility EmptyProductsVisibility => Products.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
+    private string? _cachedPayUrl;
+    private BitmapImage? _cachedPaySource;
+
+    private static bool TryGetHttpUri(string? raw, out Uri? uri)
+        => Uri.TryCreate(raw, UriKind.Absolute, out uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
+    private bool HasHttpPayUrl => TryGetHttpUri(PayUrl, out _);
+
     public string CartCountText => Cart.Count == 0 ? "空" : $"{Cart.Sum(x => x.Amount)} 杯";
     public Visibility CartVisibility => Cart.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility EmptyCartVisibility => Cart.Count == 0 && !HasOrderId && PayImageSource is null
+    public Visibility EmptyCartVisibility => Cart.Count == 0 && !HasOrderId && !HasHttpPayUrl && PayQrImage is null
         ? Visibility.Visible
         : Visibility.Collapsed;
 
     public string? CurrentDraftSignature => BuildOrderSignature();
 
-    public Visibility PayVisibility => PayImageSource is null ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility PayVisibility => HasHttpPayUrl || PayQrImage is not null ? Visibility.Visible : Visibility.Collapsed;
     public BitmapImage? PaySource
-        => Uri.TryCreate(PayUrl, UriKind.Absolute, out var uri)
-            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-            ? new BitmapImage(uri)
-            : null;
+    {
+        get
+        {
+            if (string.Equals(_cachedPayUrl, PayUrl, StringComparison.Ordinal))
+            {
+                return _cachedPaySource;
+            }
+
+            _cachedPayUrl = PayUrl;
+            _cachedPaySource = TryGetHttpUri(PayUrl, out var uri)
+                ? new BitmapImage(uri!) { DecodePixelWidth = 360 }
+                : null;
+            return _cachedPaySource;
+        }
+    }
     public BitmapImage? PayImageSource => PaySource ?? PayQrImage;
-    public bool CanOpenPayInBrowser => PaySource is not null;
+    public bool CanOpenPayInBrowser => HasHttpPayUrl;
     public double CartTotal => Cart.Sum(x => x.Price * x.Amount);
     public string CartTotalText => $"商品估价 ¥{CartTotal:0.00}";
     public string CartTotalAmountText => $"¥{CartTotal:0.00}";

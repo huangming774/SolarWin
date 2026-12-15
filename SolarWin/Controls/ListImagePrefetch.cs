@@ -16,8 +16,9 @@ internal sealed class ListImagePrefetch
     private readonly IReadOnlyList<object> _items;
     private long _nextSample;
     private readonly ScrollPrediction _prediction = new();
-    private readonly HashSet<(string, int)> _pending = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string, int), byte> _pending = new();
     private ScrollViewer? _scroll;
+    private Microsoft.UI.Composition.Compositor? _compositor;
     private CancellationTokenSource? _direction;
 
     internal ListImagePrefetch(ListView list, IReadOnlyList<object> items, DysonFileImageLoader loader)
@@ -32,6 +33,7 @@ internal sealed class ListImagePrefetch
 
     private void OnLoaded(object sender, RoutedEventArgs args)
     {
+        _compositor ??= ElementCompositionPreview.GetElementVisual(_list).Compositor;
         if (_scroll is not null || FindScroller(_list) is not { } viewer) return;
         _scroll = viewer;
         _prediction.Reset(viewer.VerticalOffset, Environment.TickCount64);
@@ -108,7 +110,8 @@ internal sealed class ListImagePrefetch
                         if (file.IsImage) Warm(file.ImageSourceKey, ImageDecodePolicy.ResolveDecodeWidth(640,
                             Math.Min(280, 240 * file.ImageAspectRatio), scale), ref budget);
                 if (message.HasStickers)
-                    foreach (var sticker in message.Stickers) Warm(sticker.FileId, 256, ref budget);
+                    foreach (var sticker in message.Stickers)
+                        Warm(sticker.FileId, ImageDecodePolicy.ResolveDecodeWidth(256, sticker.MaxSide, scale), ref budget);
                 if (message.ShowSenderName) Warm(message.AvatarUrl, 96, ref budget);
             }
         }
@@ -116,24 +119,31 @@ internal sealed class ListImagePrefetch
 
     private void Warm(string? source, int width, ref int budget)
     {
-        if (budget <= 0 || string.IsNullOrWhiteSpace(source) || !_pending.Add((source, width))) return;
+        if (budget <= 0 || string.IsNullOrWhiteSpace(source) || _compositor is null) return;
+        // Skip already-cached surfaces without allocating an async state machine.
+        if (_cache.TryAcquireCached(source, width, out var cached, out var request))
+        {
+            cached?.Dispose();
+            return;
+        }
+        if (request is null || !_pending.TryAdd((source, width), 0)) return;
         _direction ??= new CancellationTokenSource();
-        // Synchronous cache hits don't spend the lookahead budget.
-        if (!WarmAsync(source, width, _direction).IsCompleted) budget--;
+        if (!WarmAsync(source, width, request, _compositor, _direction).IsCompleted) budget--;
     }
 
-    private async Task WarmAsync(string source, int width, CancellationTokenSource direction)
+    private async Task WarmAsync(string source, int width, ImageSurfaceCache.SurfaceKey? request,
+        Microsoft.UI.Composition.Compositor compositor, CancellationTokenSource direction)
     {
         try
         {
-            using var lease = await _cache.LoadSurfaceAsync(source, width,
-                ElementCompositionPreview.GetElementVisual(_list).Compositor, WorkPriority.Low, direction.Token);
+            using var lease = await _cache.LoadMissingAsync(request, compositor, WorkPriority.Low, direction.Token)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Prefetch] {ex.Message}"); }
         finally
         {
-            if (ReferenceEquals(direction, _direction)) _pending.Remove((source, width));
+            if (ReferenceEquals(direction, _direction)) _pending.TryRemove((source, width), out _);
         }
     }
 }

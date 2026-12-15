@@ -11,6 +11,76 @@ public partial class ChatDetailViewModel
     // Navigation can create a second view model while the old room still has HTTP requests in flight.
     private static readonly RoomSendQueue Outbox = new();
     private int _queuedSends;
+    private ChatSendTracker? _outgoing;
+    private ChatSendTracker Outgoing => _outgoing ??= _cache.PendingSends;
+    private RoomSendQueue.Key CurrentLane => new(_roomAccountId ?? Guid.Empty, _roomSessionVersion, RoomId);
+
+    private void AttachOutgoingState()
+    {
+        DetachOutgoingState();
+        Outgoing.Changed += OnOutgoingStateChanged;
+    }
+
+    private void DetachOutgoingState()
+    {
+        if (_outgoing is not null) _outgoing.Changed -= OnOutgoingStateChanged;
+    }
+
+    private void ConfirmOutgoingMessage(SnChatMessage message)
+    {
+        if (message.Id != Guid.Empty && !string.IsNullOrEmpty(message.ClientMessageId)
+            && (message.ChatRoomId == Guid.Empty || message.ChatRoomId == RoomId))
+            Outgoing.Confirm(CurrentLane, message.ClientMessageId);
+    }
+
+    private void RestoreOutgoingMessages()
+    {
+        if (!CanReceiveOutgoing(CurrentLane)) return;
+        // Old versions persisted local echoes without a delivery status. Never resend
+        // these automatically and don't let an orphan show a permanent spinner.
+        foreach (var row in Messages)
+        {
+            if (row.ShowPending && Outgoing.Find(CurrentLane, row.Message.ClientMessageId) is null)
+                row.MarkSendUncertain();
+        }
+        foreach (var entry in Outgoing.Snapshot(CurrentLane)) ApplyOutgoingState(entry);
+        TrimUiHeadIfNeeded();
+    }
+
+    private bool CanReceiveOutgoing(RoomSendQueue.Key key) =>
+        key == CurrentLane && key.Room != Guid.Empty && key.Account != Guid.Empty
+        && key.Account == _authService.CurrentAccount?.Id
+        && key.Session == _authSession.Version && !_authSession.IsTransitioning;
+
+    private void OnOutgoingStateChanged(ChatSendTracker.Entry entry)
+    {
+        if (!CanReceiveOutgoing(entry.Key)) return;
+        ApplyOutgoingState(entry);
+        TrimUiHeadIfNeeded();
+        if (entry.State == ChatSendTracker.Status.Accepted && entry.Message.ClientMessageId is { } id)
+            ScheduleSendReconciliation(entry.Key.Room, id);
+    }
+
+    private void ApplyOutgoingState(ChatSendTracker.Entry entry)
+    {
+        var message = entry.Message;
+        var row = Messages.FirstOrDefault(item => item.Message.ClientMessageId == message.ClientMessageId);
+        if (row is null)
+        {
+            row = new MessageItemViewModel(message, entry.Key.Account, _imageLoader,
+                entry.Prepared ?? MessagePrepPipeline.PrepareSingle(message));
+            Messages.Add(row);
+        }
+        if (!row.IsPending) return;
+        if (!string.IsNullOrWhiteSpace(entry.StickerFileId) && message.Content is { } text)
+            row.SeedStickerFromFileId(text, entry.StickerFileId);
+        switch (entry.State)
+        {
+            case ChatSendTracker.Status.Failed: row.MarkSendFailed(); break;
+            case ChatSendTracker.Status.Accepted: row.MarkSubmitted(); break;
+            case ChatSendTracker.Status.Sending when row.IsSendFailed: row.MarkSendRetrying(); break;
+        }
+    }
 
     [RelayCommand(CanExecute = nameof(CanSend), AllowConcurrentExecutions = true)]
     private Task SendAsync()
@@ -39,7 +109,6 @@ public partial class ChatDetailViewModel
     {
         var room = message.ChatRoomId;
         var session = _roomSessionVersion;
-        var generation = _loadGeneration;
         if (_roomAccountId is not { } account || room == Guid.Empty) return;
         var key = new RoomSendQueue.Key(account, session, room);
         var encrypted = _requiresUnavailableMlsState;
@@ -47,14 +116,6 @@ public partial class ChatDetailViewModel
             && _authService.CurrentAccount?.Id == account && _roomAccountId == account
             && _roomSessionVersion == session && RoomId == room;
         if (!Current()) return;
-
-        // Always reserve space for incoming traffic, even during a long outage.
-        if (retry is null && Messages.Count + _queuedSends >= MaxUiMessages - 1
-            && _queuedSends + Messages.Count(static row => row.IsSendFailed) >= MaxUiMessages - 1)
-        {
-            _toast.Show("未发送的消息过多，请先重试失败的消息。");
-            return;
-        }
 
         using var stop = _authSession.LinkCancellation(session, CancellationToken.None);
         var token = stop.Token;
@@ -66,23 +127,35 @@ public partial class ChatDetailViewModel
         var reply = message.RepliedMessageId;
         var thread = message.ThreadId;
         var isThreadRoot = message.IsThreadRoot;
-        var writer = _cache.CaptureWriter();
-        MessageItemViewModel? FindEcho() =>
-            Messages.FirstOrDefault(row => row.Message.ClientMessageId == clientId);
+        var tracker = Outgoing;
+        var previous = tracker.Find(key, clientId);
+        if (previous is { Encrypted: true } && !encrypted)
+        {
+            _toast.Show("房间加密状态已变化，已阻止明文重试。");
+            return;
+        }
+        var entry = new ChatSendTracker.Entry(key, message, stickerFileId ?? previous?.StickerFileId, encrypted);
+        if (!tracker.TryReserve(entry, out var reserved))
+        {
+            _toast.Show("待发送或失败的消息较多，请先处理未完成的发送。");
+            return;
+        }
 
         async Task ShowAsync()
         {
             if (!Current()) throw new OperationCanceledException();
-            if (retry is not null) return;
-            var prepared = await MessagePrepPipeline.PrepareSingleAsync(message, WorkPriority.High, token);
+            entry.Prepared = reserved?.Prepared
+                ?? await MessagePrepPipeline.PrepareSingleAsync(message, WorkPriority.High, token);
             if (!Current()) throw new OperationCanceledException();
-            await AddMessageInternalAsync(message, playSendAnimation: true, source: ChatMessageSource.LocalSend,
-                expectedWriter: writer, precomputed: prepared);
-            if (Current() && !string.IsNullOrWhiteSpace(stickerFileId) && text is not null)
+            if (!ReferenceEquals(tracker.Find(key, clientId), entry)) return;
+            if (retry is null)
             {
-                RememberStickerFileId(text, stickerFileId);
-                FindEcho()?.SeedStickerFromFileId(text, stickerFileId);
+                if (!string.IsNullOrWhiteSpace(stickerFileId) && text is not null)
+                    RememberStickerFileId(text, stickerFileId);
+                await AddMessageInternalAsync(message, playSendAnimation: true, persist: false,
+                    source: ChatMessageSource.LocalSend, precomputed: entry.Prepared);
             }
+            tracker.Publish(entry, ChatSendTracker.Status.Sending);
         }
 
         void CheckRoom()
@@ -99,18 +172,18 @@ public partial class ChatDetailViewModel
         {
             CheckRoom();
             // A late socket acknowledgement may have resolved a retry while it was queued.
-            if (retry is not null && FindEcho() is { IsPending: false }) return;
+            if (!ReferenceEquals(tracker.Find(key, clientId), entry)) return;
             var request = await CreateOutgoingRequestAsync(text, attachments, reply, thread, isThreadRoot,
                 clientId, nonce, token);
             CheckRoom();
             await _api.SendMessageAsync(room.ToString("D"), request, token);
             if (!Current()) return;
-            if (FindEcho() is { IsPending: true } pending) pending.MarkDelivered();
-            if (generation == _loadGeneration) ScheduleSendReconciliation(room, clientId);
+            tracker.Publish(entry, ChatSendTracker.Status.Accepted);
         }
 
         if (!Outbox.TryEnqueue(key, ShowAsync, SubmitAsync, out var completion))
         {
+            tracker.UndoReserve(entry, reserved);
             _toast.Show("待发送消息较多，请稍后重试。");
             return;
         }
@@ -133,16 +206,7 @@ public partial class ChatDetailViewModel
         catch (Exception ex)
         {
             if (!Current()) return;
-            var failed = FindEcho();
-            if (failed is { IsPending: false }) return;
-            // A canceled preparation can fail before the optimistic row was created.
-            if (failed is null)
-            {
-                failed = new MessageItemViewModel(message, account, _imageLoader);
-                Messages.Add(failed);
-                TrimUiHeadIfNeeded();
-            }
-            failed.MarkSendFailed();
+            if (!tracker.Publish(entry, ChatSendTracker.Status.Failed)) return;
             ErrorMessage = ex is SolarApiException api ? api.ApiMessage ?? api.Message : ex.Message;
         }
         finally

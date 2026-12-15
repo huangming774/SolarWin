@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using SolarWin.Data;
 using SolarWin.Helpers;
 using SolarWin.Models;
@@ -14,23 +15,22 @@ public sealed class AccountSessionService : IAccountSessionService
     private readonly IAccountDbContextFactory _accountDb;
     private readonly IChatWritePump _writePump;
     private readonly IChatDataCache _chatCache;
-    private readonly DysonFileImageLoader _dysonImages;
+    private readonly IServiceProvider _services;
     private readonly object _sync = new();
-    private List<SavedAccountProfile> _profiles = [];
+    private List<SavedAccountProfile>? _profiles;
 
     public AccountSessionService(
         ITokenStorage tokens,
         IAccountDbContextFactory accountDb,
         IChatWritePump writePump,
         IChatDataCache chatCache,
-        DysonFileImageLoader dysonImages)
+        IServiceProvider services)
     {
         _tokens = tokens;
         _accountDb = accountDb;
         _writePump = writePump;
         _chatCache = chatCache;
-        _dysonImages = dysonImages;
-        LoadProfiles();
+        _services = services;
         if (Guid.TryParse(SettingsStore.GetString(ActiveIdKey), out var id))
         {
             ActiveAccountId = id;
@@ -45,7 +45,7 @@ public sealed class AccountSessionService : IAccountSessionService
     {
         lock (_sync)
         {
-            return _profiles.OrderByDescending(p => p.LastUsedAt).ToList();
+            return EnsureProfilesLoaded_NoLock().OrderByDescending(p => p.LastUsedAt).ToList();
         }
     }
 
@@ -71,11 +71,12 @@ public sealed class AccountSessionService : IAccountSessionService
 
         lock (_sync)
         {
-            var existing = _profiles.FirstOrDefault(p => p.AccountId == account.Id);
+            var profiles = EnsureProfilesLoaded_NoLock();
+            var existing = profiles.FirstOrDefault(p => p.AccountId == account.Id);
             if (existing is null)
             {
                 existing = new SavedAccountProfile { AccountId = account.Id };
-                _profiles.Add(existing);
+                profiles.Add(existing);
             }
 
             existing.Name = account.Name;
@@ -124,7 +125,7 @@ public sealed class AccountSessionService : IAccountSessionService
 
         lock (_sync)
         {
-            var p = _profiles.FirstOrDefault(x => x.AccountId == accountId);
+            var p = EnsureProfilesLoaded_NoLock().FirstOrDefault(x => x.AccountId == accountId);
             if (p is not null)
             {
                 p.LastUsedAt = DateTimeOffset.UtcNow;
@@ -160,7 +161,7 @@ public sealed class AccountSessionService : IAccountSessionService
 
         lock (_sync)
         {
-            _profiles.RemoveAll(p => p.AccountId == accountId);
+            EnsureProfilesLoaded_NoLock().RemoveAll(p => p.AccountId == accountId);
             PersistProfiles_NoLock();
         }
 
@@ -198,7 +199,7 @@ public sealed class AccountSessionService : IAccountSessionService
     {
         try
         {
-            _dysonImages.Clear();
+            _services.GetService<DysonFileImageLoader>()?.Clear();
         }
         catch
         {
@@ -206,15 +207,20 @@ public sealed class AccountSessionService : IAccountSessionService
         }
     }
 
-    private void LoadProfiles()
+    private List<SavedAccountProfile> EnsureProfilesLoaded_NoLock()
     {
+        if (_profiles is not null)
+        {
+            return _profiles;
+        }
+
         try
         {
             AppPaths.EnsureDirectories();
             if (!File.Exists(AppPaths.AccountsFilePath))
             {
                 _profiles = [];
-                return;
+                return _profiles;
             }
 
             var json = File.ReadAllText(AppPaths.AccountsFilePath);
@@ -224,16 +230,19 @@ public sealed class AccountSessionService : IAccountSessionService
         {
             _profiles = [];
         }
+
+        return _profiles;
     }
 
     private void PersistProfiles_NoLock()
     {
         try
         {
+            var profiles = EnsureProfilesLoaded_NoLock();
             AppPaths.EnsureDirectories();
             File.WriteAllText(
                 AppPaths.AccountsFilePath,
-                JsonSerializer.Serialize(_profiles, JsonDefaults.Options));
+                JsonSerializer.Serialize(profiles, JsonDefaults.Options));
         }
         catch
         {

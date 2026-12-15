@@ -37,6 +37,8 @@ public sealed partial class PageStateOverlay : UserControl
     public PageStateOverlay()
     {
         InitializeComponent();
+        Loaded += (_, _) => UpdateVisualState();
+        Unloaded += (_, _) => LoadingRing.IsActive = false;
         UpdateVisualState();
     }
 
@@ -121,16 +123,31 @@ public sealed partial class PageStateOverlay : UserControl
         var showError = !IsLoading && HasError;
         var showEmpty = !IsLoading && !HasError && IsEmpty;
 
+        LoadingRing.IsActive = showLoading && IsLoaded;
         LoadingPanel.Visibility = showLoading ? Visibility.Visible : Visibility.Collapsed;
         ErrorPanel.Visibility = showError ? Visibility.Visible : Visibility.Collapsed;
         EmptyPanel.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
 
-        Visibility = showLoading || showError || showEmpty ? Visibility.Visible : Visibility.Collapsed;
-        IsHitTestVisible = showLoading || showError || showEmpty;
+        var visible = showLoading || showError || showEmpty;
+        Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        IsHitTestVisible = visible;
 
-        LoadingText.Text = LoadingMessage;
-        EmptyText.Text = EmptyMessage;
-        ErrorText.Text = string.IsNullOrWhiteSpace(ErrorMessage) ? "出错了" : ErrorMessage;
+        if (!string.Equals(LoadingText.Text, LoadingMessage, StringComparison.Ordinal))
+        {
+            LoadingText.Text = LoadingMessage;
+        }
+
+        if (!string.Equals(EmptyText.Text, EmptyMessage, StringComparison.Ordinal))
+        {
+            EmptyText.Text = EmptyMessage;
+        }
+
+        var errorText = string.IsNullOrWhiteSpace(ErrorMessage) ? "出错了" : ErrorMessage;
+        if (!string.Equals(ErrorText.Text, errorText, StringComparison.Ordinal))
+        {
+            ErrorText.Text = errorText;
+        }
+
         UpdateRetryButton();
     }
 }

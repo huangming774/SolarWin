@@ -316,8 +316,16 @@ public partial class MessageItemViewModel : ObservableObject
 
     public Visibility FailedVisibility => IsSendFailed ? Visibility.Visible : Visibility.Collapsed;
 
+    public void MarkSendUncertain()
+    {
+        WasAccepted = false;
+        IsSendFailed = true;
+        DeliveryStatusText = "发送状态未知";
+    }
+
     public void MarkSendFailed()
     {
+        WasAccepted = false;
         IsSendFailed = true;
         DeliveryStatusText = "发送失败";
     }
@@ -333,6 +341,13 @@ public partial class MessageItemViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(SentVisibility))]
     [NotifyPropertyChangedFor(nameof(PendingVisibility))]
     private partial bool WasAccepted { get; set; }
+
+    public void MarkSubmitted()
+    {
+        IsSendFailed = false;
+        WasAccepted = true;
+        DeliveryStatusText = "已发送";
+    }
 
     public void MarkDelivered()
     {
@@ -798,6 +813,22 @@ public partial class MessageItemViewModel : ObservableObject
     public double AttachmentsOpacity { get; }
 
     public bool HasImages { get; }
+
+    /// <summary>Direct reference when the message carries a single image attachment (skips nested ItemsControl).</summary>
+    public MessageAttachmentViewModel? SingleImageAttachment =>
+        _attachments is { Count: 1 } list && list[0].IsImage ? list[0] : null;
+
+    public double SingleImageAspectRatio => SingleImageAttachment?.ImageAspectRatio ?? 1.5;
+
+    public string? SingleImageSourceKey => SingleImageAttachment?.ImageSourceKey;
+
+    /// <summary>Immutable template archetype: plain text / code / link only (no media, stickers, or forward).</summary>
+    public bool IsPlainTextMessage =>
+        !HasForwardedPreview && !HasAttachments && !HasStickers && StickerPlaceholders.Count == 0;
+
+    /// <summary>Immutable template archetype: single image (optional plain-text caption), no code/link/forward/stickers.</summary>
+    public bool IsSingleImageMessage =>
+        !HasForwardedPreview && !HasStickers && StickerPlaceholders.Count == 0 && !HasCode && !HasLinkPreview && SingleImageAttachment is not null;
 
     /// <summary>True once the avatar came from the authenticated loader; skips redundant re-sets.</summary>
     public bool AvatarAuthenticated { get; private set; }

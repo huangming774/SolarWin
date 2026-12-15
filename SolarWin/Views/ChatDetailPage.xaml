@@ -98,6 +98,8 @@
                             <Grid Width="{x:Bind MaxSide}" Height="{x:Bind MaxSide}" Margin="0,2">
                                 <Border Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8">
                                         <controls:FastWin2DImage
+                                            Width="{x:Bind MaxSide}"
+                                            Height="{x:Bind MaxSide}"
                                             DecodeWidth="256"
                                             EnableFadeIn="True"
                                             Source="{x:Bind FileId, Mode=OneWay}"
@@ -115,7 +117,7 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:MessageAttachmentViewModel">
                             <StackPanel Margin="0,2" Spacing="4">
-                                <Grid MaxWidth="280" x:Name="AttachmentImage" x:Load="{x:Bind IsImage, Mode=OneWay}">
+                                <Grid MaxWidth="280" x:Name="AttachmentImage" x:Load="{x:Bind IsImage}">
                                     <Border
                                         MinHeight="80"
                                         Background="{ThemeResource LayerFillColorDefaultBrush}"
@@ -125,6 +127,7 @@
                                         Tag="{x:Bind}"
                                         Tapped="AttachmentImage_OnTapped">
                                             <controls:FastWin2DImage
+                                                MaxWidth="280"
                                                 ReservedAspectRatio="{x:Bind ImageAspectRatio}"
                                                 MaxHeight="240"
                                                 CornerRadius="7"
@@ -144,7 +147,7 @@
                                     Loaded="AttachmentVideo_OnLoaded"
                                     Tag="{x:Bind}"
                                     Tapped="AttachmentVideo_OnTapped"
-                                    x:Name="AttachmentVideo" x:Load="{x:Bind IsVideo, Mode=OneWay}">
+                                    x:Name="AttachmentVideo" x:Load="{x:Bind IsVideo}">
                                     <Grid>
                                         <controls:FastWin2DImage
                                             CornerRadius="8"
@@ -184,7 +187,7 @@
                                     Padding="8,5"
                                     Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                     CornerRadius="6"
-                                    x:Name="FileChip" x:Load="{x:Bind IsFile, Mode=OneWay}">
+                                    x:Name="FileChip" x:Load="{x:Bind IsFile}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE8A5;" />
                                         <TextBlock
@@ -261,6 +264,399 @@
 
             <controls:MessageBodyTemplateSelector x:Key="BodySelector" Text="{StaticResource TextBody}"
                 Media="{StaticResource MediaBody}" Sticker="{StaticResource StickerBody}" Forward="{StaticResource ForwardBody}" />
+
+            <!-- Split row templates for dedicated ListView recycle pools (Mine vs Other × Text / SingleImage / Rich) -->
+            <DataTemplate x:Key="MineTextTemplate" x:DataType="vm:MessageItemViewModel">
+                <Grid Tag="{x:Bind}" Padding="0,5" HorizontalAlignment="Stretch" Background="Transparent"
+                      PointerEntered="MessageRow_OnPointerEntered" PointerExited="MessageRow_OnPointerExited">
+                    <Border HorizontalAlignment="Right" ContextRequested="Bubble_OnContextRequested" MaxWidth="540"
+                            Padding="12,9" Background="{x:Bind BubbleBackground}" BorderBrush="{x:Bind BubbleStroke}"
+                            BorderThickness="1" CornerRadius="{x:Bind BubbleCornerRadius}" Loaded="MessageBubble_OnLoaded"
+                            Opacity="{x:Bind BubbleOpacity}" Tag="{x:Bind}">
+                        <Grid>
+                            <StackPanel Spacing="6">
+                                <Border Padding="8,6" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="3,0,0,0"
+                                        CornerRadius="6" Tag="{x:Bind}" Tapped="ReplyPreview_OnTapped"
+                                        x:Name="QuotedReply" x:Load="{x:Bind HasReplyPreview}">
+                                    <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="2"
+                                               Text="{x:Bind ReplyPreviewText}" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
+                                </Border>
+                                <TextBlock x:Name="PlainText" x:Load="{x:Bind HasPlainText, Mode=OneWay}"
+                                           FontSize="14" IsTextSelectionEnabled="True" LineHeight="21"
+                                           Text="{x:Bind Content, Mode=OneWay}" TextWrapping="WrapWholeWords" />
+                                <ItemsControl HorizontalContentAlignment="Stretch" ItemsSource="{x:Bind ContentBlocks, Mode=OneWay}"
+                                              x:Name="CodeBlocks" x:Load="{x:Bind HasCode, Mode=OneWay}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:MessageContentBlockViewModel">
+                                            <Grid Margin="0,0,0,4">
+                                                <TextBlock FontSize="14" IsTextSelectionEnabled="True" LineHeight="21"
+                                                           Text="{x:Bind Content}" TextWrapping="WrapWholeWords"
+                                                           x:Name="BlockText" x:Load="{x:Bind IsText}" />
+                                                <controls:CodeSnippetCard Code="{x:Bind Content}" CodeLanguage="{x:Bind Language}"
+                                                                          x:Name="Snippet" x:Load="{x:Bind IsCode}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <controls:LinkPreviewCard Url="{x:Bind LinkPreviewUrl, Mode=OneWay}"
+                                                          x:Name="MessageLink" x:Load="{x:Bind HasLinkPreview, Mode=OneWay}" />
+                                <Border Padding="7,2" HorizontalAlignment="Left" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10"
+                                        x:Name="Reactions" x:Load="{x:Bind HasReactions, Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReactionText, Mode=OneWay}" />
+                                </Border>
+                                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8">
+                                    <Button MinHeight="22" Padding="6,1" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            BorderThickness="0" Click="ThreadMessage_OnClick" CornerRadius="6" Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="打开消息线程" x:Name="ThreadBadge" x:Load="{x:Bind HasThreadReplies, Mode=OneWay}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8F2;" />
+                                            <TextBlock FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Text="{x:Bind ThreadRepliesText, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBlock VerticalAlignment="Center" Style="{StaticResource ChatDetailMetadataStyle}" Text="{x:Bind TimeText, Mode=OneWay}" />
+                                    <StackPanel VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
+                                        <Grid Width="12" Height="12">
+                                            <ProgressRing Width="11" Height="11" IsActive="{x:Bind IsPending, Mode=OneWay}" x:Name="PendingRing" x:Load="{x:Bind ShowPending, Mode=OneWay}" />
+                                            <FontIcon FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE73E;" Visibility="{x:Bind SentVisibility, Mode=OneWay}" />
+                                        </Grid>
+                                        <TextBlock Style="{StaticResource ChatDetailMetadataStyle}" Text="{x:Bind DeliveryStatusText, Mode=OneWay}" />
+                                        <Button MinHeight="20" Padding="6,1" Click="RetryMessage_OnClick" Tag="{x:Bind}" Content="重试"
+                                                CornerRadius="6" FontSize="11" x:Name="RetryButton" x:Load="{x:Bind IsSendFailed, Mode=OneWay}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                            <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{x:Bind HighlightOverlay}"
+                                    CornerRadius="{x:Bind BubbleCornerRadius}" IsHitTestVisible="False"
+                                    x:Name="Highlight" x:Load="{x:Bind IsHighlighted, Mode=OneWay}" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="OtherTextTemplate" x:DataType="vm:MessageItemViewModel">
+                <Grid Tag="{x:Bind}" Padding="0,5" HorizontalAlignment="Stretch" Background="Transparent" ColumnSpacing="8"
+                      PointerEntered="MessageRow_OnPointerEntered" PointerExited="MessageRow_OnPointerExited">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button Width="36" Height="36" Padding="0" VerticalAlignment="Top" Background="Transparent" BorderThickness="0"
+                            CornerRadius="18" Click="SenderAvatar_OnClick" IsEnabled="{x:Bind CanOpenSenderProfile}" Tag="{x:Bind}"
+                            ToolTipService.ToolTip="查看主页">
+                        <Grid Width="36" Height="36">
+                            <Border Background="{ThemeResource AccentFillColorSecondaryBrush}" CornerRadius="18">
+                                <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Text="{x:Bind Initials}" />
+                            </Border>
+                            <controls:FastWin2DImage Width="36" Height="36" CornerRadius="18" DecodeWidth="96" EnableFadeIn="True"
+                                                     ShowPlaceholder="False" Source="{x:Bind AvatarUrl}" Stretch="UniformToFill" />
+                        </Grid>
+                    </Button>
+                    <Border Grid.Column="1" HorizontalAlignment="Left" ContextRequested="Bubble_OnContextRequested" MaxWidth="540"
+                            Padding="12,9" Background="{x:Bind BubbleBackground}" BorderBrush="{x:Bind BubbleStroke}"
+                            BorderThickness="1" CornerRadius="{x:Bind BubbleCornerRadius}" Loaded="MessageBubble_OnLoaded"
+                            Opacity="{x:Bind BubbleOpacity}" Tag="{x:Bind}">
+                        <Grid>
+                            <StackPanel Spacing="6">
+                                <TextBlock FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind SenderName}" />
+                                <Border Padding="8,6" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="3,0,0,0"
+                                        CornerRadius="6" Tag="{x:Bind}" Tapped="ReplyPreview_OnTapped"
+                                        x:Name="QuotedReply" x:Load="{x:Bind HasReplyPreview}">
+                                    <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="2"
+                                               Text="{x:Bind ReplyPreviewText}" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
+                                </Border>
+                                <TextBlock x:Name="PlainText" x:Load="{x:Bind HasPlainText, Mode=OneWay}"
+                                           FontSize="14" IsTextSelectionEnabled="True" LineHeight="21"
+                                           Text="{x:Bind Content, Mode=OneWay}" TextWrapping="WrapWholeWords" />
+                                <ItemsControl HorizontalContentAlignment="Stretch" ItemsSource="{x:Bind ContentBlocks, Mode=OneWay}"
+                                              x:Name="CodeBlocks" x:Load="{x:Bind HasCode, Mode=OneWay}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:MessageContentBlockViewModel">
+                                            <Grid Margin="0,0,0,4">
+                                                <TextBlock FontSize="14" IsTextSelectionEnabled="True" LineHeight="21"
+                                                           Text="{x:Bind Content}" TextWrapping="WrapWholeWords"
+                                                           x:Name="BlockText" x:Load="{x:Bind IsText}" />
+                                                <controls:CodeSnippetCard Code="{x:Bind Content}" CodeLanguage="{x:Bind Language}"
+                                                                          x:Name="Snippet" x:Load="{x:Bind IsCode}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <controls:LinkPreviewCard Url="{x:Bind LinkPreviewUrl, Mode=OneWay}"
+                                                          x:Name="MessageLink" x:Load="{x:Bind HasLinkPreview, Mode=OneWay}" />
+                                <Border Padding="7,2" HorizontalAlignment="Left" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10"
+                                        x:Name="Reactions" x:Load="{x:Bind HasReactions, Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReactionText, Mode=OneWay}" />
+                                </Border>
+                                <StackPanel HorizontalAlignment="Left" Orientation="Horizontal" Spacing="8">
+                                    <Button MinHeight="22" Padding="6,1" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            BorderThickness="0" Click="ThreadMessage_OnClick" CornerRadius="6" Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="打开消息线程" x:Name="ThreadBadge" x:Load="{x:Bind HasThreadReplies, Mode=OneWay}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8F2;" />
+                                            <TextBlock FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Text="{x:Bind ThreadRepliesText, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBlock VerticalAlignment="Center" Style="{StaticResource ChatDetailMetadataStyle}" Text="{x:Bind TimeText, Mode=OneWay}" />
+                                </StackPanel>
+                            </StackPanel>
+                            <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{x:Bind HighlightOverlay}"
+                                    CornerRadius="{x:Bind BubbleCornerRadius}" IsHitTestVisible="False"
+                                    x:Name="Highlight" x:Load="{x:Bind IsHighlighted, Mode=OneWay}" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="MineSingleImageTemplate" x:DataType="vm:MessageItemViewModel">
+                <Grid Tag="{x:Bind}" Padding="0,5" HorizontalAlignment="Stretch" Background="Transparent"
+                      PointerEntered="MessageRow_OnPointerEntered" PointerExited="MessageRow_OnPointerExited">
+                    <Border HorizontalAlignment="Right" ContextRequested="Bubble_OnContextRequested" MaxWidth="540"
+                            Padding="12,9" Background="{x:Bind BubbleBackground}" BorderBrush="{x:Bind BubbleStroke}"
+                            BorderThickness="1" CornerRadius="{x:Bind BubbleCornerRadius}" Loaded="MessageBubble_OnLoaded"
+                            Opacity="{x:Bind BubbleOpacity}" Tag="{x:Bind}">
+                        <Grid>
+                            <StackPanel Spacing="6">
+                                <Border Padding="8,6" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="3,0,0,0"
+                                        CornerRadius="6" Tag="{x:Bind}" Tapped="ReplyPreview_OnTapped"
+                                        x:Name="QuotedReply" x:Load="{x:Bind HasReplyPreview}">
+                                    <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="2"
+                                               Text="{x:Bind ReplyPreviewText}" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
+                                </Border>
+                                <TextBlock x:Name="PlainText" x:Load="{x:Bind HasPlainText, Mode=OneWay}"
+                                           FontSize="14" IsTextSelectionEnabled="True" LineHeight="21"
+                                           Text="{x:Bind Content, Mode=OneWay}" TextWrapping="WrapWholeWords" />
+                                <Border MaxWidth="280" MinHeight="80" Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8"
+                                        Tag="{x:Bind SingleImageAttachment}" Tapped="AttachmentImage_OnTapped">
+                                    <controls:FastWin2DImage MaxWidth="280" ReservedAspectRatio="{x:Bind SingleImageAspectRatio}"
+                                                             MaxHeight="240" CornerRadius="7" DecodeWidth="640" EnableFadeIn="True"
+                                                             ShowPlaceholder="True" Source="{x:Bind SingleImageSourceKey}" Stretch="Uniform" />
+                                </Border>
+                                <Border Padding="7,2" HorizontalAlignment="Left" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10"
+                                        x:Name="Reactions" x:Load="{x:Bind HasReactions, Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReactionText, Mode=OneWay}" />
+                                </Border>
+                                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8">
+                                    <Button MinHeight="22" Padding="6,1" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            BorderThickness="0" Click="ThreadMessage_OnClick" CornerRadius="6" Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="打开消息线程" x:Name="ThreadBadge" x:Load="{x:Bind HasThreadReplies, Mode=OneWay}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8F2;" />
+                                            <TextBlock FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Text="{x:Bind ThreadRepliesText, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBlock VerticalAlignment="Center" Style="{StaticResource ChatDetailMetadataStyle}" Text="{x:Bind TimeText, Mode=OneWay}" />
+                                    <StackPanel VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
+                                        <Grid Width="12" Height="12">
+                                            <ProgressRing Width="11" Height="11" IsActive="{x:Bind IsPending, Mode=OneWay}" x:Name="PendingRing" x:Load="{x:Bind ShowPending, Mode=OneWay}" />
+                                            <FontIcon FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE73E;" Visibility="{x:Bind SentVisibility, Mode=OneWay}" />
+                                        </Grid>
+                                        <TextBlock Style="{StaticResource ChatDetailMetadataStyle}" Text="{x:Bind DeliveryStatusText, Mode=OneWay}" />
+                                        <Button MinHeight="20" Padding="6,1" Click="RetryMessage_OnClick" Tag="{x:Bind}" Content="重试"
+                                                CornerRadius="6" FontSize="11" x:Name="RetryButton" x:Load="{x:Bind IsSendFailed, Mode=OneWay}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                            <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{x:Bind HighlightOverlay}"
+                                    CornerRadius="{x:Bind BubbleCornerRadius}" IsHitTestVisible="False"
+                                    x:Name="Highlight" x:Load="{x:Bind IsHighlighted, Mode=OneWay}" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="OtherSingleImageTemplate" x:DataType="vm:MessageItemViewModel">
+                <Grid Tag="{x:Bind}" Padding="0,5" HorizontalAlignment="Stretch" Background="Transparent" ColumnSpacing="8"
+                      PointerEntered="MessageRow_OnPointerEntered" PointerExited="MessageRow_OnPointerExited">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button Width="36" Height="36" Padding="0" VerticalAlignment="Top" Background="Transparent" BorderThickness="0"
+                            CornerRadius="18" Click="SenderAvatar_OnClick" IsEnabled="{x:Bind CanOpenSenderProfile}" Tag="{x:Bind}"
+                            ToolTipService.ToolTip="查看主页">
+                        <Grid Width="36" Height="36">
+                            <Border Background="{ThemeResource AccentFillColorSecondaryBrush}" CornerRadius="18">
+                                <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Text="{x:Bind Initials}" />
+                            </Border>
+                            <controls:FastWin2DImage Width="36" Height="36" CornerRadius="18" DecodeWidth="96" EnableFadeIn="True"
+                                                     ShowPlaceholder="False" Source="{x:Bind AvatarUrl}" Stretch="UniformToFill" />
+                        </Grid>
+                    </Button>
+                    <Border Grid.Column="1" HorizontalAlignment="Left" ContextRequested="Bubble_OnContextRequested" MaxWidth="540"
+                            Padding="12,9" Background="{x:Bind BubbleBackground}" BorderBrush="{x:Bind BubbleStroke}"
+                            BorderThickness="1" CornerRadius="{x:Bind BubbleCornerRadius}" Loaded="MessageBubble_OnLoaded"
+                            Opacity="{x:Bind BubbleOpacity}" Tag="{x:Bind}">
+                        <Grid>
+                            <StackPanel Spacing="6">
+                                <TextBlock FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind SenderName}" />
+                                <Border Padding="8,6" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="3,0,0,0"
+                                        CornerRadius="6" Tag="{x:Bind}" Tapped="ReplyPreview_OnTapped"
+                                        x:Name="QuotedReply" x:Load="{x:Bind HasReplyPreview}">
+                                    <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="2"
+                                               Text="{x:Bind ReplyPreviewText}" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
+                                </Border>
+                                <TextBlock x:Name="PlainText" x:Load="{x:Bind HasPlainText, Mode=OneWay}"
+                                           FontSize="14" IsTextSelectionEnabled="True" LineHeight="21"
+                                           Text="{x:Bind Content, Mode=OneWay}" TextWrapping="WrapWholeWords" />
+                                <Border MaxWidth="280" MinHeight="80" Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8"
+                                        Tag="{x:Bind SingleImageAttachment}" Tapped="AttachmentImage_OnTapped">
+                                    <controls:FastWin2DImage MaxWidth="280" ReservedAspectRatio="{x:Bind SingleImageAspectRatio}"
+                                                             MaxHeight="240" CornerRadius="7" DecodeWidth="640" EnableFadeIn="True"
+                                                             ShowPlaceholder="True" Source="{x:Bind SingleImageSourceKey}" Stretch="Uniform" />
+                                </Border>
+                                <Border Padding="7,2" HorizontalAlignment="Left" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10"
+                                        x:Name="Reactions" x:Load="{x:Bind HasReactions, Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReactionText, Mode=OneWay}" />
+                                </Border>
+                                <StackPanel HorizontalAlignment="Left" Orientation="Horizontal" Spacing="8">
+                                    <Button MinHeight="22" Padding="6,1" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            BorderThickness="0" Click="ThreadMessage_OnClick" CornerRadius="6" Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="打开消息线程" x:Name="ThreadBadge" x:Load="{x:Bind HasThreadReplies, Mode=OneWay}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8F2;" />
+                                            <TextBlock FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Text="{x:Bind ThreadRepliesText, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBlock VerticalAlignment="Center" Style="{StaticResource ChatDetailMetadataStyle}" Text="{x:Bind TimeText, Mode=OneWay}" />
+                                </StackPanel>
+                            </StackPanel>
+                            <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{x:Bind HighlightOverlay}"
+                                    CornerRadius="{x:Bind BubbleCornerRadius}" IsHitTestVisible="False"
+                                    x:Name="Highlight" x:Load="{x:Bind IsHighlighted, Mode=OneWay}" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="MineRichTemplate" x:DataType="vm:MessageItemViewModel">
+                <Grid Tag="{x:Bind}" Padding="0,5" HorizontalAlignment="Stretch" Background="Transparent"
+                      PointerEntered="MessageRow_OnPointerEntered" PointerExited="MessageRow_OnPointerExited">
+                    <Border HorizontalAlignment="Right" ContextRequested="Bubble_OnContextRequested" MaxWidth="540"
+                            Padding="12,9" Background="{x:Bind BubbleBackground}" BorderBrush="{x:Bind BubbleStroke}"
+                            BorderThickness="1" CornerRadius="{x:Bind BubbleCornerRadius}" Loaded="MessageBubble_OnLoaded"
+                            Opacity="{x:Bind BubbleOpacity}" Tag="{x:Bind}">
+                        <Grid>
+                            <StackPanel Spacing="6">
+                                <Border Padding="8,6" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="3,0,0,0"
+                                        CornerRadius="6" Tag="{x:Bind}" Tapped="ReplyPreview_OnTapped"
+                                        x:Name="QuotedReply" x:Load="{x:Bind HasReplyPreview}">
+                                    <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="2"
+                                               Text="{x:Bind ReplyPreviewText}" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
+                                </Border>
+                                <ContentPresenter Content="{x:Bind}" ContentTemplate="{x:Bind Converter={StaticResource BodySelector}}" />
+                                <Border Padding="7,2" HorizontalAlignment="Left" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10"
+                                        x:Name="Reactions" x:Load="{x:Bind HasReactions, Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReactionText, Mode=OneWay}" />
+                                </Border>
+                                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8">
+                                    <Button MinHeight="22" Padding="6,1" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            BorderThickness="0" Click="ThreadMessage_OnClick" CornerRadius="6" Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="打开消息线程" x:Name="ThreadBadge" x:Load="{x:Bind HasThreadReplies, Mode=OneWay}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8F2;" />
+                                            <TextBlock FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Text="{x:Bind ThreadRepliesText, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBlock VerticalAlignment="Center" Style="{StaticResource ChatDetailMetadataStyle}" Text="{x:Bind TimeText, Mode=OneWay}" />
+                                    <StackPanel VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
+                                        <Grid Width="12" Height="12">
+                                            <ProgressRing Width="11" Height="11" IsActive="{x:Bind IsPending, Mode=OneWay}" x:Name="PendingRing" x:Load="{x:Bind ShowPending, Mode=OneWay}" />
+                                            <FontIcon FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE73E;" Visibility="{x:Bind SentVisibility, Mode=OneWay}" />
+                                        </Grid>
+                                        <TextBlock Style="{StaticResource ChatDetailMetadataStyle}" Text="{x:Bind DeliveryStatusText, Mode=OneWay}" />
+                                        <Button MinHeight="20" Padding="6,1" Click="RetryMessage_OnClick" Tag="{x:Bind}" Content="重试"
+                                                CornerRadius="6" FontSize="11" x:Name="RetryButton" x:Load="{x:Bind IsSendFailed, Mode=OneWay}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                            <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{x:Bind HighlightOverlay}"
+                                    CornerRadius="{x:Bind BubbleCornerRadius}" IsHitTestVisible="False"
+                                    x:Name="Highlight" x:Load="{x:Bind IsHighlighted, Mode=OneWay}" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="OtherRichTemplate" x:DataType="vm:MessageItemViewModel">
+                <Grid Tag="{x:Bind}" Padding="0,5" HorizontalAlignment="Stretch" Background="Transparent" ColumnSpacing="8"
+                      PointerEntered="MessageRow_OnPointerEntered" PointerExited="MessageRow_OnPointerExited">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button Width="36" Height="36" Padding="0" VerticalAlignment="Top" Background="Transparent" BorderThickness="0"
+                            CornerRadius="18" Click="SenderAvatar_OnClick" IsEnabled="{x:Bind CanOpenSenderProfile}" Tag="{x:Bind}"
+                            ToolTipService.ToolTip="查看主页">
+                        <Grid Width="36" Height="36">
+                            <Border Background="{ThemeResource AccentFillColorSecondaryBrush}" CornerRadius="18">
+                                <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Text="{x:Bind Initials}" />
+                            </Border>
+                            <controls:FastWin2DImage Width="36" Height="36" CornerRadius="18" DecodeWidth="96" EnableFadeIn="True"
+                                                     ShowPlaceholder="False" Source="{x:Bind AvatarUrl}" Stretch="UniformToFill" />
+                        </Grid>
+                    </Button>
+                    <Border Grid.Column="1" HorizontalAlignment="Left" ContextRequested="Bubble_OnContextRequested" MaxWidth="540"
+                            Padding="12,9" Background="{x:Bind BubbleBackground}" BorderBrush="{x:Bind BubbleStroke}"
+                            BorderThickness="1" CornerRadius="{x:Bind BubbleCornerRadius}" Loaded="MessageBubble_OnLoaded"
+                            Opacity="{x:Bind BubbleOpacity}" Tag="{x:Bind}">
+                        <Grid>
+                            <StackPanel Spacing="6">
+                                <TextBlock FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind SenderName}" />
+                                <Border Padding="8,6" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="3,0,0,0"
+                                        CornerRadius="6" Tag="{x:Bind}" Tapped="ReplyPreview_OnTapped"
+                                        x:Name="QuotedReply" x:Load="{x:Bind HasReplyPreview}">
+                                    <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="2"
+                                               Text="{x:Bind ReplyPreviewText}" TextTrimming="CharacterEllipsis" TextWrapping="WrapWholeWords" />
+                                </Border>
+                                <ContentPresenter Content="{x:Bind}" ContentTemplate="{x:Bind Converter={StaticResource BodySelector}}" />
+                                <Border Padding="7,2" HorizontalAlignment="Left" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10"
+                                        x:Name="Reactions" x:Load="{x:Bind HasReactions, Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReactionText, Mode=OneWay}" />
+                                </Border>
+                                <StackPanel HorizontalAlignment="Left" Orientation="Horizontal" Spacing="8">
+                                    <Button MinHeight="22" Padding="6,1" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            BorderThickness="0" Click="ThreadMessage_OnClick" CornerRadius="6" Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="打开消息线程" x:Name="ThreadBadge" x:Load="{x:Bind HasThreadReplies, Mode=OneWay}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8F2;" />
+                                            <TextBlock FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Text="{x:Bind ThreadRepliesText, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBlock VerticalAlignment="Center" Style="{StaticResource ChatDetailMetadataStyle}" Text="{x:Bind TimeText, Mode=OneWay}" />
+                                </StackPanel>
+                            </StackPanel>
+                            <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{x:Bind HighlightOverlay}"
+                                    CornerRadius="{x:Bind BubbleCornerRadius}" IsHitTestVisible="False"
+                                    x:Name="Highlight" x:Load="{x:Bind IsHighlighted, Mode=OneWay}" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <controls:ChatMessageTemplateSelector x:Key="MessageTemplateSelector"
+                MineText="{StaticResource MineTextTemplate}"
+                OtherText="{StaticResource OtherTextTemplate}"
+                MineSingleImage="{StaticResource MineSingleImageTemplate}"
+                OtherSingleImage="{StaticResource OtherSingleImageTemplate}"
+                MineRich="{StaticResource MineRichTemplate}"
+                OtherRich="{StaticResource OtherRichTemplate}" />
         </ResourceDictionary>
     </Page.Resources>
 
@@ -420,6 +816,7 @@
                 Padding="20,6,20,10"
                 Background="Transparent"
                 IsItemClickEnabled="False"
+                ItemTemplateSelector="{StaticResource MessageTemplateSelector}"
                 ItemsSource="{x:Bind ViewModel.Messages, Mode=OneWay}"
                 SelectionMode="None">
                 <!-- Only the new local bubble animates. Recycled rows stay where they are. -->
@@ -443,178 +840,6 @@
                         <Setter Property="Margin" Value="0" />
                     </Style>
                 </ListView.ItemContainerStyle>
-                <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="vm:MessageItemViewModel">
-                        <Grid Tag="{x:Bind}"
-                            Padding="0,5"
-                            HorizontalAlignment="Stretch"
-                            Background="Transparent"
-                            ColumnSpacing="8"
-                            PointerEntered="MessageRow_OnPointerEntered"
-                            PointerExited="MessageRow_OnPointerExited">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-
-                            <!-- Avatar (tap → profile for others) -->
-                            <Button
-                                Width="36"
-                                Height="36"
-                                Padding="0"
-                                VerticalAlignment="Top"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                CornerRadius="18"
-                                Click="SenderAvatar_OnClick"
-                                IsEnabled="{x:Bind CanOpenSenderProfile}"
-                                Tag="{x:Bind}"
-                                x:Name="SenderAvatar" x:Load="{x:Bind ShowSenderName, Mode=OneWay}"
-                                ToolTipService.ToolTip="查看主页">
-                                <Grid Width="36" Height="36">
-                                    <Border
-                                        Background="{ThemeResource AccentFillColorSecondaryBrush}"
-                                        CornerRadius="18">
-                                        <TextBlock
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            FontSize="12"
-                                            FontWeight="SemiBold"
-                                            Text="{x:Bind Initials}" />
-                                    </Border>
-                                    <controls:FastWin2DImage
-                                        Width="36"
-                                        Height="36"
-                                        CornerRadius="18"
-                                        DecodeWidth="96"
-                                        EnableFadeIn="True"
-                                        ShowPlaceholder="False"
-                                        Source="{x:Bind AvatarUrl}"
-                                        Stretch="UniformToFill" />
-                                </Grid>
-                            </Button>
-
-                            <!-- Message bubble -->
-                            <Border
-                                Grid.Column="1" HorizontalAlignment="{x:Bind Alignment}" ContextRequested="Bubble_OnContextRequested"
-                                MaxWidth="540"
-                                Padding="12,9"
-                                Background="{x:Bind BubbleBackground}"
-                                BorderBrush="{x:Bind BubbleStroke}"
-                                BorderThickness="1"
-                                CornerRadius="{x:Bind BubbleCornerRadius}"
-                                Loaded="MessageBubble_OnLoaded"
-                                Opacity="{x:Bind BubbleOpacity}"
-                                Tag="{x:Bind}">
-                                <Grid>
-                                    <StackPanel Spacing="6">
-                                        <TextBlock
-                                            FontWeight="SemiBold"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind SenderName}"
-                                            x:Name="SenderCaption" x:Load="{x:Bind ShowSenderName, Mode=OneWay}" />
-
-                                        <!-- Quoted reply (collapsed when absent) -->
-                                        <Border
-                                            Padding="8,6"
-                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                            BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
-                                            BorderThickness="3,0,0,0"
-                                            CornerRadius="6"
-                                            Tag="{x:Bind}"
-                                            Tapped="ReplyPreview_OnTapped"
-                                            x:Name="QuotedReply" x:Load="{x:Bind HasReplyPreview, Mode=OneWay}">
-                                            <TextBlock
-                                                FontSize="12"
-                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                MaxLines="2"
-                                                Text="{x:Bind ReplyPreviewText}"
-                                                TextTrimming="CharacterEllipsis"
-                                                TextWrapping="WrapWholeWords" />
-                                        </Border>
-
-                                            <ContentPresenter Content="{x:Bind}" ContentTemplate="{x:Bind Converter={StaticResource BodySelector}}" />
-
-                                        <!-- Reactions pill -->
-                                        <Border
-                                            Padding="7,2"
-                                            HorizontalAlignment="Left"
-                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="10"
-                                            x:Name="Reactions" x:Load="{x:Bind HasReactions, Mode=OneWay}">
-                                            <TextBlock
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                Text="{x:Bind ReactionText, Mode=OneWay}" />
-                                        </Border>
-
-                                        <!-- Footer: timestamp, delivery status, active thread badge -->
-                                        <StackPanel
-                                            HorizontalAlignment="{x:Bind FooterAlignment}"
-                                            Orientation="Horizontal"
-                                            Spacing="8">
-                                            <Button
-                                                MinHeight="22"
-                                                Padding="6,1"
-                                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                BorderThickness="0"
-                                                Click="ThreadMessage_OnClick"
-                                                CornerRadius="6"
-                                                Tag="{x:Bind}"
-                                                ToolTipService.ToolTip="打开消息线程"
-                                                x:Name="ThreadBadge" x:Load="{x:Bind HasThreadReplies, Mode=OneWay}">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <FontIcon FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8F2;" />
-                                                    <TextBlock
-                                                        FontSize="11"
-                                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                                        Text="{x:Bind ThreadRepliesText, Mode=OneWay}" />
-                                                </StackPanel>
-                                            </Button>
-
-                                            <TextBlock
-                                                VerticalAlignment="Center"
-                                                Style="{StaticResource ChatDetailMetadataStyle}"
-                                                Text="{x:Bind TimeText, Mode=OneWay}" />
-
-                                            <StackPanel
-                                                VerticalAlignment="Center"
-                                                Orientation="Horizontal"
-                                                Spacing="4"
-                                                x:Name="DeliveryState" x:Load="{x:Bind IsMine, Mode=OneWay}">
-                                                <Grid Width="12" Height="12">
-                                                    <ProgressRing Width="11" Height="11" IsActive="{x:Bind IsPending, Mode=OneWay}" x:Name="PendingRing" x:Load="{x:Bind ShowPending, Mode=OneWay}" />
-                                                    <FontIcon FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE73E;" Visibility="{x:Bind SentVisibility, Mode=OneWay}" />
-                                                </Grid>
-                                                <TextBlock Style="{StaticResource ChatDetailMetadataStyle}" Text="{x:Bind DeliveryStatusText, Mode=OneWay}" />
-                                                <Button
-                                                    MinHeight="20"
-                                                    Padding="6,1"
-                                                    Click="RetryMessage_OnClick"
-                                                    Tag="{x:Bind}"
-                                                    Content="重试"
-                                                    CornerRadius="6"
-                                                    FontSize="11"
-                                                    x:Name="RetryButton" x:Load="{x:Bind IsSendFailed, Mode=OneWay}" />
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </StackPanel>
-
-                                    <Border
-                                        HorizontalAlignment="Stretch"
-                                        VerticalAlignment="Stretch"
-                                        Background="{x:Bind HighlightOverlay}"
-                                        CornerRadius="{x:Bind BubbleCornerRadius}"
-                                        IsHitTestVisible="False"
-                                        x:Name="Highlight" x:Load="{x:Bind IsHighlighted, Mode=OneWay}" />
-                                </Grid>
-                            </Border>
-
-                        </Grid>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
             </ListView>
             <ProgressRing x:Name="HistoryLoading" x:Load="{x:Bind ViewModel.IsLoadingMore, Mode=OneWay}"
                           Width="20" Height="20" Margin="0,4,0,8" HorizontalAlignment="Center"
@@ -714,6 +939,11 @@
                     ItemClick="StickerGrid_OnItemClick"
                     ItemsSource="{x:Bind ViewModel.StickerGrid, Mode=OneWay}"
                     SelectionMode="None">
+                    <GridView.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsWrapGrid CacheLength="1.5" Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </GridView.ItemsPanel>
                     <GridView.ItemTemplate>
                         <DataTemplate x:DataType="vm:StickerPickItem">
                             <Border
@@ -725,9 +955,10 @@
                                 CornerRadius="8"
                                 ToolTipService.ToolTip="{x:Bind Title}">
                                 <controls:FastWin2DImage
+                                    Width="64"
+                                    Height="64"
                                     DecodeWidth="256"
                                     EnableFadeIn="False"
-                                    PauseWhenOffscreen="False"
                                     ShowPlaceholder="True"
                                     Source="{x:Bind ImageFileId}"
                                     Stretch="Uniform" />
@@ -836,7 +1067,7 @@
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1"
             CornerRadius="12"
-            x:Name="CallPanel" Loaded="RightSidePanel_OnLoaded" x:Load="{x:Bind ViewModel.IsCallPanelOpen, Mode=OneWay}">
+            x:Name="CallPanel" Loaded="CallPanel_OnLoaded" Unloaded="CallPanel_OnUnloaded" x:Load="{x:Bind ViewModel.IsCallPanelOpen, Mode=OneWay}">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <Grid RowSpacing="8">
                     <Grid.RowDefinitions>

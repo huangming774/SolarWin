@@ -74,6 +74,24 @@ public sealed class AuthService : IAuthService
             return;
         }
 
+        // Cache-first startup: if a non-expired token and cached account exist locally,
+        // hydrate and enter the shell immediately, then revalidate /me in the background.
+        var tokenFresh = _accessExpiresAt is null || _accessExpiresAt.Value > DateTimeOffset.UtcNow.AddMinutes(1);
+        if (tokenFresh
+            && _sessions.ActiveAccountId is { } cachedAid
+            && OfflineCache.TryGetJson<SnAccount>($"account_me_{cachedAid:N}", out var cachedMe, allowExpired: true)
+            && cachedMe is { Id: var cid } && cid == cachedAid)
+        {
+            CurrentAccount = cachedMe;
+            IsAuthenticated = true;
+            BindLocalDatabaseIfPossible();
+            _session.ThrowIfChanged(version);
+            await RaiseAuthChangedAsync().ConfigureAwait(false);
+            ScheduleMlsInitialization(version);
+            _ = RevalidateSessionInBackgroundAsync(version, token);
+            return;
+        }
+
         try
         {
             CurrentAccount = await GetMeAsync(cancellationToken).ConfigureAwait(false);
@@ -122,6 +140,48 @@ public sealed class AuthService : IAuthService
         _session.ThrowIfChanged(version);
         await RaiseAuthChangedAsync().ConfigureAwait(false);
         ScheduleMlsInitialization(version);
+    }
+
+    private async Task RevalidateSessionInBackgroundAsync(long version, string initialToken)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var linked = _session.LinkCancellation(version, timeout.Token);
+            var fresh = await GetMeAsync(linked.Token).ConfigureAwait(false);
+            if (_session.Version != version || _session.IsTransitioning || fresh is null)
+            {
+                return;
+            }
+
+            CurrentAccount = fresh;
+            IsAuthenticated = true;
+            await _sessions.RememberProfileAsync(fresh, linked.Token).ConfigureAwait(false);
+            if (_session.Version != version || _session.IsTransitioning) return;
+            await RaiseAuthChangedAsync().ConfigureAwait(false);
+        }
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            await _session.Mutex.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (_session.Version != version || _session.IsTransitioning) return;
+                var current = await _tokenStorage.GetAccessTokenAsync().ConfigureAwait(false);
+                if (!string.Equals(current, initialToken, StringComparison.Ordinal)) return;
+                await _tokenStorage.ClearAsync().ConfigureAwait(false);
+                await _api.SetBearerTokenAsync(null).ConfigureAwait(false);
+                _accessExpiresAt = null;
+                IsAuthenticated = false;
+                CurrentAccount = null;
+            }
+            finally { _session.Mutex.Release(); }
+
+            await RaiseAuthChangedAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // Offline / transient network timeout — keep cached session usable.
+        }
     }
 
     public async Task<TokenExchangeResponse> LoginAsync(

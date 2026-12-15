@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SolarWin.Helpers;
 
 namespace SolarWin.Services;
 
@@ -117,7 +118,7 @@ public sealed class AiChatService : IAiChatService
         CancellationToken cancellationToken)
     {
         var client = _httpClientFactory.CreateClient(HttpClientName);
-        using var httpRequest = BuildHttpRequest(endpoint, request, messages, stream: true);
+        using var httpRequest = BuildHttpRequest(client, endpoint, request, messages, stream: true);
 
         HttpResponseMessage response;
         try
@@ -252,7 +253,7 @@ public sealed class AiChatService : IAiChatService
         CancellationToken cancellationToken)
     {
         var client = _httpClientFactory.CreateClient(HttpClientName);
-        using var httpRequest = BuildHttpRequest(endpoint, request, messages, stream);
+        using var httpRequest = BuildHttpRequest(client, endpoint, request, messages, stream);
 
         HttpResponseMessage response;
         try
@@ -283,13 +284,14 @@ public sealed class AiChatService : IAiChatService
     }
 
     private static HttpRequestMessage BuildHttpRequest(
+        HttpClient client,
         string endpoint,
         AiChatRequest request,
         IReadOnlyList<AiChatTurn> messages,
         bool stream)
     {
         var payload = BuildPayload(request, messages, stream);
-        var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint);
+        var httpRequest = HttpClientTransportDefaults.CreateRequest(client, HttpMethod.Post, endpoint);
         var key = request.ApiKey.Trim();
 
         // OpenAI / most proxies

@@ -7,7 +7,7 @@
 #endif
 
 // Extracts one video frame using Media Foundation hardware transforms, scales it
-// with the D3D11 video processor and writes a PNG. Returns an HRESULT.
+// directly via WIC (zero-copy RGB32->24bppBGR) and writes a PNG. Returns an HRESULT.
 SOLARWIN_API long __stdcall SolarWin_GenerateVideoThumbnail(
     const wchar_t* inputPath,
     const wchar_t* outputPath,

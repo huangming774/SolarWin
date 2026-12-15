@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace SolarWin.Helpers;
 
@@ -23,6 +24,9 @@ public static class OfflineCache
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         WriteIndented = false,
+        TypeInfoResolver = JsonTypeInfoResolver.Combine(
+            SolarJsonContext.Default,
+            new DefaultJsonTypeInfoResolver()),
     };
 
     public static void SetJson<T>(string key, T value, TimeSpan? ttl = null)

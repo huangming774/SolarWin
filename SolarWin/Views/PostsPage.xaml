@@ -275,7 +275,6 @@
                                                 Height="40"
                                                 CornerRadius="20"
                                                 DecodeWidth="96"
-                                                PauseWhenOffscreen="False"
                                                 ShowPlaceholder="False"
                                                 Source="{x:Bind AvatarUrl}"
                                                 Stretch="UniformToFill" />
@@ -823,14 +822,15 @@
                                         CornerRadius="10">
                                         <Grid>
                                             <controls:FastWin2DImage
+                                                x:Name="PendingAttachmentImage"
+                                                x:Load="{x:Bind HasImagePreview}"
                                                 CornerRadius="9"
                                                 DecodeWidth="320"
                                                 EnableFadeIn="True"
                                                 PauseWhenOffscreen="False"
                                                 ShowPlaceholder="True"
                                                 Source="{x:Bind PreviewSource}"
-                                                Stretch="{x:Bind PreviewStretch}"
-                                                Visibility="{x:Bind ImageVisibility}" />
+                                                Stretch="{x:Bind PreviewStretch}" />
                                             <Grid
                                                 Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                                 Visibility="{x:Bind VideoVisibility}">
@@ -967,9 +967,10 @@
                                                     CornerRadius="10"
                                                     ToolTipService.ToolTip="{x:Bind Title}">
                                                     <controls:FastWin2DImage
+                                                        Width="64"
+                                                        Height="64"
                                                         DecodeWidth="160"
                                                         EnableFadeIn="True"
-                                                        PauseWhenOffscreen="False"
                                                         ShowPlaceholder="True"
                                                         Source="{x:Bind ImageFileId}"
                                                         Stretch="Uniform" />

@@ -1,0 +1,237 @@
+--- a/rust/src/api/engine.rs
++++ b/rust/src/api/engine.rs
+@@ -115,6 +115,35 @@
+ pub struct CreateMessageResult {
+     pub ciphertext: Vec<u8>,
+ }
++
++pub struct CreateMessageWithEpochResult {
++    pub ciphertext: Vec<u8>,
++    pub epoch: u64,
++}
++
++pub struct GroupSnapshotResult {
++    pub active: bool,
++    pub epoch: u64,
++    pub group_info: Option<Vec<u8>>,
++    pub ratchet_tree: Option<Vec<u8>>,
++}
++
++pub struct BatchProcessedMessageItem {
++    pub ok: bool,
++    pub message_type: Option<ProcessedMessageType>,
++    pub sender_index: Option<u32>,
++    pub epoch: u64,
++    pub application_message: Option<Vec<u8>>,
++    pub has_staged_commit: bool,
++    pub has_proposal: bool,
++    pub error: Option<String>,
++}
++
++pub struct ProcessMessagesBatchResult {
++    pub active: bool,
++    pub local_epoch: u64,
++    pub items: Vec<BatchProcessedMessageItem>,
++}
+ 
+ pub struct ProcessedMessageResult {
+     pub message_type: ProcessedMessageType,
+@@ -965,6 +994,51 @@
+             .tls_serialize_detached()
+             .map_err(|e| format!("Failed to serialize group info: {}", e))
+     }
++
++    /// Read active state, epoch, group_info and ratchet_tree in a single SQLCipher load.
++    pub async fn export_group_snapshot(
++        &self,
++        group_id_bytes: Vec<u8>,
++        signer_bytes: Vec<u8>,
++    ) -> Result<GroupSnapshotResult, String> {
++        let signer = signer_from_bytes(signer_bytes)?;
++        let provider = self.load_for_group(&group_id_bytes).await?;
++        let gid = GroupId::from_slice(&group_id_bytes);
++        let Some(group) = MlsGroup::load(provider.storage(), &gid)
++            .map_err(|e| format!("Failed to load group: {}", e))?
++        else {
++            return Ok(GroupSnapshotResult {
++                active: false,
++                epoch: 0,
++                group_info: None,
++                ratchet_tree: None,
++            });
++        };
++        if !group.is_active() {
++            return Ok(GroupSnapshotResult {
++                active: false,
++                epoch: group.epoch().as_u64(),
++                group_info: None,
++                ratchet_tree: None,
++            });
++        }
++        let epoch = group.epoch().as_u64();
++        let group_info = group
++            .export_group_info(provider.crypto(), &signer, true)
++            .map_err(|e| format!("Failed to export group info: {}", e))?
++            .tls_serialize_detached()
++            .map_err(|e| format!("Failed to serialize group info: {}", e))?;
++        let ratchet_tree = group
++            .export_ratchet_tree()
++            .tls_serialize_detached()
++            .map_err(|e| format!("Failed to serialize ratchet tree: {}", e))?;
++        Ok(GroupSnapshotResult {
++            active: true,
++            epoch,
++            group_info: Some(group_info),
++            ratchet_tree: Some(ratchet_tree),
++        })
++    }
+ 
+     pub async fn export_secret(
+         &self,
+@@ -1701,9 +1775,27 @@
+         message: Vec<u8>,
+         aad: Option<Vec<u8>>,
+     ) -> Result<CreateMessageResult, String> {
++        let result = self
++            .create_message_with_epoch(group_id_bytes, signer_bytes, message, aad)
++            .await?;
++        Ok(CreateMessageResult {
++            ciphertext: result.ciphertext,
++        })
++    }
++
++    pub async fn create_message_with_epoch(
++        &self,
++        group_id_bytes: Vec<u8>,
++        signer_bytes: Vec<u8>,
++        message: Vec<u8>,
++        aad: Option<Vec<u8>>,
++    ) -> Result<CreateMessageWithEpochResult, String> {
+         let signer = signer_from_bytes(signer_bytes)?;
+         let provider = self.load_for_group(&group_id_bytes).await?;
+         let mut group = load_group(&group_id_bytes, &provider)?;
++        if !group.is_active() {
++            return Err("Group is not active".to_string());
++        }
+ 
+         if let Some(aad_bytes) = aad {
+             group.set_aad(aad_bytes);
+@@ -1712,10 +1803,117 @@
+         let msg_out = group.create_message(&provider, &signer, &message)
+             .map_err(|e| format!("Failed to create message: {}", e))?;
+         let ciphertext = msg_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize message: {}", e))?;
++        let epoch = group.epoch().as_u64();
+ 
+         self.commit(provider, Some(&group_id_bytes)).await?;
+ 
+-        Ok(CreateMessageResult { ciphertext })
++        Ok(CreateMessageWithEpochResult { ciphertext, epoch })
++    }
++
++    /// Process a batch of messages for one group under a single SQLCipher load and single commit/fsync.
++    pub async fn process_messages_batch(
++        &self,
++        group_id_bytes: Vec<u8>,
++        messages: Vec<Vec<u8>>,
++    ) -> Result<ProcessMessagesBatchResult, String> {
++        let provider = self.load_for_group(&group_id_bytes).await?;
++        let gid = GroupId::from_slice(&group_id_bytes);
++        let Some(mut group) = MlsGroup::load(provider.storage(), &gid)
++            .map_err(|e| format!("Failed to load group: {}", e))?
++        else {
++            return Ok(ProcessMessagesBatchResult {
++                active: false,
++                local_epoch: 0,
++                items: Vec::new(),
++            });
++        };
++        if !group.is_active() {
++            return Ok(ProcessMessagesBatchResult {
++                active: false,
++                local_epoch: group.epoch().as_u64(),
++                items: Vec::new(),
++            });
++        }
++
++        let mut items = Vec::with_capacity(messages.len());
++        let mut any_succeeded = false;
++
++        for message_bytes in messages {
++            let processed_item = (|| -> Result<BatchProcessedMessageItem, String> {
++                let msg_in = mls_message_from_exact_bytes(&message_bytes)
++                    .map_err(|e| format!("Failed to deserialize message: {}", e))?;
++                let protocol_msg = msg_in.try_into_protocol_message()
++                    .map_err(|e| format!("Not a protocol message: {}", e))?;
++
++                let processed = group.process_message(&provider, protocol_msg)
++                    .map_err(|e| format!("Failed to process message: {}", e))?;
++
++                let sender_index = match processed.sender() {
++                    Sender::Member(idx) => Some(idx.u32()),
++                    _ => None,
++                };
++                let epoch = group.epoch().as_u64();
++
++                let (message_type, application_message, has_staged_commit, has_proposal) =
++                    match processed.into_content() {
++                        ProcessedMessageContent::ApplicationMessage(app_msg) => {
++                            (ProcessedMessageType::Application, Some(app_msg.into_bytes()), false, false)
++                        }
++                        ProcessedMessageContent::StagedCommitMessage(staged_commit) => {
++                            group.merge_staged_commit(&provider, *staged_commit)
++                                .map_err(|e| format!("Failed to merge staged commit: {}", e))?;
++                            (ProcessedMessageType::StagedCommit, None, true, false)
++                        }
++                        ProcessedMessageContent::ProposalMessage(queued_proposal) => {
++                            group.store_pending_proposal(provider.storage(), *queued_proposal)
++                                .map_err(|e| format!("Failed to store pending proposal: {}", e))?;
++                            (ProcessedMessageType::Proposal, None, false, true)
++                        }
++                        _ => return Err("Unknown processed message content type".to_string()),
++                    };
++
++                Ok(BatchProcessedMessageItem {
++                    ok: true,
++                    message_type: Some(message_type),
++                    sender_index,
++                    epoch,
++                    application_message,
++                    has_staged_commit,
++                    has_proposal,
++                    error: None,
++                })
++            })();
++
++            match processed_item {
++                Ok(item) => {
++                    any_succeeded = true;
++                    items.push(item);
++                }
++                Err(error) => {
++                    items.push(BatchProcessedMessageItem {
++                        ok: false,
++                        message_type: None,
++                        sender_index: None,
++                        epoch: group.epoch().as_u64(),
++                        application_message: None,
++                        has_staged_commit: false,
++                        has_proposal: false,
++                        error: Some(error),
++                    });
++                }
++            }
++        }
++
++        let local_epoch = group.epoch().as_u64();
++        if any_succeeded {
++            self.commit(provider, Some(&group_id_bytes)).await?;
++        }
++
++        Ok(ProcessMessagesBatchResult {
++            active: true,
++            local_epoch,
++            items,
++        })
+     }
+ 
+     pub async fn process_message(

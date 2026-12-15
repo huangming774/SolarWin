@@ -16,29 +16,32 @@ if (!(Test-Path (Join-Path $destination 'rust/Cargo.toml'))) {
 }
 
 $root = Split-Path $PSScriptRoot -Parent
-$patchSource = Join-Path $PSScriptRoot 'member-add-outbox.patch'
-$patch = Join-Path ([IO.Path]::GetTempPath()) ("solarwin-member-add-" + [guid]::NewGuid().ToString('N') + '.patch')
-try {
-    # Git on Windows may check out patches as CRLF while the extracted tarball uses LF.
-    # Always normalize the patch to LF and ignore EOL differences during git apply.
-    $patchText = [IO.File]::ReadAllText($patchSource).Replace("`r`n", "`n").Replace("`r", "`n")
-    [IO.File]::WriteAllText($patch, $patchText, [Text.UTF8Encoding]::new($false))
-
-    $apply = @('-C', $root, 'apply', '--no-index', '--ignore-whitespace', '--directory=SolarWin.Mls.Native/vendor/openmls')
-    $prevErrorAction = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
+$patches = @('member-add-outbox.patch', 'batch-ops.patch')
+foreach ($patchName in $patches) {
+    $patchSource = Join-Path $PSScriptRoot $patchName
+    $patch = Join-Path ([IO.Path]::GetTempPath()) ("solarwin-openmls-" + [guid]::NewGuid().ToString('N') + '.patch')
     try {
-        & git @apply --reverse --check $patch 2>$null
-        $alreadyApplied = ($LASTEXITCODE -eq 0)
-    } finally {
-        $ErrorActionPreference = $prevErrorAction
-    }
-    if ($alreadyApplied) { return }
+        # Git on Windows may check out patches as CRLF while the extracted tarball uses LF.
+        # Always normalize the patch to LF and ignore EOL differences during git apply.
+        $patchText = [IO.File]::ReadAllText($patchSource).Replace("`r`n", "`n").Replace("`r", "`n")
+        [IO.File]::WriteAllText($patch, $patchText, [Text.UTF8Encoding]::new($false))
 
-    & git @apply --check $patch
-    if ($LASTEXITCODE) { throw 'OpenMLS source does not match the member-add patch.' }
-    & git @apply $patch
-    if ($LASTEXITCODE) { throw 'Could not apply the OpenMLS member-add patch.' }
-} finally {
-    Remove-Item -LiteralPath $patch -Force -ErrorAction SilentlyContinue
+        $apply = @('-C', $root, 'apply', '--no-index', '--ignore-whitespace', '--directory=SolarWin.Mls.Native/vendor/openmls')
+        $prevErrorAction = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & git @apply --reverse --check $patch 2>$null
+            $alreadyApplied = ($LASTEXITCODE -eq 0)
+        } finally {
+            $ErrorActionPreference = $prevErrorAction
+        }
+        if ($alreadyApplied) { continue }
+
+        & git @apply --check $patch
+        if ($LASTEXITCODE) { throw "OpenMLS source does not match $patchName." }
+        & git @apply $patch
+        if ($LASTEXITCODE) { throw "Could not apply $patchName." }
+    } finally {
+        Remove-Item -LiteralPath $patch -Force -ErrorAction SilentlyContinue
+    }
 }

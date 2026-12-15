@@ -19,6 +19,7 @@ public partial class MessageAttachmentViewModel : ObservableObject
         IsImage = !IsVideo && (CloudFileUrlHelper.IsLikelyImage(file)
                   || string.Equals(file.MimeType, "image/*", StringComparison.OrdinalIgnoreCase)
                   || LooksLikeImageById(file));
+        ImageAspectRatio = MediaAspectRatio.Resolve(file.Width, file.Height, file.FileMeta, 1.5);
         MimeType = file.MimeType ?? string.Empty;
         SizeText = FormatSize(file.Size);
     }
@@ -37,7 +38,7 @@ public partial class MessageAttachmentViewModel : ObservableObject
 
     public bool IsFile => !IsImage && !IsVideo;
 
-    public double ImageAspectRatio => MediaAspectRatio.Resolve(File.Width, File.Height, File.FileMeta, 1.5);
+    public double ImageAspectRatio { get; }
 
     public string MimeType { get; }
 

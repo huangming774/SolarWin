@@ -140,11 +140,7 @@ public partial class App : Application
             // ignore
         }
 
-        SystemNotificationService.EnsureComActivatorRegistered();
-
         var deep = _services.GetRequiredService<IDeepLinkService>();
-        deep.EnsureProtocolRegistered();
-        AppSettings.ProtocolRegisteredOnce = true;
         deep.DeepLinkReceived += OnDeepLinkReceived;
 
         Window = new MainWindow();
@@ -177,33 +173,6 @@ public partial class App : Application
             // Offline / invalid token — stay logged out or use cache inside Initialize.
         }
 
-        if (AppSettings.McpEnabled)
-        {
-            try
-            {
-                await _services.GetRequiredService<IMcpBridgeService>().StartAsync().ConfigureAwait(true);
-            }
-            catch (Exception ex)
-            {
-                _services.GetService<IToastService>()?.Warning("MCP 服务启动失败：" + ex.Message);
-            }
-        }
-
-        // Tray after window is activated (shell needs a live HWND for some hosts)
-        try
-        {
-            var tray = _services.GetRequiredService<ITrayService>();
-            tray.Initialize();
-            if (!tray.IsInitialized && tray.LastError is { } err)
-            {
-                _services.GetService<IToastService>()?.Warning("托盘图标未能创建：" + err);
-            }
-        }
-        catch (Exception ex)
-        {
-            _services.GetService<IToastService>()?.Warning("托盘初始化异常：" + ex.Message);
-        }
-
         if (Window is MainWindow mainWindow)
         {
             mainWindow.NavigateToStart(auth.IsAuthenticated ? typeof(ShellPage) : typeof(LoginPage));
@@ -213,6 +182,48 @@ public partial class App : Application
         {
             deep.HandleUri(_pendingDeepLink);
             _pendingDeepLink = null;
+        }
+
+        // Defer non-critical OS integrations (COM activator, protocol registry, tray, MCP Kestrel)
+        // until after the first shell frame is queued so cold start stays fast.
+        _ = Task.Run(() =>
+        {
+            SystemNotificationService.EnsureComActivatorRegistered();
+            deep.EnsureProtocolRegistered();
+            AppSettings.ProtocolRegisteredOnce = true;
+        });
+
+        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            try
+            {
+                var tray = _services.GetRequiredService<ITrayService>();
+                tray.Initialize();
+                if (!tray.IsInitialized && tray.LastError is { } err)
+                {
+                    _services.GetService<IToastService>()?.Warning("托盘图标未能创建：" + err);
+                }
+            }
+            catch (Exception ex)
+            {
+                _services.GetService<IToastService>()?.Warning("托盘初始化异常：" + ex.Message);
+            }
+        });
+
+        if (AppSettings.McpEnabled)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _services.GetRequiredService<IMcpBridgeService>().StartAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    DispatcherQueue?.TryEnqueue(() =>
+                        _services.GetService<IToastService>()?.Warning("MCP 服务启动失败：" + ex.Message));
+                }
+            });
         }
     }
 

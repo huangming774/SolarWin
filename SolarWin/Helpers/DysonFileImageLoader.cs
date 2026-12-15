@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using SolarWin.Services;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
+using EncodedImage = SolarWin.Helpers.EncodedImageBudget.Payload;
 
 namespace SolarWin.Helpers;
 
@@ -44,7 +45,6 @@ public sealed class DysonFileImageLoader : IDisposable
 
     private const int MaxEntries = 160;
     private const int MaxDownloadBytes = 16 * 1024 * 1024;
-    private const int PersistentThumbnailMaxDecodeWidth = FeedImageDecodeWidth;
     private const int PersistentThumbnailMaxFileBytes = 4 * 1024 * 1024;
     private const long PersistentThumbnailMaxTotalBytes = 256L * 1024 * 1024;
     private static readonly TimeSpan PersistentThumbnailMaxAge = TimeSpan.FromDays(30);
@@ -71,6 +71,7 @@ public sealed class DysonFileImageLoader : IDisposable
     private readonly BoundedPriorityWorkQueue _uploadQueue = new(2, 32, maxLowPriorityConcurrency: 1);
     // Bound intermediate software frames, including ones waiting to upload.
     private readonly SemaphoreSlim _frameSlots = new(5, 5);
+    private readonly EncodedImageBudget _encoded = new(64 * 1024 * 1024, MaxDownloadBytes);
     private readonly LeasedLruCache<string, CanvasBitmap> _gpuCache;
     private readonly object _deviceGate = new();
     private readonly object _evictGate = new();
@@ -312,20 +313,25 @@ public sealed class DysonFileImageLoader : IDisposable
         Func<DecodedSoftwareFrame, bool> upload)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        var bytes = await GetImageBytesAsync(key, scope, decodeWidth, op).ConfigureAwait(false);
-        if (bytes is not { Length: > 0 }) return false;
-
-        // Decode workers never wait for network I/O. Backpressure starts before allocating pixels.
         var ownsSlot = false;
         try
         {
-            using var decoded = await op.RunStageAsync(_decodeQueue, async ct =>
+            using var decoded = await GetAndDecodeAsync(key, scope, decodeWidth, op, async (bytes, ct) =>
             {
                 await _frameSlots.WaitAsync(ct).ConfigureAwait(false);
-                ownsSlot = true;
-                return await DecodeSoftwareBitmapCoreAsync(bytes, scope, decodeWidth, ct).ConfigureAwait(false);
+                try
+                {
+                    var frame = await DecodeSoftwareBitmapCoreAsync(bytes, scope, decodeWidth, ct).ConfigureAwait(false);
+                    ownsSlot = true;
+                    return frame;
+                }
+                catch
+                {
+                    // Return the slot before a corrupt disk entry is fetched again.
+                    _frameSlots.Release();
+                    throw;
+                }
             }).ConfigureAwait(false);
-            bytes = null;
             if (decoded is null) return false;
 
             return await op.RunStageAsync(_uploadQueue, ct =>
@@ -355,7 +361,7 @@ public sealed class DysonFileImageLoader : IDisposable
     }
 
     private async Task<DecodedSoftwareFrame?> DecodeSoftwareBitmapCoreAsync(
-        byte[] bytes,
+        EncodedImage bytes,
         MediaSession.Scope scope,
         int decodeWidth,
         CancellationToken cancellationToken)
@@ -487,64 +493,109 @@ public sealed class DysonFileImageLoader : IDisposable
         }
     }
 
-    private async Task<byte[]?> GetImageBytesAsync(
-        string key, MediaSession.Scope scope, int decodeWidth, ImageLoadRegistry.Operation op)
+    private async Task<T?> GetAndDecodeAsync<T>(string key, MediaSession.Scope scope, int decodeWidth,
+        ImageLoadRegistry.Operation op, Func<EncodedImage, CancellationToken, Task<T?>> decode) where T : class
     {
         string? cachePath = null;
         var local = Path.IsPathRooted(key);
+        DateTime cachedAt = default;
         var cached = await op.RunStageAsync(_diskQueue, async ct =>
         {
             _mediaSession.EnsureCurrent(scope);
-            if (local) return await DownloadBoundedAsync(key, scope, ct).ConfigureAwait(false);
-            cachePath = GetPersistentThumbnailPath(key, scope, decodeWidth);
-            return cachePath is null ? null : await TryReadPersistentThumbnailAsync(cachePath, ct).ConfigureAwait(false);
+            if (local) return await ReadFileAsync(key, op, ct).ConfigureAwait(false);
+            cachePath = GetPersistentThumbnailPath(key, scope);
+            if (cachePath is null) return null;
+            var info = new FileInfo(cachePath);
+            if (!info.Exists) return null;
+            cachedAt = info.LastWriteTimeUtc;
+            return await TryReadPersistentThumbnailAsync(info, op, ct).ConfigureAwait(false);
         }).ConfigureAwait(false);
-        if (cached is not null || local) return cached;
 
-        var bytes = await op.RunStageAsync(_downloadQueue, ct => DownloadBoundedAsync(key, scope, ct))
-            .ConfigureAwait(false);
-        _mediaSession.EnsureCurrent(scope);
-        if (cachePath is not null && bytes is { Length: > 0 and <= PersistentThumbnailMaxFileBytes })
-            _ = WriteThumbnailInBackgroundAsync(cachePath, bytes, scope);
-        return bytes;
+        if (cached is not null)
+        {
+            using (cached)
+            {
+                try
+                {
+                    return await op.RunStageAsync(_decodeQueue, ct => decode(cached, ct)).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!local && cachePath is not null && !op.Token.IsCancellationRequested
+                    && IsInvalidImage(ex))
+                {
+                    // Only a codec failure invalidates the disk entry. Never delete the user's original.
+                    System.Diagnostics.Debug.WriteLine($"[Thumbnail] Invalid cached image: {ex.Message}");
+                }
+            }
+
+            // Release the encoded bytes before waiting for any more disk or network work.
+            await op.RunStageAsync(_diskQueue, ct =>
+            {
+                ct.ThrowIfCancellationRequested();
+                _mediaSession.EnsureCurrent(scope);
+                if (cachePath is not null && File.GetLastWriteTimeUtc(cachePath) == cachedAt)
+                    TryDeleteFile(cachePath);
+                return Task.FromResult(true);
+            }).ConfigureAwait(false);
+        }
+        if (local) return null;
+
+        var downloaded = await op.RunStageAsync(_downloadQueue,
+            ct => DownloadBoundedAsync(key, scope, op, ct)).ConfigureAwait(false);
+        if (downloaded is null) return null;
+        var retainedForWrite = false;
+        try
+        {
+            _mediaSession.EnsureCurrent(scope);
+            var result = await op.RunStageAsync(_decodeQueue, ct => decode(downloaded, ct)).ConfigureAwait(false);
+            // A 200 response can contain an error document. Publish only after a successful decode.
+            if (result is not null && cachePath is not null && downloaded.Length <= PersistentThumbnailMaxFileBytes)
+            {
+                retainedForWrite = true;
+                _ = WriteThumbnailInBackgroundAsync(cachePath, downloaded, scope);
+            }
+            return result;
+        }
+        finally
+        {
+            if (!retainedForWrite) downloaded.Dispose();
+        }
     }
 
-    private async Task WriteThumbnailInBackgroundAsync(string path, byte[] bytes, MediaSession.Scope scope)
+    private static bool IsInvalidImage(Exception ex) =>
+        ex is InvalidDataException or ArgumentException or NotSupportedException
+        || ((uint)ex.HResult & 0xFFFFFF00u) == 0x88982F00u; // Windows Imaging Component
+
+    private async Task WriteThumbnailInBackgroundAsync(string path, EncodedImage bytes, MediaSession.Scope scope)
     {
-        // The single writer may drop speculative writes under load. Keep the account fence
-        // even after the last visible row releases its image.
         try
         {
             using var cancel = _mediaSession.LinkCancellation(scope, CancellationToken.None);
             await _writeQueue.RunAsync(WorkPriority.Low, async ct =>
             {
-                await TryWritePersistentThumbnailAsync(path, bytes, scope, ct).ConfigureAwait(false);
+                await TryWritePersistentThumbnailAsync(path, bytes.Memory, scope, ct).ConfigureAwait(false);
                 return true;
             }, cancel.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Thumbnail] {ex.Message}"); }
+        finally { bytes.Dispose(); }
     }
 
-    private async Task<byte[]?> DownloadBoundedAsync(string key, MediaSession.Scope scope, CancellationToken cancellationToken)
+    private async Task<EncodedImage?> ReadFileAsync(string path, ImageLoadRegistry.Operation op, CancellationToken ct)
     {
-        if (Path.IsPathRooted(key))
-        {
-            if (!File.Exists(key)) return null;
-            var info = new FileInfo(key);
-            if (info.Length <= 0 || info.Length > MaxDownloadBytes)
-            {
-                return null;
-            }
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
+            4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        return await _encoded.ReadAsync(file, file.Length, op, ct).ConfigureAwait(false);
+    }
 
-            return await File.ReadAllBytesAsync(key, cancellationToken).ConfigureAwait(false);
-        }
-
+    private async Task<EncodedImage?> DownloadBoundedAsync(string key, MediaSession.Scope scope,
+        ImageLoadRegistry.Operation op, CancellationToken cancellationToken)
+    {
         var url = key.StartsWith("http", StringComparison.OrdinalIgnoreCase)
             ? key
             : CloudFileUrlHelper.DriveFileUrl(key);
         var client = _httpClientFactory.CreateClient(ImageHttpClientName);
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = HttpClientTransportDefaults.CreateRequest(client, HttpMethod.Get, url);
         if (TrustedMediaOrigin.IsTrusted(url))
         {
             var token = await _mediaSession.GetAccessTokenAsync(scope, cancellationToken).ConfigureAwait(false);
@@ -565,20 +616,20 @@ public sealed class DysonFileImageLoader : IDisposable
             return null;
         }
 
-        var bytes = await ReadBoundedAsync(response.Content, cancellationToken).ConfigureAwait(false);
+        // ResponseHeadersRead finishes the HttpClient timeout at the headers.
+        using var body = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        body.CancelAfter(TimeSpan.FromSeconds(20));
+        var source = await response.Content.ReadAsStreamAsync(body.Token).ConfigureAwait(false);
+        var bytes = await _encoded.ReadAsync(source, response.Content.Headers.ContentLength, op, body.Token)
+            .ConfigureAwait(false);
         var now = Environment.TickCount64;
         if (bytes is { Length: > 0 } && now - started >= 40)
             Volatile.Write(ref _lookaheadUntil, now + 15_000);
         return bytes;
     }
 
-    private string? GetPersistentThumbnailPath(string key, MediaSession.Scope scope, int decodeWidth)
+    private string? GetPersistentThumbnailPath(string key, MediaSession.Scope scope)
     {
-        if (decodeWidth <= 0 || decodeWidth > PersistentThumbnailMaxDecodeWidth)
-        {
-            return null;
-        }
-
         var directory = Path.Combine(AppPaths.CacheDirectory, "image-thumbnails", scope.DirectoryName);
         if (_maintainedDiskScopes.TryAdd(scope.DirectoryName, 0))
         {
@@ -621,33 +672,20 @@ public sealed class DysonFileImageLoader : IDisposable
         return Convert.ToHexString(hash);
     }
 
-    private static async Task<byte[]?> TryReadPersistentThumbnailAsync(
-        string path,
-        CancellationToken cancellationToken)
+    private async Task<EncodedImage?> TryReadPersistentThumbnailAsync(FileInfo info,
+        ImageLoadRegistry.Operation op, CancellationToken cancellationToken)
     {
         try
         {
-            var info = new FileInfo(path);
-            if (!info.Exists)
-            {
-                return null;
-            }
-
-            if (info.Length <= 0
-                || info.Length > PersistentThumbnailMaxFileBytes
+            if (info.Length <= 0 || info.Length > PersistentThumbnailMaxFileBytes
                 || DateTime.UtcNow - info.LastWriteTimeUtc > PersistentThumbnailMaxAge)
             {
-                TryDeleteFile(path);
+                TryDeleteFile(info.FullName);
                 return null;
             }
-
-            return await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+            return await ReadFileAsync(info.FullName, op, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -655,7 +693,7 @@ public sealed class DysonFileImageLoader : IDisposable
 
     private async Task TryWritePersistentThumbnailAsync(
         string path,
-        byte[] bytes,
+        ReadOnlyMemory<byte> bytes,
         MediaSession.Scope scope,
         CancellationToken cancellationToken)
     {
@@ -736,9 +774,7 @@ public sealed class DysonFileImageLoader : IDisposable
     private async Task<bool> LoadCoreAsync(
         string key, string effectiveKey, MediaSession.Scope scope, int decodeWidth, ImageLoadRegistry.Operation op)
     {
-        var bytes = await GetImageBytesAsync(key, scope, decodeWidth, op).ConfigureAwait(false);
-        if (bytes is not { Length: > 0 }) return false;
-        return await op.RunStageAsync(_decodeQueue, async ct =>
+        var loaded = await GetAndDecodeAsync<BitmapImage>(key, scope, decodeWidth, op, async (bytes, ct) =>
         {
             // BitmapImage also needs a height bound for very tall files and original-size requests.
             uint targetWidth, targetHeight;
@@ -756,7 +792,7 @@ public sealed class DysonFileImageLoader : IDisposable
             if (dispatcher is null)
             {
                 stream.Dispose();
-                return false;
+                return null;
             }
 
             var queued = dispatcher.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, async () =>
@@ -794,114 +830,20 @@ public sealed class DysonFileImageLoader : IDisposable
             if (!queued)
             {
                 stream.Dispose();
-                return false;
+                return null;
             }
 
-            return await tcs.Task.ConfigureAwait(false) is not null;
+            return await tcs.Task.ConfigureAwait(false);
         }).ConfigureAwait(false);
+        return loaded is not null;
     }
 
     /// <summary>
     /// Wraps an already-downloaded byte buffer as a WinRT <see cref="IRandomAccessStream"/>
     /// with zero intermediate byte copying or async DataWriter flush overhead.
     /// </summary>
-    private static IRandomAccessStream CreateZeroCopyImageStream(byte[] bytes)
-        => new MemoryStream(bytes, 0, bytes.Length, writable: false, publiclyVisible: true)
-            .AsRandomAccessStream();
-
-    private static async Task<byte[]?> ReadBoundedAsync(
-        HttpContent content,
-        CancellationToken cancellationToken)
-    {
-        await using var source = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-
-        // Fast path: when Content-Length is known, read straight into one exact-size array
-        // with zero MemoryStream growth copies and zero ToArray() duplication.
-        if (content.Headers.ContentLength is > 0 and <= MaxDownloadBytes)
-        {
-            var expected = (int)content.Headers.ContentLength.Value;
-            var exact = new byte[expected];
-            var offset = 0;
-            while (offset < expected)
-            {
-                var read = await source
-                    .ReadAsync(exact.AsMemory(offset, expected - offset), cancellationToken)
-                    .ConfigureAwait(false);
-                if (read == 0)
-                {
-                    return offset == 0 ? null : exact[..offset];
-                }
-
-                offset += read;
-            }
-
-            // Probe 1 extra byte to honor MaxDownloadBytes if a server misreported Content-Length.
-            var extraProbe = ArrayPool<byte>.Shared.Rent(1);
-            try
-            {
-                var extra = await source.ReadAsync(extraProbe.AsMemory(0, 1), cancellationToken).ConfigureAwait(false);
-                if (extra == 0)
-                {
-                    return exact;
-                }
-
-                if (expected + 1 > MaxDownloadBytes)
-                {
-                    return null;
-                }
-
-                using var overflow = new MemoryStream(Math.Min(MaxDownloadBytes, expected + 65536));
-                overflow.Write(exact, 0, expected);
-                overflow.WriteByte(extraProbe[0]);
-                return await DrainStreamWithPoolAsync(source, overflow, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(extraProbe);
-            }
-        }
-
-        using var buffer = new MemoryStream(65536);
-        return await DrainStreamWithPoolAsync(source, buffer, cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task<byte[]?> DrainStreamWithPoolAsync(
-        Stream source,
-        MemoryStream buffer,
-        CancellationToken cancellationToken)
-    {
-        const int chunkSize = 65536; // 64 KiB: well below 85 KB LOH threshold, reused via ArrayPool.
-        var readBuffer = ArrayPool<byte>.Shared.Rent(chunkSize);
-        try
-        {
-            while (true)
-            {
-                var read = await source
-                    .ReadAsync(readBuffer.AsMemory(0, chunkSize), cancellationToken)
-                    .ConfigureAwait(false);
-                if (read == 0)
-                {
-                    return buffer.TryGetBuffer(out var seg)
-                        && seg.Offset == 0
-                        && seg.Array is not null
-                        && seg.Count == seg.Array.Length
-                        ? seg.Array
-                        : buffer.ToArray();
-                }
-
-                if (buffer.Length + read > MaxDownloadBytes)
-                {
-                    return null;
-                }
-
-                buffer.Write(readBuffer, 0, read);
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(readBuffer);
-        }
-    }
+    private static IRandomAccessStream CreateZeroCopyImageStream(EncodedImage bytes)
+        => bytes.OpenStream().AsRandomAccessStream();
 
     private bool TryGet(string key, out BitmapImage? image)
     {

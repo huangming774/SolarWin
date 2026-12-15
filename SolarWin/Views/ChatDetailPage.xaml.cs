@@ -92,6 +92,7 @@ public sealed partial class ChatDetailPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        ViewModel.SetCallVideoPreviewVisible(false);
         CancelThumbnailLoads();
         ViewModel.StopPolling();
         ViewModel.CancelPendingLoads();
@@ -138,6 +139,7 @@ public sealed partial class ChatDetailPage : Page
         _hideActions.Tick -= HideActions_OnTick;
         CancelAnchorRestore();
         CancelThumbnailLoads();
+        ViewModel.SetCallVideoPreviewVisible(false);
         ViewModel.StopPolling();
         ViewModel.CancelPendingLoads();
         ViewModel.Unhook();
@@ -430,6 +432,15 @@ public sealed partial class ChatDetailPage : Page
 
     private void RightSidePanel_OnLoaded(object sender, RoutedEventArgs e)
         => CompositionMotion.SlideFadeIn(sender as UIElement, fromX: 28f, fromY: 0f, durationMs: 200);
+
+    private void CallPanel_OnLoaded(object sender, RoutedEventArgs e)
+    {
+        ViewModel.SetCallVideoPreviewVisible(true);
+        CompositionMotion.SlideFadeIn(sender as UIElement, fromX: 28f, fromY: 0f, durationMs: 200);
+    }
+
+    private void CallPanel_OnUnloaded(object sender, RoutedEventArgs e)
+        => ViewModel.SetCallVideoPreviewVisible(false);
 
     private Button[] EnsureHoverButtons()
     {

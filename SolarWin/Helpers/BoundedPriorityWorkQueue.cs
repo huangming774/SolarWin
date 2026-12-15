@@ -58,6 +58,7 @@ public sealed class BoundedPriorityWorkQueue : IDisposable
     private long _promotedCount;
     private long _canceledBeforeStartCount;
     private long _burstUntilTick;
+    private bool _burstTimerArmed;
     private Timer? _burstResumeTimer;
     private bool _disposed;
 
@@ -210,11 +211,12 @@ public sealed class BoundedPriorityWorkQueue : IDisposable
         }
 
         var targetUntil = Environment.TickCount64 + durationMs;
+        var coalesceWindow = Math.Min(80, durationMs / 2);
         long current;
         do
         {
             current = Volatile.Read(ref _burstUntilTick);
-            if (current >= targetUntil)
+            if (targetUntil - current <= coalesceWindow)
             {
                 return;
             }
@@ -223,7 +225,7 @@ public sealed class BoundedPriorityWorkQueue : IDisposable
 
         lock (_gate)
         {
-            if (!_disposed && _queues[(int)WorkPriority.Low].Count > 0)
+            if (!_disposed && !_burstTimerArmed && _queues[(int)WorkPriority.Low].Count > 0)
             {
                 ScheduleBurstTimerLocked(durationMs + 16);
             }
@@ -239,6 +241,7 @@ public sealed class BoundedPriorityWorkQueue : IDisposable
 
         lock (_gate)
         {
+            _burstTimerArmed = false;
             if (_disposed)
             {
                 item.State = WorkState.Canceled;
@@ -450,6 +453,7 @@ public sealed class BoundedPriorityWorkQueue : IDisposable
         }
 
         var clampedDelay = Math.Clamp(delayMs, 16, 10_000);
+        _burstTimerArmed = true;
         if (_burstResumeTimer is null)
         {
             _burstResumeTimer = new Timer(
@@ -475,6 +479,7 @@ public sealed class BoundedPriorityWorkQueue : IDisposable
         var workersToStart = 0;
         lock (_gate)
         {
+            _burstTimerArmed = false;
             if (_disposed)
             {
                 return;
@@ -594,6 +599,7 @@ public sealed class BoundedPriorityWorkQueue : IDisposable
 
         lock (_gate)
         {
+            _burstTimerArmed = false;
             if (_disposed)
             {
                 return;

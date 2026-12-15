@@ -37,6 +37,21 @@ internal sealed class MlsPendingInbox
             && !string.IsNullOrWhiteSpace(group) && (groupId is null || group == groupId)
             && !BlockedGroups.Contains(group));
 
+    public bool HasMoreForGroup(string groupId, Guid excludingEnvelopeId)
+    {
+        for (var i = 0; i < _pending.Count; i++)
+        {
+            var env = _pending[i];
+            if (env.Id != excludingEnvelopeId
+                && string.Equals(env.GroupId, groupId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public void Acknowledge(Guid envelopeId)
     {
         _recentAcknowledgements.Add(envelopeId);

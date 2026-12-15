@@ -15,7 +15,11 @@
             VerticalAlignment="Center"
             Spacing="12"
             Visibility="Collapsed">
-            <ProgressRing Width="48" Height="48" IsActive="True" />
+            <ProgressRing
+                x:Name="LoadingRing"
+                Width="48"
+                Height="48"
+                IsActive="False" />
             <TextBlock
                 x:Name="LoadingText"
                 HorizontalAlignment="Center"

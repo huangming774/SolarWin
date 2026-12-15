@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -24,6 +25,8 @@ public sealed class VideoMediaCache
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly MediaSession _mediaSession;
     private readonly ConcurrentDictionary<string, byte> _activeTemporaryFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _createdDirectories = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, long> _knownThumbnails = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _playbackDownloadGate = new(1, 1);
     private readonly ConcurrentDictionary<string, SharedOperation> _inflight = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _thumbnailQueueSlots = new(MaxQueuedThumbnailOperations, MaxQueuedThumbnailOperations);
@@ -68,9 +71,12 @@ public sealed class VideoMediaCache
         if (url is null || _mediaSession.Capture() is not { } scope) return null;
 
         var key = Hash(url);
-        var thumbnailDirectory = GetScopedDirectory(_thumbnailRoot, scope);
+        var thumbnailDirectory = Path.Combine(_thumbnailRoot, scope.DirectoryName);
         var outputPath = Path.Combine(thumbnailDirectory, $"{key}-{width}x{height}.png");
-        if (IsUsable(outputPath) && _mediaSession.IsCurrent(scope)) return Touch(outputPath);
+        if (_knownThumbnails.TryGetValue(outputPath, out _) && _mediaSession.IsCurrent(scope))
+        {
+            return outputPath;
+        }
 
         using var scopedCancellation = _mediaSession.LinkCancellation(scope, cancellationToken);
         try
@@ -79,8 +85,17 @@ public sealed class VideoMediaCache
                 $"{scope.OperationKey}:thumb:{outputPath}",
                 async sharedToken =>
                 {
-                    _mediaSession.EnsureCurrent(scope);
-                    if (IsUsable(outputPath)) return Touch(outputPath);
+                    var cached = await Task.Run(() =>
+                    {
+                        _mediaSession.EnsureCurrent(scope);
+                        EnsureDirectory(thumbnailDirectory);
+                        if (!IsUsable(outputPath)) return null;
+                        TouchIfStale(outputPath);
+                        _knownThumbnails[outputPath] = Environment.TickCount64;
+                        return outputPath;
+                    }, sharedToken).ConfigureAwait(false);
+                    if (cached is not null) return cached;
+
                     if (!await _thumbnailQueueSlots.WaitAsync(0, sharedToken).ConfigureAwait(false))
                         return null;
 
@@ -103,8 +118,15 @@ public sealed class VideoMediaCache
 
                                 var published = await _mediaSession.PublishAsync(scope, () =>
                                 {
-                                    if (IsUsable(outputPath)) return Touch(outputPath);
+                                    if (IsUsable(outputPath))
+                                    {
+                                        TouchIfStale(outputPath);
+                                        _knownThumbnails[outputPath] = Environment.TickCount64;
+                                        return outputPath;
+                                    }
+
                                     File.Move(tempPath, outputPath, overwrite: true);
+                                    _knownThumbnails[outputPath] = Environment.TickCount64;
                                     ScheduleMaintenance();
                                     return outputPath;
                                 }, sharedToken).ConfigureAwait(false);
@@ -155,13 +177,19 @@ public sealed class VideoMediaCache
         long maxBytes)
     {
         _mediaSession.EnsureCurrent(scope);
-        if (Path.IsPathRooted(url) && File.Exists(url)) return url;
-
         var key = Hash(url);
-        var directory = GetScopedDirectory(_videoRoot, scope);
-        if (FindCachedVideo(directory, key) is { } cached) return cached;
+        var directory = Path.Combine(_videoRoot, scope.DirectoryName);
         var extension = ResolveExtension(fileName, mimeType, url);
         var outputPath = Path.Combine(directory, key + extension);
+
+        var localHit = await Task.Run(() =>
+        {
+            _mediaSession.EnsureCurrent(scope);
+            if (Path.IsPathRooted(url) && File.Exists(url)) return url;
+            EnsureDirectory(directory);
+            return FindCachedVideo(directory, key);
+        }, cancellationToken).ConfigureAwait(false);
+        if (localHit is not null) return localHit;
 
         return await RunSharedAsync($"{scope.OperationKey}:video:{maxBytes}:{outputPath}", async sharedToken =>
         {
@@ -195,7 +223,7 @@ public sealed class VideoMediaCache
         CancellationToken cancellationToken)
     {
         var client = _httpClientFactory.CreateClient(SolarApiClient.HttpClientName);
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = HttpClientTransportDefaults.CreateRequest(client, HttpMethod.Get, url);
         if (TrustedMediaOrigin.IsTrusted(url))
         {
             var token = await _mediaSession.GetAccessTokenAsync(scope, cancellationToken).ConfigureAwait(false);
@@ -214,23 +242,30 @@ public sealed class VideoMediaCache
         try
         {
             await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            var buffer = new byte[128 * 1024];
+            var buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
             long total = 0;
-            await using (var output = new FileStream(
-                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, buffer.Length,
-                FileOptions.Asynchronous | FileOptions.SequentialScan))
+            try
             {
-                while (true)
+                await using (var output = new FileStream(
+                    tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024,
+                    FileOptions.Asynchronous | FileOptions.SequentialScan))
                 {
-                    var read = await input.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
-                    if (read == 0) break;
-                    _mediaSession.EnsureCurrent(scope);
-                    total += read;
-                    if (total > maxBytes) return null;
-                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                }
+                    while (true)
+                    {
+                        var read = await input.ReadAsync(buffer.AsMemory(0, 128 * 1024), cancellationToken).ConfigureAwait(false);
+                        if (read == 0) break;
+                        _mediaSession.EnsureCurrent(scope);
+                        total += read;
+                        if (total > maxBytes) return null;
+                        await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    }
 
-                await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
             }
 
             if (total == 0) return null;
@@ -362,8 +397,32 @@ public sealed class VideoMediaCache
         };
     }
 
-    private static string Hash(string value) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+    private static string Hash(string value)
+    {
+        Span<byte> hash = stackalloc byte[32];
+        var maxBytes = Encoding.UTF8.GetMaxByteCount(value.Length);
+        if (maxBytes <= 512)
+        {
+            Span<byte> utf8 = stackalloc byte[maxBytes];
+            var written = Encoding.UTF8.GetBytes(value, utf8);
+            SHA256.HashData(utf8[..written], hash);
+        }
+        else
+        {
+            var rented = ArrayPool<byte>.Shared.Rent(maxBytes);
+            try
+            {
+                var written = Encoding.UTF8.GetBytes(value, rented);
+                SHA256.HashData(rented.AsSpan(0, written), hash);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+
+        return Convert.ToHexStringLower(hash);
+    }
 
     private static string? FindCachedVideo(string directory, string key)
     {
@@ -373,7 +432,7 @@ public sealed class VideoMediaCache
             foreach (var path in Directory.EnumerateFiles(directory, key + ".*"))
             {
                 if (IsTemporaryPath(Path.GetFileName(path))) continue;
-                if (IsUsable(path)) return Touch(path);
+                if (IsUsable(path)) return TouchIfStale(path);
             }
         }
         catch
@@ -386,13 +445,25 @@ public sealed class VideoMediaCache
 
     private static bool IsUsable(string path)
     {
-        try { return File.Exists(path) && new FileInfo(path).Length > 0; }
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists && info.Length > 0;
+        }
         catch { return false; }
     }
 
-    private static string Touch(string path)
+    private static string TouchIfStale(string path)
     {
-        try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch { }
+        try
+        {
+            var now = DateTime.UtcNow;
+            if (now - File.GetLastWriteTimeUtc(path) > TimeSpan.FromHours(1))
+            {
+                File.SetLastWriteTimeUtc(path, now);
+            }
+        }
+        catch { }
         return path;
     }
 
@@ -457,7 +528,10 @@ public sealed class VideoMediaCache
             foreach (var file in complete.OrderByDescending(file => file.LastWriteTimeUtc))
             {
                 if (now - file.LastWriteTimeUtc > MaxCacheAge || retained + file.Length > MaxCacheBytes)
+                {
+                    _knownThumbnails.TryRemove(file.FullName, out _);
                     TryDelete(file.FullName);
+                }
                 else
                     retained += file.Length;
             }
@@ -491,11 +565,12 @@ public sealed class VideoMediaCache
             && Guid.TryParseExact(path.AsSpan(path.Length - guidLength), "N", out _);
     }
 
-    private static string GetScopedDirectory(string root, MediaSession.Scope scope)
+    private void EnsureDirectory(string path)
     {
-        var path = Path.Combine(root, scope.DirectoryName);
-        Directory.CreateDirectory(path);
-        return path;
+        if (_createdDirectories.TryAdd(path, 0))
+        {
+            Directory.CreateDirectory(path);
+        }
     }
 
     private static void TryDelete(string path)

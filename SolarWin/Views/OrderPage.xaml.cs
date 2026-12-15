@@ -194,12 +194,32 @@ public sealed partial class OrderPage : Page
 
     private async Task OpenCustomizeDialogAsync(OrderProduct product)
     {
-        var panel = new StackPanel { Spacing = 12, MinWidth = 380 };
+        var rootPanel = new StackPanel { Spacing = 12, MinWidth = 380 };
+        var headerImage = !string.IsNullOrWhiteSpace(product.PictureUrl)
+            ? new SolarWin.Controls.FastWin2DImage
+            {
+                Source = product.PictureUrl,
+                Height = 140,
+                DecodeWidth = 360,
+                Stretch = Stretch.Uniform,
+                EnableFadeIn = false,
+                ShowPlaceholder = false,
+                PauseWhenOffscreen = false,
+            }
+            : null;
+        if (headerImage is not null)
+        {
+            rootPanel.Children.Add(headerImage);
+        }
+
+        var panel = new StackPanel { Spacing = 12 };
+        rootPanel.Children.Add(panel);
+
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
             Title = $"{product.Name} · 选择规格",
-            Content = new ScrollViewer { Content = panel, MaxHeight = 560, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            Content = new ScrollViewer { Content = rootPanel, MaxHeight = 560, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
             PrimaryButtonText = "加入购物车",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
@@ -223,12 +243,23 @@ public sealed partial class OrderPage : Page
             rendering = true;
             try
             {
+                if (headerImage is null && !string.IsNullOrWhiteSpace(state.PictureUrl))
+                {
+                    headerImage = new SolarWin.Controls.FastWin2DImage
+                    {
+                        Source = state.PictureUrl,
+                        Height = 140,
+                        DecodeWidth = 360,
+                        Stretch = Stretch.Uniform,
+                        EnableFadeIn = false,
+                        ShowPlaceholder = false,
+                        PauseWhenOffscreen = false,
+                    };
+                    rootPanel.Children.Insert(0, headerImage);
+                }
+
                 panel.Children.Clear();
                 radios.Clear();
-                if (state.PictureSource is { } picture)
-                {
-                    panel.Children.Add(new Image { Source = picture, Height = 140, Stretch = Stretch.Uniform });
-                }
                 if (state.Groups.Count == 0)
                 {
                     panel.Children.Add(new TextBlock { Text = "该商品没有可选规格，将按默认配方下单", Opacity = 0.7, TextWrapping = TextWrapping.Wrap });

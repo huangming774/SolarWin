@@ -41,6 +41,9 @@ public partial class ChatDataCenterViewModel : ObservableObject
     private IReadOnlyList<HourlyActivityPoint> _lastHourlyPoints = [];
     private int _refreshVersion;
     private readonly NavigationRefresh _refreshOnEntry = new(TimeSpan.FromMinutes(2));
+    private string? _initialConversationId;
+    private double _wordCloudWidth = 720;
+    private double _wordCloudHeight = 330;
     private bool _isDarkTheme;
     private bool _disposed;
 
@@ -196,6 +199,18 @@ public partial class ChatDataCenterViewModel : ObservableObject
         }
     }
 
+    public void SetInitialConversation(string? conversationId)
+        => _initialConversationId = conversationId;
+
+    public void SetWordCloudViewport(double width, double height)
+    {
+        if (width >= 80 && height >= 80)
+        {
+            _wordCloudWidth = width;
+            _wordCloudHeight = height;
+        }
+    }
+
     [RelayCommand]
     private async Task InitializeAsync()
     {
@@ -210,10 +225,12 @@ public partial class ChatDataCenterViewModel : ObservableObject
             token.ThrowIfCancellationRequested();
             await RunOnUiAsync(() =>
             {
-                var selected = SelectedConversation?.Id;
+                var desired = _initialConversationId ?? SelectedConversation?.Id;
+                _initialConversationId = null;
                 Conversations.ReplaceWith(
                     new[] { new ConversationOption(null, "全部会话", -1, IsAll: true) }.Concat(conversations));
-                SelectedConversation = Conversations.FirstOrDefault(item => item.Id == selected) ?? Conversations[0];
+                SelectedConversation = Conversations.FirstOrDefault(
+                    item => string.Equals(item.Id, desired, StringComparison.OrdinalIgnoreCase)) ?? Conversations[0];
             }, token).ConfigureAwait(false);
             await RefreshCoreAsync().ConfigureAwait(false);
         }
@@ -261,6 +278,7 @@ public partial class ChatDataCenterViewModel : ObservableObject
 
     public async Task RelayoutWordCloudAsync(double width, double height)
     {
+        SetWordCloudViewport(width, height);
         if (_wordFrequencies.Count == 0 || _disposed) return;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var next = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token, timeout.Token);
@@ -316,43 +334,73 @@ public partial class ChatDataCenterViewModel : ObservableObject
                 filter = BuildFilter();
             }, token).ConfigureAwait(false);
 
-            // Microsoft.Data.Sqlite executes its async APIs synchronously. Keep the whole
-            // query/tokenization batch off the UI thread, and keep only one ownership task.
-            var result = await Task.Run(async () =>
+            // Microsoft.Data.Sqlite executes its async APIs synchronously. Keep query and
+            // tokenization off the UI thread, and publish fast aggregate charts before the
+            // slower 100k-message word-frequency tokenization finishes.
+            var activeFilter = filter!;
+            var wordsTask = Task.Run(
+                () => CaptureAsync(() => _analytics.GetWordFrequenciesAsync(activeFilter with { TopN = 50 }, token)),
+                token);
+
+            var fast = await Task.Run(async () =>
             {
-                var activeFilter = filter!;
                 var heatTask = CaptureAsync(() => _analytics.GetActivityHeatmapAsync(activeFilter, token));
                 var trendTask = CaptureAsync(() => _analytics.GetMessageTrendAsync(activeFilter, token));
-                var hourlyTask = CaptureAsync(() => _analytics.GetHourlyActivityAsync(activeFilter, token));
-                var wordsTask = CaptureAsync(() => _analytics.GetWordFrequenciesAsync(activeFilter with { TopN = 50 }, token));
-
-                await Task.WhenAll(heatTask, trendTask, hourlyTask, wordsTask).ConfigureAwait(false);
+                await Task.WhenAll(heatTask, trendTask).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 var heat = await heatTask.ConfigureAwait(false);
                 var trend = await trendTask.ConfigureAwait(false);
-                var hourly = await hourlyTask.ConfigureAwait(false);
-                var words = await wordsTask.ConfigureAwait(false);
-                var summary = _analytics.CalculateSummary(activeFilter, heat.Value ?? [], hourly.Value ?? []);
-                var cloud = await _analytics.LayoutWordCloudAsync(words.Value ?? [], 720, 330, token).ConfigureAwait(false);
-                return new RefreshResult(activeFilter, heat, trend, hourly, words, summary, cloud);
+                var hourly = heat.Value is not null
+                    ? DeriveHourlyFromHeatmap(heat.Value)
+                    : Array.Empty<HourlyActivityPoint>();
+                var summary = _analytics.CalculateSummary(activeFilter, heat.Value ?? [], hourly);
+                return (Heat: heat, Trend: trend, Hourly: hourly, Summary: summary);
             }, token).ConfigureAwait(false);
 
             token.ThrowIfCancellationRequested();
             if (version != Volatile.Read(ref _refreshVersion) || _disposed) return;
+
+            var fastErrors = new[] { fast.Heat.Error, fast.Trend.Error }
+                .Where(static x => !string.IsNullOrWhiteSpace(x)).ToArray();
+
             await RunOnUiAsync(() =>
             {
-                ApplyHeatmap(result.Heat.Value ?? []);
-                ApplyTrend(result.Trend.Value ?? []);
-                ApplyHourly(result.Hourly.Value ?? []);
-                _wordFrequencies = result.Words.Value ?? [];
-                WordCloudItems.ReplaceWith(result.Cloud);
-                HasWordCloudData = WordCloudItems.Count > 0;
-                ApplySummary(result.Summary, result.Filter);
-                var moduleErrors = new[] { result.Heat.Error, result.Trend.Error, result.Hourly.Error, result.Words.Error }
-                    .Where(static x => !string.IsNullOrWhiteSpace(x)).ToArray();
-                ErrorMessage = moduleErrors.Length == 0 ? null : string.Join("；", moduleErrors.Distinct());
+                ApplyHeatmap(fast.Heat.Value ?? []);
+                ApplyTrend(fast.Trend.Value ?? []);
+                ApplyHourly(fast.Hourly);
+                ApplySummary(fast.Summary, activeFilter);
+                ErrorMessage = fastErrors.Length == 0 ? null : string.Join("；", fastErrors.Distinct());
                 HasData = HasHeatmapData || HasTrendData || HasHourlyData || HasWordCloudData;
-                if (moduleErrors.Length == 0 || HasData) _refreshOnEntry.MarkLoaded();
+                IsLoading = false;
+                if (fastErrors.Length == 0 || HasData) _refreshOnEntry.MarkLoaded();
+            }, token).ConfigureAwait(false);
+
+            var words = await wordsTask.ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (version != Volatile.Read(ref _refreshVersion) || _disposed) return;
+
+            var cloudWidth = _wordCloudWidth;
+            var cloudHeight = _wordCloudHeight;
+            var cloud = await _analytics
+                .LayoutWordCloudAsync(words.Value ?? [], cloudWidth, cloudHeight, token)
+                .ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (version != Volatile.Read(ref _refreshVersion) || _disposed) return;
+
+            await RunOnUiAsync(() =>
+            {
+                _wordFrequencies = words.Value ?? [];
+                WordCloudItems.ReplaceWith(cloud);
+                HasWordCloudData = WordCloudItems.Count > 0;
+                if (!string.IsNullOrWhiteSpace(words.Error))
+                {
+                    var allErrors = fastErrors.Append(words.Error).Distinct();
+                    ErrorMessage = string.Join("；", allErrors);
+                }
+
+                HasData = HasHeatmapData || HasTrendData || HasHourlyData || HasWordCloudData;
+                IsWordCloudLoading = false;
+                if (string.IsNullOrWhiteSpace(ErrorMessage) || HasData) _refreshOnEntry.MarkLoaded();
             }, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -610,18 +658,30 @@ public partial class ChatDataCenterViewModel : ObservableObject
             _ => "加载本地聊天统计时发生错误，请稍后重试。",
         };
 
+    private static IReadOnlyList<HourlyActivityPoint> DeriveHourlyFromHeatmap(
+        IReadOnlyList<ActivityHeatmapCell> cells)
+    {
+        var totals = new long[24];
+        foreach (var cell in cells)
+        {
+            if ((uint)cell.Hour < 24)
+            {
+                totals[cell.Hour] += cell.MessageCount;
+            }
+        }
+
+        var points = new List<HourlyActivityPoint>(24);
+        for (var hour = 0; hour < 24; hour++)
+        {
+            points.Add(new HourlyActivityPoint(hour, totals[hour]));
+        }
+
+        return points;
+    }
+
     private sealed record ModuleResult<T>(T? Value, string? Error)
     {
         public static ModuleResult<T> Success(T value) => new(value, null);
         public static ModuleResult<T> Failure(string error) => new(default, error);
     }
-
-    private sealed record RefreshResult(
-        AnalyticsFilter Filter,
-        ModuleResult<IReadOnlyList<ActivityHeatmapCell>> Heat,
-        ModuleResult<IReadOnlyList<MessageTrendPoint>> Trend,
-        ModuleResult<IReadOnlyList<HourlyActivityPoint>> Hourly,
-        ModuleResult<IReadOnlyList<WordFrequencyItem>> Words,
-        ChatAnalyticsSummary Summary,
-        IReadOnlyList<WordCloudItem> Cloud);
 }

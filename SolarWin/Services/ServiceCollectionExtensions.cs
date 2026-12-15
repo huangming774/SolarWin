@@ -36,79 +36,81 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ILuckinMcpService, LuckinMcpService>();
         services.AddSingleton<IDeepLinkService, DeepLinkService>();
 
+        services.AddSingleton<Http3ProtocolPolicy>();
+
+        static IHttpClientBuilder ConfigureHttp3Transport(IHttpClientBuilder builder, bool allowAutoRedirect = true) =>
+            builder
+                .SetHandlerLifetime(HttpClientTransportDefaults.HandlerLifetime)
+                .AddHttpMessageHandler(sp => new Http3NegotiationHandler(sp.GetRequiredService<Http3ProtocolPolicy>()))
+                .ConfigurePrimaryHttpMessageHandler(() => HttpClientTransportDefaults.CreateSocketsHandler(allowAutoRedirect));
+
         // Named HttpClient used by SolarApiClient via IHttpClientFactory (safe for Singleton).
         // BaseAddress / User-Agent match Node 3 requirements.
-        services.AddHttpClient(SolarApiClient.HttpClientName, client =>
+        ConfigureHttp3Transport(services.AddHttpClient(SolarApiClient.HttpClientName, client =>
         {
             client.BaseAddress = new Uri(SolarApiClient.BaseUrl.TrimEnd('/') + "/");
             // Allow larger Drive uploads/downloads.
             client.Timeout = TimeSpan.FromMinutes(10);
+            HttpClientTransportDefaults.ConfigureClientVersion(client);
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "SolarWin/1.1");
-        });
+        }));
 
         // Dedicated image client: fast connect/response timeout so a stalled CDN or proxy
         // never holds DysonFileImageLoader concurrency slots for 10 minutes.
-        services.AddHttpClient(DysonFileImageLoader.ImageHttpClientName, client =>
+        ConfigureHttp3Transport(services.AddHttpClient(DysonFileImageLoader.ImageHttpClientName, client =>
         {
             client.BaseAddress = new Uri(SolarApiClient.BaseUrl.TrimEnd('/') + "/");
             client.Timeout = TimeSpan.FromSeconds(20);
+            HttpClientTransportDefaults.ConfigureClientVersion(client);
             client.DefaultRequestHeaders.Accept.ParseAdd("image/*");
             client.DefaultRequestHeaders.Accept.ParseAdd("*/*;q=0.8");
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "SolarWin/1.1");
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            ConnectTimeout = TimeSpan.FromSeconds(8),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-        });
+        }));
 
-        services.AddHttpClient(AuthService.AnonymousHttpClientName, client =>
+        ConfigureHttp3Transport(services.AddHttpClient(AuthService.AnonymousHttpClientName, client =>
         {
             client.BaseAddress = new Uri(SolarApiClient.BaseUrl.TrimEnd('/') + "/");
             client.Timeout = TimeSpan.FromSeconds(30);
+            HttpClientTransportDefaults.ConfigureClientVersion(client);
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "SolarWin/1.1");
-        });
+        }));
 
         // Open-Meteo + IP geo (no API key)
-        services.AddHttpClient(WeatherService.HttpClientName, client =>
+        ConfigureHttp3Transport(services.AddHttpClient(WeatherService.HttpClientName, client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
+            HttpClientTransportDefaults.ConfigureClientVersion(client);
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "SolarWin/1.1");
-        });
+        }));
 
         // User-configured OpenAI-compatible AI endpoint (dynamic base URL; long timeout for stream + 1M context)
-        services.AddHttpClient(AiChatService.HttpClientName, client =>
+        ConfigureHttp3Transport(services.AddHttpClient(AiChatService.HttpClientName, client =>
         {
             client.Timeout = TimeSpan.FromMinutes(30);
+            HttpClientTransportDefaults.ConfigureClientVersion(client);
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "SolarWin/1.1");
-        });
+        }));
 
-        services.AddHttpClient(LinkPreviewService.HttpClientName, client =>
+        ConfigureHttp3Transport(services.AddHttpClient(LinkPreviewService.HttpClientName, client =>
         {
             client.Timeout = TimeSpan.FromSeconds(8);
+            HttpClientTransportDefaults.ConfigureClientVersion(client);
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "SolarWin/1.1 LinkPreview");
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-        });
+        }), allowAutoRedirect: false);
 
         // GitHub Releases update check (anonymous public API, short timeout)
-        services.AddHttpClient(GitHubUpdateService.HttpClientName, client =>
+        ConfigureHttp3Transport(services.AddHttpClient(GitHubUpdateService.HttpClientName, client =>
         {
             client.Timeout = TimeSpan.FromSeconds(15);
+            HttpClientTransportDefaults.ConfigureClientVersion(client);
             client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"SolarWin/{AppVersionHelper.ResolveCurrentVersion()}");
             client.DefaultRequestHeaders.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            ConnectTimeout = TimeSpan.FromSeconds(8),
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-        });
+        }));
 
         services.AddSingleton<IGitHubUpdateService, GitHubUpdateService>();
 
