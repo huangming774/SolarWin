@@ -64,7 +64,7 @@ public readonly record struct ParsedAppVersion(
 
 public static class AppVersionHelper
 {
-    /// <summary>Resolves the running SolarWin version (e.g. "2.0.6").</summary>
+    /// <summary>Resolves the running SolarWin version (e.g. "2.0.7").</summary>
     public static string ResolveCurrentVersion()
     {
         try
@@ -95,7 +95,7 @@ public static class AppVersionHelper
             var av = Assembly.GetExecutingAssembly().GetName().Version;
             if (av is null)
             {
-                return "2.0.6";
+                return "2.0.7";
             }
 
             return av.Revision == 0

@@ -6,7 +6,7 @@
 
 基于 **WinUI 3 · .NET 10 · DirectComposition · Win2D · Rust OpenMLS** 构建的高性能现代化桌面端
 
-![Version](https://img.shields.io/badge/Version-2.0.6-0078D4?style=flat-square)
+![Version](https://img.shields.io/badge/Version-2.0.7-0078D4?style=flat-square)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%201809%2B%20%7C%2011-0078D4?style=flat-square)
 ![DotNet](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square)
 ![WinUI](https://img.shields.io/badge/WinUI%203-Windows%20App%20SDK%201.8-0067C0?style=flat-square)
@@ -24,7 +24,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **2.0.6**（见 [CHANGELOG.md](CHANGELOG.md)） |
+| 当前版本 | **2.0.7**（见 [CHANGELOG.md](CHANGELOG.md)） |
 | 产品显示名 | Solar Network |
 | 解决方案 | `SolarWin.slnx` |
 | 目标系统 | Windows 10 1809+（`10.0.17763`） / Windows 11 |
@@ -197,7 +197,7 @@ msbuild SolarWin/SolarWin.csproj /t:Publish /p:Configuration=Release /p:Platform
 GitHub Actions 在推送 `master`、提交 PR 或推送 `v*` 标签时自动执行：
 1. 编译 Rust `SolarWin.Mls.Native` 引擎并运行完整 `SolarWin.Tests` 测试集；
 2. 并行打包 `x64` / `ARM64` / `x86` 自包含便携 ZIP 与 MSIX 安装包；
-3. 推送与版本号对齐的标签（如 `v2.0.6`）且冒烟检查通过后，自动发布 GitHub Release（含签名 MSIX、`.cer` 证书、便携 ZIP 与 SHA-256 校验清单）。
+3. 推送与版本号对齐的标签（如 `v2.0.7`）且冒烟检查通过后，自动发布 GitHub Release（含签名 MSIX、`.cer` 证书、便携 ZIP 与 SHA-256 校验清单）。
 
 > **平台差异说明**：
 > - `x64`：包含全部功能（含 Rust MLS 端到端加密与 LiveKit 音视频通话）；

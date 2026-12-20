@@ -148,6 +148,7 @@ public sealed class AccountSessionService : IAccountSessionService
         OfflineCache.Remove($"account_me_{accountId:N}");
         OfflineCache.Remove($"chat_rooms_{accountId:N}");
         OfflineCache.Remove($"daily_check_in_v1_{accountId:N}");
+        HomeCacheKeys.RemoveAll(accountId);
 
         // Stop writing into the file we are about to delete.
         if (_accountDb.BoundAccountId == accountId)

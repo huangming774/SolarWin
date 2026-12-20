@@ -1,6 +1,7 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Services;
 
@@ -24,21 +25,37 @@ public partial class HomeViewModel
     {
         var session = _authSession.Version;
         var offset = replace ? 0 : _publicRealmOffset;
-        var page = await _api.GetPublicRealmsAsync(offset: offset, take: HomePageSize);
+        var cacheKey = replace ? HomeCacheKey(HomeCacheKeys.PublicRealms) : null;
+        var pageTask = StartFetch(() => _api.GetPublicRealmsAsync(offset: offset, take: HomePageSize));
+        if (replace && PublicRealms.Count == 0)
+        {
+            await TryApplyCachedAsync<List<SnRealm>>(cacheKey, session, pageTask, cached =>
+            {
+                if (PublicRealms.Count == 0) PublicRealms.ReplaceAll(cached.Select(MapPublicRealm).ToArray());
+            });
+        }
+
+        var page = await pageTask;
         _authSession.ThrowIfChanged(session);
 
         var existing = replace ? new HashSet<string>() : PublicRealms.Select(item => item.Id).ToHashSet();
         var items = page.Where(realm => existing.Add(realm.Id.ToString("D")))
-            .Select(realm => new SocialListItemViewModel(realm.Id.ToString("D"), realm.Name ?? realm.Slug ?? "领域",
-                realm.Description ?? realm.Slug ?? string.Empty, $"Boost Lv{realm.BoostLevel}", realm) { Slug = realm.Slug })
+            .Select(MapPublicRealm)
             .ToArray();
         if (replace)
+        {
             PublicRealms.ReplaceAll(items);
+            SaveCached(cacheKey, page);
+        }
         else
             PublicRealms.AddRange(items);
         _publicRealmOffset = offset + page.Count;
         HasMorePublicRealms = page.Count == HomePageSize && items.Length > 0;
     }
+
+    private static SocialListItemViewModel MapPublicRealm(SnRealm realm)
+        => new(realm.Id.ToString("D"), realm.Name ?? realm.Slug ?? "领域",
+            realm.Description ?? realm.Slug ?? string.Empty, $"Boost Lv{realm.BoostLevel}", realm) { Slug = realm.Slug };
 
     [RelayCommand]
     private Task LoadMorePublicRealmsAsync() => RunHomeActionAsync(async () =>
@@ -98,21 +115,37 @@ public partial class HomeViewModel
     {
         var session = _authSession.Version;
         var offset = replace ? 0 : _ticketOffset;
-        var page = await _api.GetMyTicketsAsync(offset: offset, take: HomePageSize);
+        var cacheKey = replace ? HomeCacheKey(HomeCacheKeys.Tickets) : null;
+        var pageTask = StartFetch(() => _api.GetMyTicketsAsync(offset: offset, take: HomePageSize));
+        if (replace && Tickets.Count == 0)
+        {
+            await TryApplyCachedAsync<List<SnTicket>>(cacheKey, session, pageTask, cached =>
+            {
+                if (Tickets.Count == 0) Tickets.ReplaceAll(cached.Select(MapTicket).ToArray());
+            });
+        }
+
+        var page = await pageTask;
         _authSession.ThrowIfChanged(session);
 
         var existing = replace ? new HashSet<string>() : Tickets.Select(item => item.Id).ToHashSet();
         var items = page.Where(ticket => existing.Add(ticket.Id.ToString("D")))
-            .Select(ticket => new SocialListItemViewModel(ticket.Id.ToString("D"), ticket.Title ?? "工单",
-                $"{ticket.Type} · {ticket.Priority}", ticket.Status.ToString(), ticket))
+            .Select(MapTicket)
             .ToArray();
         if (replace)
+        {
             Tickets.ReplaceAll(items);
+            SaveCached(cacheKey, page);
+        }
         else
             Tickets.AddRange(items);
         _ticketOffset = offset + page.Count;
         HasMoreTickets = page.Count == HomePageSize && items.Length > 0;
     }
+
+    private static SocialListItemViewModel MapTicket(SnTicket ticket)
+        => new(ticket.Id.ToString("D"), ticket.Title ?? "工单",
+            $"{ticket.Type} · {ticket.Priority}", ticket.Status.ToString(), ticket);
 
     [RelayCommand]
     private Task LoadMoreTicketsAsync() => RunHomeActionAsync(async () =>
