@@ -62,20 +62,27 @@ public sealed partial class HomePage : Page
         }
     }
 
-    private void SearchResult_OnItemClick(object sender, ItemClickEventArgs e)
+    private void SearchResult_OnClick(object sender, RoutedEventArgs e)
     {
-        if (e.ClickedItem is UserSearchResultItem item
+        if (sender is FrameworkElement { Tag: UserSearchResultItem item }
             && ViewModel.ViewPersonCommand.CanExecute(item))
         {
             ViewModel.ViewPersonCommand.Execute(item);
         }
     }
 
-    private void Ticket_OnItemClick(object sender, ItemClickEventArgs e)
+    private void Ticket_OnClick(object sender, RoutedEventArgs e)
     {
-        if (e.ClickedItem is SocialListItemViewModel ticket && ViewModel.OpenTicketCommand.CanExecute(ticket))
+        if (sender is FrameworkElement { Tag: SocialListItemViewModel ticket } && ViewModel.OpenTicketCommand.CanExecute(ticket))
             ViewModel.OpenTicketCommand.Execute(ticket);
     }
+
+    // x:Bind helpers for section cards (count chips / empty states).
+    // Hide "no data" hints while a section is still loading (avoids a 0 / empty flash on first visit).
+    public Visibility EmptyVisibility(int count, bool isBusy) => count == 0 && !isBusy ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility AnyVisibility(int count) => count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility BoolVisibility(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+    public string CountText(int count) => count.ToString(System.Globalization.CultureInfo.CurrentCulture);
 
     private void OnNavigateToUserProfile(object? sender, UserProfileNavArgs args)
     {
@@ -133,6 +140,16 @@ public sealed partial class HomePage : Page
 
     private void OpenFriends_OnClick(object sender, RoutedEventArgs e) => ViewModel.SelectedSectionIndex = 2;
     private void OpenCalendar_OnClick(object sender, RoutedEventArgs e) => ViewModel.SelectedSectionIndex = 5;
+
+    private void GrowthToggle_OnClick(object sender, RoutedEventArgs e)
+    {
+        var expand = GrowthDetailsPanel.Visibility != Visibility.Visible;
+        GrowthDetailsPanel.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
+        GrowthToggleIcon.Glyph = expand ? "\uE70E" : "\uE70D";
+        var label = expand ? "收起详情" : "展开详情";
+        ToolTipService.SetToolTip(GrowthToggleButton, label);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(GrowthToggleButton, expand ? "收起成长详情" : "展开成长详情");
+    }
     private void OpenWeather_OnClick(object sender, RoutedEventArgs e) => Frame?.Navigate(typeof(WeatherPage));
     private void OpenNotifications_OnClick(object sender, RoutedEventArgs e) => Frame?.Navigate(typeof(NotificationsPage));
     private void OpenFeatured_OnClick(object sender, RoutedEventArgs e)

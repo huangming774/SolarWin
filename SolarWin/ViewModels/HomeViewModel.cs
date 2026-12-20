@@ -273,6 +273,13 @@ public partial class HomeViewModel : ObservableObject
         }
 
         var session = _authSession.Version;
+        // Show the last snapshot right away: other sections may hold the load gate for a while
+        // (slow or offline network), and the live request below replaces it when it lands.
+        if (!_loadedSections.Contains(sectionIndex))
+        {
+            await PrimeSectionFromCacheAsync(sectionIndex, session).ConfigureAwait(true);
+        }
+
         await _loadGate.WaitAsync().ConfigureAwait(true);
         try
         {
@@ -388,15 +395,33 @@ public partial class HomeViewModel : ObservableObject
     private async Task LoadOverviewAsync()
     {
         var session = _authSession.Version;
-        SnAccount me;
-        try
+        var cacheKey = HomeCacheKey(HomeCacheKeys.Overview);
+        var meTask = StartFetch(async () =>
         {
-            me = await _api.GetPassportMeAsync().ConfigureAwait(true);
-        }
-        catch (SolarApiException)
+            try
+            {
+                return await _api.GetPassportMeAsync().ConfigureAwait(true);
+            }
+            catch (SolarApiException)
+            {
+                return await _api.GetMeAsync().ConfigureAwait(true);
+            }
+        });
+        if (_me is null)
         {
-            me = await _api.GetMeAsync().ConfigureAwait(true);
+            await TryApplyCachedAsync<HomeOverviewSnapshot>(cacheKey, session, meTask, cached =>
+            {
+                if (_me is not null || cached.Me is not { } cachedMe
+                    || cachedMe.Id != _authService.CurrentAccount?.Id) return;
+                _me = cachedMe;
+                _profile = cached.Profile ?? cachedMe.Profile;
+                ApplyOverviewHeader(cachedMe);
+                if (cached.Stats is { } cachedStats) ApplyAchievementStats(cachedStats);
+                UpdateOverviewMeta();
+            });
         }
+
+        var me = await meTask.ConfigureAwait(true);
 
         _authSession.ThrowIfChanged(session);
         var previousProfile = me.Id == _me?.Id ? _profile : null;
@@ -411,13 +436,7 @@ public partial class HomeViewModel : ObservableObject
         _profile = profileError is null ? loadedProfile ?? me.Profile : previousProfile;
         if (profileError is not null) ReportSectionError(0, profileError);
 
-        var name = me.Nick ?? me.Name ?? "User";
-        WelcomeText = $"欢迎回来，{name}";
-        LevelText = $"Lv{_profile?.Level ?? 0} · Perk {me.PerkLevel}";
-        CreditsText = $"社交积分 {_profile?.SocialCredits:0.##}（Lv{_profile?.SocialCreditsLevel ?? 0}）";
-        var progress = Math.Clamp(_profile?.LevelingProgress ?? 0, 0, 1);
-        LevelProgress = progress;
-        ProgressText = $"经验进度 {(progress * 100):0.#}% · EXP {_profile?.Experience ?? 0}";
+        ApplyOverviewHeader(me);
 
         var (stats, statsError) = await statsTask.ConfigureAwait(true);
         if (statsError is not null)
@@ -427,12 +446,30 @@ public partial class HomeViewModel : ObservableObject
         }
         else
         {
-            AchievementStatsText = stats is null
-                ? "成就数据暂无"
-                : $"成就 {stats.CompletedCount}/{stats.TotalCount}（{stats.CompletionPercentage:0.#}%）";
+            ApplyAchievementStats(stats);
         }
 
         UpdateOverviewMeta();
+        if (profileError is null && statsError is null)
+            SaveCached(cacheKey, new HomeOverviewSnapshot { Me = me, Profile = _profile, Stats = stats });
+    }
+
+    private void ApplyOverviewHeader(SnAccount me)
+    {
+        var name = me.Nick ?? me.Name ?? "User";
+        WelcomeText = $"欢迎回来，{name}";
+        LevelText = $"Lv{_profile?.Level ?? 0} · Perk {me.PerkLevel}";
+        CreditsText = $"社交积分 {_profile?.SocialCredits:0.##}（Lv{_profile?.SocialCreditsLevel ?? 0}）";
+        var progress = Math.Clamp(_profile?.LevelingProgress ?? 0, 0, 1);
+        LevelProgress = progress;
+        ProgressText = $"经验进度 {(progress * 100):0.#}% · EXP {_profile?.Experience ?? 0}";
+    }
+
+    private void ApplyAchievementStats(ProgressionAchievementStats? stats)
+    {
+        AchievementStatsText = stats is null
+            ? "成就数据暂无"
+            : $"成就 {stats.CompletedCount}/{stats.TotalCount}（{stats.CompletionPercentage:0.#}%）";
     }
 
     private void UpdateOverviewMeta()
@@ -445,23 +482,16 @@ public partial class HomeViewModel : ObservableObject
     private async Task LoadFriendsAsync()
     {
         await Task.WhenAll(
-            FillListAsync(2, () => _api.GetRelationshipRequestsAsync(), FriendRequests, relationship =>
-            {
-                var other = PickOther(relationship);
-                var display = other?.Nick ?? other?.Name ?? relationship.RelatedId.ToString("D")[..8];
-                var otherId = other?.Id ?? (relationship.RelatedId == _me?.Id ? relationship.AccountId : relationship.RelatedId);
-                return new SocialListItemViewModel(otherId.ToString("D"), display,
-                    other?.Name is { } name ? $"@{name}" : "好友请求",
-                    relationship.Status.ToString(), relationship) { AccountId = otherId };
-            }),
-            FillListAsync(2, FetchFriendsAsync, Friends, item => item),
-            FillListAsync(2, () => _api.GetCloseFriendsAsync(), CloseFriends, account =>
-                new SocialListItemViewModel(account.Id.ToString("D"), account.Nick ?? account.Name ?? "Close friend",
-                    account.Name is { } name ? $"@{name}" : "", "Close friend", account) { AccountId = account.Id }));
-        FriendsSummary = $"好友 {Friends.Count} · 请求 {FriendRequests.Count} · 密友 {CloseFriends.Count}";
+            FillListAsync(2, () => _api.GetRelationshipRequestsAsync(), FriendRequests, MapFriendRequest, HomeCacheKeys.FriendRequests),
+            FillListAsync(2, FetchFriendsAsync, Friends, MapFriend, HomeCacheKeys.Friends),
+            FillListAsync(2, () => _api.GetCloseFriendsAsync(), CloseFriends, MapCloseFriend, HomeCacheKeys.CloseFriends));
+        UpdateFriendsSummary();
     }
 
-    private async Task<List<SocialListItemViewModel>> FetchFriendsAsync()
+    private void UpdateFriendsSummary()
+        => FriendsSummary = $"好友 {Friends.Count} · 请求 {FriendRequests.Count} · 密友 {CloseFriends.Count}";
+
+    private async Task<List<HomeFriendCacheEntry>> FetchFriendsAsync()
     {
         var session = _authSession.Version;
         List<FriendOverviewItem> overview;
@@ -477,38 +507,37 @@ public partial class HomeViewModel : ObservableObject
         _authSession.ThrowIfChanged(session);
         if (overview.Count > 0)
         {
-            return overview.Where(friend => friend.Account is not null).Select(friend =>
-            {
-                var account = friend.Account!;
-                return new SocialListItemViewModel(account.Id.ToString("D"), account.Nick ?? account.Name ?? "User",
-                    account.Name is { } name ? $"@{name}" : account.Id.ToString("D")[..8],
-                    friend.Status?.Attitude.ToString() ?? "-", friend) { AccountId = account.Id };
-            }).ToList();
+            return overview.Where(friend => friend.Account is not null)
+                .Select(friend => new HomeFriendCacheEntry { Overview = friend }).ToList();
         }
 
         var relationships = await _api.GetRelationshipsAsync(take: 50);
         _authSession.ThrowIfChanged(session);
-        return relationships.Where(relationship => relationship.Status == RelationshipStatus.Friend).Select(relationship =>
+        return relationships.Where(relationship => relationship.Status == RelationshipStatus.Friend)
+            .Select(relationship => new HomeFriendCacheEntry { Relationship = relationship }).ToList();
+    }
+
+    private SocialListItemViewModel MapFriend(HomeFriendCacheEntry entry)
+    {
+        if (entry.Overview is { Account: { } account } friend)
         {
-            var other = PickOther(relationship);
-            var otherId = other?.Id ?? relationship.RelatedId;
-            return new SocialListItemViewModel(otherId.ToString("D"), other?.Nick ?? other?.Name ?? relationship.Alias ?? "Friend",
-                other?.Name is { } name ? $"@{name}" : relationship.Alias ?? "",
-                relationship.Status.ToString(), relationship) { AccountId = otherId };
-        }).ToList();
+            return new SocialListItemViewModel(account.Id.ToString("D"), account.Nick ?? account.Name ?? "User",
+                account.Name is { } name ? $"@{name}" : account.Id.ToString("D")[..8],
+                friend.Status?.Attitude.ToString() ?? "-", friend) { AccountId = account.Id };
+        }
+
+        var relationship = entry.Relationship ?? new SnAccountRelationship();
+        var other = PickOther(relationship);
+        var otherId = other?.Id ?? relationship.RelatedId;
+        return new SocialListItemViewModel(otherId.ToString("D"), other?.Nick ?? other?.Name ?? relationship.Alias ?? "Friend",
+            other?.Name is { } otherName ? $"@{otherName}" : relationship.Alias ?? "",
+            relationship.Status.ToString(), relationship) { AccountId = otherId };
     }
 
     private Task LoadRealmsAsync()
         => Task.WhenAll(
-            FillListAsync(3, () => _api.GetMyRealmsAsync(), MyRealms, realm =>
-                new SocialListItemViewModel(realm.Id.ToString("D"), realm.Name ?? realm.Slug ?? "领域",
-                    realm.Slug is { } slug ? $"/{slug}" : "", realm.IsPublic ? "Public" : "Private", realm) { Slug = realm.Slug }),
-            FillListAsync(3, () => _api.GetRealmInvitesAsync(), RealmInvites, invite =>
-            {
-                var slug = invite.Realm?.Slug ?? invite.RealmId.ToString("D")[..8];
-                return new SocialListItemViewModel(invite.RealmId.ToString("D"), invite.Realm?.Name ?? slug,
-                    $"Role {invite.Role}", "Invite", invite) { Slug = invite.Realm?.Slug };
-            }),
+            FillListAsync(3, () => _api.GetMyRealmsAsync(), MyRealms, MapMyRealm, HomeCacheKeys.MyRealms),
+            FillListAsync(3, () => _api.GetRealmInvitesAsync(), RealmInvites, MapRealmInvite, HomeCacheKeys.RealmInvites),
             RefreshPublicRealmsAsync(),
             RefreshRealmQuotaAsync());
 
@@ -527,13 +556,22 @@ public partial class HomeViewModel : ObservableObject
     private async Task RefreshRealmQuotaAsync()
     {
         var session = _authSession.Version;
+        var cacheKey = HomeCacheKey(HomeCacheKeys.RealmQuota);
+        var quotaTask = StartFetch(() => _api.GetRealmQuotaAsync());
+        if (string.IsNullOrEmpty(RealmQuotaText))
+        {
+            await TryApplyCachedAsync<RealmQuotaResponse>(cacheKey, session, quotaTask, cached =>
+            {
+                if (string.IsNullOrEmpty(RealmQuotaText)) RealmQuotaText = FormatRealmQuota(cached);
+            });
+        }
+
         try
         {
-            var quota = await _api.GetRealmQuotaAsync();
+            var quota = await quotaTask;
             _authSession.ThrowIfChanged(session);
-            RealmQuotaText = quota is null
-                ? "Quota unknown"
-                : $"领域配额 {quota.Used}/{quota.Total}（剩余 {quota.Remaining}）";
+            RealmQuotaText = FormatRealmQuota(quota);
+            if (quota is not null) SaveCached(cacheKey, quota);
         }
         catch (SolarApiException ex)
         {
@@ -541,99 +579,55 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
+    private static string FormatRealmQuota(RealmQuotaResponse? quota) => quota is null
+        ? "Quota unknown"
+        : $"领域配额 {quota.Used}/{quota.Total}（剩余 {quota.Remaining}）";
+
     private async Task LoadGrowthAsync()
     {
         await Task.WhenAll(
-            FillListAsync(4,
-                () => _api.GetMyBadgesAsync(),
-                Badges,
-                b => new SocialListItemViewModel(
-                    b.Id.ToString("D"),
-                    b.Label ?? b.Type ?? "Badge",
-                    b.Caption ?? "",
-                    b.ActivatedAt is null ? "Inactive" : "Active",
-                    b)),
-            FillListAsync(4,
-                () => _api.GetMyBoardAsync(),
-                BoardItems,
-                b => new SocialListItemViewModel(
-                    b.Id.ToString("D"),
-                    b.WidgetKey ?? b.Kind.ToString(),
-                    b.IsEnabled ? "Enabled" : "Disabled",
-                    $"order {b.Order}",
-                    b)),
-            FillListAsync(4,
-                () => _api.GetMyLevelingAsync(take: 30),
-                LevelingRecords,
-                r => new SocialListItemViewModel(
-                    r.Id.ToString("D"),
-                    r.Reason ?? r.ReasonType ?? "XP",
-                    $"d {r.Delta}" + (r.BonusMultiplier is > 0 and not 1 ? $" x{r.BonusMultiplier:0.##}" : ""),
-                    r.CreatedAt?.ToLocalTime().ToString("g") ?? "",
-                    r)),
-            FillListAsync(4,
-                () => _api.GetMyCreditsHistoryAsync(take: 30),
-                CreditRecords,
-                r => new SocialListItemViewModel(
-                    r.Id.ToString("D"),
-                    r.Reason ?? r.ReasonType ?? "Credits",
-                    $"d {r.Delta:0.##} | {r.Status}",
-                    r.CreatedAt?.ToLocalTime().ToString("g") ?? "",
-                    r)),
-            FillListAsync(4,
-                () => _api.GetMyAchievementsAsync(),
-                Achievements,
-                a => new SocialListItemViewModel(
-                    a.Identifier ?? Guid.NewGuid().ToString("N"),
-                    a.Title ?? a.Identifier ?? "Achievement",
-                    a.Summary ?? "",
-                    a.IsCompleted
-                        ? "Done"
-                        : $"{a.ProgressCount}/{Math.Max(1, a.TargetCount)}",
-                    a)),
-            FillListAsync(4,
-                () => _api.GetMyQuestsAsync(),
-                Quests,
-                q => new SocialListItemViewModel(
-                    q.Identifier ?? Guid.NewGuid().ToString("N"),
-                    q.Title ?? q.Identifier ?? "Quest",
-                    q.Summary ?? q.PeriodKey ?? "",
-                    q.IsCompleted
-                        ? "Done"
-                        : $"{q.ProgressCount}/{Math.Max(1, q.TargetCount)}",
-                    q)),
-            FillListAsync(4,
-                () => _api.GetMyProgressGrantsAsync(),
-                Grants,
-                g => new SocialListItemViewModel(
-                    g.Id.ToString("D"),
-                    g.DefinitionTitle ?? g.DefinitionIdentifier ?? "Grant",
-                    g.DefinitionType ?? "",
-                    g.CreatedAt?.ToLocalTime().ToString("g") ?? "",
-                    g)),
-            FillListAsync(4,
-                () => _api.GetMyActionsAsync(take: 30),
-                ActionLogs,
-                a => new SocialListItemViewModel(
-                    a.Id.ToString("D"),
-                    a.Action ?? "Action",
-                    a.IpAddress ?? a.UserAgent ?? "",
-                    a.CreatedAt?.ToLocalTime().ToString("g") ?? "",
-                    a))).ConfigureAwait(true);
+            FillListAsync(4, () => _api.GetMyBadgesAsync(), Badges, MapBadge, HomeCacheKeys.Badges),
+            FillListAsync(4, () => _api.GetMyBoardAsync(), BoardItems, MapBoardItem, HomeCacheKeys.Board),
+            FillListAsync(4, () => _api.GetMyLevelingAsync(take: 30), LevelingRecords, MapLevelingRecord, HomeCacheKeys.Leveling),
+            FillListAsync(4, () => _api.GetMyCreditsHistoryAsync(take: 30), CreditRecords, MapCreditRecord, HomeCacheKeys.Credits),
+            FillListAsync(4, () => _api.GetMyAchievementsAsync(), Achievements, MapAchievement, HomeCacheKeys.Achievements),
+            FillListAsync(4, () => _api.GetMyQuestsAsync(), Quests, MapQuest, HomeCacheKeys.Quests),
+            FillListAsync(4, () => _api.GetMyProgressGrantsAsync(), Grants, MapGrant, HomeCacheKeys.Grants),
+            FillListAsync(4, () => _api.GetMyActionsAsync(take: 30), ActionLogs, MapActionLog, HomeCacheKeys.Actions)).ConfigureAwait(true);
     }
 
     private Task LoadCalendarAsync()
         => Task.WhenAll(LoadCalendarDayAsync(),
-            FillListAsync(5, () => _api.GetMyCalendarCountdownAsync(), CountdownItems, countdown =>
-                new SocialListItemViewModel((countdown.EventId ?? Guid.NewGuid()).ToString("D"),
-                    countdown.Title ?? "Event",
-                    countdown.IsOngoing ? "Ongoing" : $"In {countdown.DaysRemaining}d {countdown.HoursRemaining}h",
-                    countdown.StartTime?.ToLocalTime().ToString("g") ?? "", countdown)));
+            FillListAsync(5, () => _api.GetMyCalendarCountdownAsync(), CountdownItems, MapCountdown, HomeCacheKeys.Countdown));
 
     private async Task LoadCalendarDayAsync()
     {
         var session = _authSession.Version;
-        var (day, dayError) = await CaptureSectionAsync(() => _api.GetMyCalendarDayAsync());
+        var dayKey = HomeCacheKey(HomeCacheKeys.CalendarDay);
+        var eventsKey = HomeCacheKey(HomeCacheKeys.CalendarEvents);
+        var dayTask = CaptureSectionAsync(() => _api.GetMyCalendarDayAsync());
+        if (NotableDays.Count == 0 && CalendarEvents.Count == 0)
+        {
+            // Notable days are date specific: only reuse a snapshot taken today.
+            await TryApplyCachedAsync<DailyEventResponse>(dayKey, session, dayTask, cached =>
+            {
+                if (cached.Date?.ToLocalTime().Date == DateTime.Today && NotableDays.Count == 0)
+                {
+                    ApplyCalendarDay(cached);
+                    if (cached.UserEvents is { Count: > 0 } cachedEvents)
+                        CalendarEvents.ReplaceAll(cachedEvents.Select(ToEventItem).ToArray());
+                }
+            });
+            if (CalendarEvents.Count == 0)
+            {
+                await TryApplyCachedAsync<List<SnUserCalendarEvent>>(eventsKey, session, dayTask, cached =>
+                {
+                    if (CalendarEvents.Count == 0) CalendarEvents.ReplaceAll(cached.Select(ToEventItem).ToArray());
+                });
+            }
+        }
+
+        var (day, dayError) = await dayTask;
         _authSession.ThrowIfChanged(session);
         if (dayError is not null)
         {
@@ -641,13 +635,8 @@ public partial class HomeViewModel : ObservableObject
         }
         else
         {
-            CalendarDayText = day?.Date?.ToString("D") ?? DateTimeOffset.Now.ToString("D");
-            NotableDays.ReplaceAll((day?.NotableDays ?? []).Select(notable => new SocialListItemViewModel(
-                notable.OccurrenceKey ?? Guid.NewGuid().ToString("N"),
-                notable.LocalName ?? notable.GlobalName ?? "Notable day",
-                notable.Description ?? notable.CountryCode ?? "",
-                notable.Date?.ToLocalTime().ToString("d") ?? "",
-                notable)).ToArray());
+            ApplyCalendarDay(day);
+            if (day is not null) SaveCached(dayKey, day);
         }
 
         if (day?.UserEvents is { Count: > 0 } dayEvents)
@@ -665,7 +654,19 @@ public partial class HomeViewModel : ObservableObject
         else if (events is not null)
         {
             CalendarEvents.ReplaceAll(events.Select(ToEventItem).ToArray());
+            SaveCached(eventsKey, events);
         }
+    }
+
+    private void ApplyCalendarDay(DailyEventResponse? day)
+    {
+        CalendarDayText = day?.Date?.ToString("D") ?? DateTimeOffset.Now.ToString("D");
+        NotableDays.ReplaceAll((day?.NotableDays ?? []).Select(notable => new SocialListItemViewModel(
+            notable.OccurrenceKey ?? Guid.NewGuid().ToString("N"),
+            notable.LocalName ?? notable.GlobalName ?? "Notable day",
+            notable.Description ?? notable.CountryCode ?? "",
+            notable.Date?.ToLocalTime().ToString("d") ?? "",
+            notable)).ToArray());
     }
 
     /// <summary>Fortune · IP · user notable-days · rewind · spells.</summary>
@@ -1998,14 +1999,26 @@ public partial class HomeViewModel : ObservableObject
         int sectionIndex,
         Func<Task<List<T>>> fetch,
         RangeObservableCollection<SocialListItemViewModel> target,
-        Func<T, SocialListItemViewModel> map)
+        Func<T, SocialListItemViewModel> map,
+        string? cacheName = null)
     {
         var session = _authSession.Version;
+        var cacheKey = cacheName is null ? null : HomeCacheKey(cacheName);
+        var fetchTask = StartFetch(fetch);
+        if (target.Count == 0)
+        {
+            await TryApplyCachedAsync<List<T>>(cacheKey, session, fetchTask, cached =>
+            {
+                if (target.Count == 0) target.ReplaceAll(cached.Select(map).ToArray());
+            });
+        }
+
         try
         {
-            var list = await fetch().ConfigureAwait(true);
+            var list = await fetchTask.ConfigureAwait(true);
             _authSession.ThrowIfChanged(session);
             target.ReplaceAll(list.Select(map).ToArray());
+            SaveCached(cacheKey, list);
         }
         catch (Exception ex) when (ex is SolarApiException or System.Text.Json.JsonException)
         {

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Page x:Class="SolarWin.Views.HomePage" x:Name="RootPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:vm="using:SolarWin.ViewModels" xmlns:controls="using:SolarWin.Controls" mc:Ignorable="d">
     <Page.Resources>
         <ResourceDictionary>
@@ -119,17 +119,106 @@
                 <Setter Property="Margin" Value="0,2" />
                 <Setter Property="CornerRadius" Value="10" />
             </Style>
+            <!-- ===== Secondary section (找人/好友/领域/成长/日历/工单) shared styles ===== -->
+            <Style x:Key="HomeHeroCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource HomeHeroBrush}" />
+                <Setter Property="CornerRadius" Value="22" />
+                <Setter Property="Padding" Value="22" />
+            </Style>
+            <Style x:Key="HomeHeroIconBorderStyle" TargetType="Border">
+                <Setter Property="Width" Value="52" />
+                <Setter Property="Height" Value="52" />
+                <Setter Property="CornerRadius" Value="26" />
+                <Setter Property="Background" Value="{ThemeResource HomeSoftAccentBrush}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="HomeHeroIconStyle" TargetType="FontIcon">
+                <Setter Property="FontSize" Value="22" />
+                <Setter Property="Foreground" Value="{ThemeResource DashboardAccentBrush}" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="HomeHeroTitleStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="20" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+            <Style x:Key="HomeChipStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource HomeSoftAccentBrush}" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Padding" Value="12,5" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="HomeChipTextStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource DashboardAccentBrush}" />
+            </Style>
+            <Style x:Key="HomeEmptyTextStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Opacity" Value="0.55" />
+                <Setter Property="Margin" Value="2,0" />
+                <Setter Property="TextWrapping" Value="WrapWholeWords" />
+            </Style>
+            <Style x:Key="HomeSubHeadingStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Opacity" Value="0.75" />
+            </Style>
+            <Style x:Key="HomeSectionStackStyle" TargetType="StackPanel">
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="Spacing" Value="20" />
+            </Style>
+            <Style x:Key="HomeRowActionButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="MinHeight" Value="30" />
+                <Setter Property="Padding" Value="12,4" />
+                <Setter Property="CornerRadius" Value="15" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="HomeRowAccentButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="MinHeight" Value="30" />
+                <Setter Property="Padding" Value="12,4" />
+                <Setter Property="CornerRadius" Value="15" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="HomeRowButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            </Style>
+            <Style x:Key="HomeAvatarBorderStyle" TargetType="Border">
+                <Setter Property="Width" Value="38" />
+                <Setter Property="Height" Value="38" />
+                <Setter Property="CornerRadius" Value="19" />
+                <Setter Property="Background" Value="{ThemeResource HomeSoftAccentBrush}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="HomeAvatarTextStyle" TargetType="TextBlock">
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource DashboardAccentBrush}" />
+            </Style>
+            <StackLayout x:Key="HomeRowsLayout" Spacing="2" />
             <DataTemplate x:Key="SocialRowTemplate" x:DataType="vm:SocialListItemViewModel">
-                <Grid Padding="8,7" ColumnSpacing="12">
+                <Grid Padding="10,8" ColumnSpacing="12" CornerRadius="12">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="2">
+                    <Border Style="{StaticResource HomeAvatarBorderStyle}">
+                        <TextBlock Text="{x:Bind Initials}" Style="{StaticResource HomeAvatarTextStyle}" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                         <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextWrapping="WrapWholeWords" />
-                        <TextBlock Opacity="0.75" Text="{x:Bind Subtitle}" TextWrapping="WrapWholeWords" />
+                        <TextBlock FontSize="12" Opacity="0.65" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" TextWrapping="WrapWholeWords" MaxLines="3" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                    <TextBlock Grid.Column="1" VerticalAlignment="Top" Opacity="0.55" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Meta}" />
+                    <TextBlock Grid.Column="2" MaxWidth="200" Margin="0,2,0,0" VerticalAlignment="Top" FontSize="11" Opacity="0.55" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" TextAlignment="Right" TextWrapping="WrapWholeWords" />
                 </Grid>
             </DataTemplate>
         </ResourceDictionary>
@@ -377,19 +466,57 @@
                                     <TextBlock Text="{x:Bind ViewModel.CheckInFortune, Mode=OneWay}" Opacity="0.7" TextWrapping="Wrap" MaxLines="5" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                             </Border>
-                            <Expander Header="成长与工具" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                                <StackPanel Spacing="12">
-                                    <TextBlock Text="{x:Bind ViewModel.LevelText, Mode=OneWay}" FontWeight="SemiBold" />
-                                    <ProgressBar Maximum="1" Value="{x:Bind ViewModel.LevelProgress, Mode=OneWay}" />
-                                    <TextBlock Text="{x:Bind ViewModel.ProgressText, Mode=OneWay}" TextWrapping="Wrap" />
-                                    <TextBlock Text="{x:Bind ViewModel.CreditsText, Mode=OneWay}" TextWrapping="Wrap" />
-                                    <TextBlock Text="{x:Bind ViewModel.AchievementStatsText, Mode=OneWay}" TextWrapping="Wrap" />
-                                    <TextBlock Text="{x:Bind ViewModel.OverviewMeta, Mode=OneWay}" TextWrapping="Wrap" Opacity="0.6" />
-                                    <TextBlock Text="{x:Bind ViewModel.IpCheckText, Mode=OneWay}" TextWrapping="Wrap" />
-                                    <TextBlock Text="{x:Bind ViewModel.IpGeoText, Mode=OneWay}" TextWrapping="Wrap" />
-                                    <Button Content="刷新 IP" Command="{x:Bind ViewModel.RefreshIpCheckCommand}" />
+                            <Border Style="{StaticResource DashboardCardStyle}">
+                                <StackPanel Spacing="14">
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <FontIcon Glyph="&#xE945;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                            <TextBlock Text="成长与工具" Style="{StaticResource HomeSectionTitleStyle}" />
+                                        </StackPanel>
+                                        <Button x:Name="GrowthToggleButton" Style="{StaticResource DashboardIconButtonStyle}" HorizontalAlignment="Right" Click="GrowthToggle_OnClick" ToolTipService.ToolTip="展开详情" AutomationProperties.Name="展开成长详情">
+                                            <FontIcon x:Name="GrowthToggleIcon" Glyph="&#xE70D;" FontSize="12" />
+                                        </Button>
+                                    </Grid>
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="{x:Bind ViewModel.LevelText, Mode=OneWay}" FontWeight="SemiBold" />
+                                        <ProgressBar Maximum="1" Value="{x:Bind ViewModel.LevelProgress, Mode=OneWay}" Foreground="{ThemeResource DashboardAccentBrush}" Background="{ThemeResource HomeSoftAccentBrush}" MinHeight="4" CornerRadius="2" />
+                                        <TextBlock Text="{x:Bind ViewModel.ProgressText, Mode=OneWay}" FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel x:Name="GrowthDetailsPanel" Spacing="14" Visibility="Collapsed">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="32" Height="32" CornerRadius="16" Background="{ThemeResource HomeSoftAccentBrush}" VerticalAlignment="Top">
+                                                <FontIcon Glyph="&#xE8D4;" FontSize="14" Foreground="{ThemeResource DashboardAccentBrush}" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="{x:Bind ViewModel.CreditsText, Mode=OneWay}" TextWrapping="Wrap" />
+                                                <TextBlock Text="{x:Bind ViewModel.AchievementStatsText, Mode=OneWay}" FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Text="{x:Bind ViewModel.OverviewMeta, Mode=OneWay}" FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="32" Height="32" CornerRadius="16" Background="{ThemeResource HomeSoftAccentBrush}" VerticalAlignment="Top">
+                                                <FontIcon Glyph="&#xE774;" FontSize="14" Foreground="{ThemeResource DashboardAccentBrush}" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="{x:Bind ViewModel.IpCheckText, Mode=OneWay}" TextWrapping="Wrap" />
+                                                <TextBlock Text="{x:Bind ViewModel.IpGeoText, Mode=OneWay}" FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Style="{StaticResource DashboardIconButtonStyle}" VerticalAlignment="Center" Command="{x:Bind ViewModel.RefreshIpCheckCommand}" ToolTipService.ToolTip="刷新 IP" AutomationProperties.Name="刷新 IP">
+                                                <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                                            </Button>
+                                        </Grid>
+                                    </StackPanel>
                                 </StackPanel>
-                            </Expander>
+                            </Border>
                         </StackPanel>
                         <StackPanel x:Name="DiscoverColumn" Grid.Column="2" Spacing="20">
                             <Border Style="{StaticResource DashboardCardStyle}">
@@ -465,125 +592,168 @@
             </PivotItem>
             <!-- 找人 -->
             <PivotItem Header="找人">
-                <ScrollViewer x:Name="PeopleSectionRoot" x:Load="{x:Bind ViewModel.IsPeopleSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="PeopleSectionRoot" x:Load="{x:Bind ViewModel.IsPeopleSectionLoaded, Mode=OneWay}" Padding="0,20,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
-                    <StackPanel HorizontalAlignment="Stretch" Spacing="16">
-                        <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
+                    <StackPanel Style="{StaticResource HomeSectionStackStyle}">
+                        <Border Style="{StaticResource HomeHeroCardStyle}">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Border Width="48" Height="48" Background="{ThemeResource HomeSoftAccentBrush}" CornerRadius="15">
-                                    <FontIcon HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="21" Glyph="&#xE721;" />
+                                <Border Style="{StaticResource HomeHeroIconBorderStyle}">
+                                    <FontIcon Glyph="&#xE721;" Style="{StaticResource HomeHeroIconStyle}" />
                                 </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                                    <TextBlock Style="{StaticResource HomeSectionTitleStyle}" Text="发现新朋友" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                    <TextBlock Style="{StaticResource HomeHeroTitleStyle}" Text="发现新朋友" />
                                     <TextBlock Style="{StaticResource HomeSectionCaptionStyle}" Text="搜索昵称或用户名，快速查看公开资料与建立联系。" />
                                 </StackPanel>
                             </Grid>
                         </Border>
 
-                        <Border Style="{StaticResource HomeSectionCardStyle}">
-                            <Grid ColumnSpacing="12" RowSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox PlaceholderText="搜索用户名 / 昵称" Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                <Button Grid.Column="1" Command="{x:Bind ViewModel.SearchPeopleCommand}" Content="搜索" Style="{StaticResource HomePrimaryButtonStyle}" />
-                                <TextBox Grid.Column="2" PlaceholderText="精确用户名" Text="{x:Bind ViewModel.ProfileLookupName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                <Button Grid.Column="3" Command="{x:Bind ViewModel.LoadPersonProfileCommand}" Content="预览" />
-                                <Button Grid.Column="4" Command="{x:Bind ViewModel.OpenViewedProfilePageCommand}" Content="打开资料页" />
-                            </Grid>
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="14">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Glyph="&#xE721;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                    <TextBlock Text="搜索用户" Style="{StaticResource HomeSectionTitleStyle}" />
+                                </StackPanel>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox PlaceholderText="搜索用户名 / 昵称" Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Button Grid.Column="1" Command="{x:Bind ViewModel.SearchPeopleCommand}" Content="搜索" Style="{StaticResource HomePrimaryButtonStyle}" />
+                                </Grid>
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.SearchResults}" Layout="{StaticResource HomeRowsLayout}">
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:UserSearchResultItem">
+                                            <Button Style="{StaticResource HomeRowButtonStyle}" Click="SearchResult_OnClick" Tag="{x:Bind}" AutomationProperties.Name="{x:Bind Nick}">
+                                                <Grid Padding="10,8" ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid Width="38" Height="38">
+                                                        <Ellipse Fill="{ThemeResource HomeSoftAccentBrush}" />
+                                                        <TextBlock Text="{x:Bind Initials}" Style="{StaticResource HomeAvatarTextStyle}" />
+                                                        <controls:FastWin2DImage Source="{x:Bind AvatarUrl}" CornerRadius="19" DecodeWidth="80" ShowPlaceholder="False" Stretch="UniformToFill" />
+                                                    </Grid>
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Nick}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock FontSize="12" Opacity="0.65" Text="{x:Bind Subtitle}" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="11" Opacity="0.5" />
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                                <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                <TextBlock Text="按用户名精确查看" Style="{StaticResource HomeSubHeadingStyle}" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox PlaceholderText="精确用户名" Text="{x:Bind ViewModel.ProfileLookupName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Button Grid.Column="1" Command="{x:Bind ViewModel.LoadPersonProfileCommand}" Content="预览" />
+                                    <Button Grid.Column="2" Command="{x:Bind ViewModel.OpenViewedProfilePageCommand}" Content="打开资料页" />
+                                </Grid>
+                                <TextBlock Style="{StaticResource HomeEmptyTextStyle}" Text="搜索后点击用户，或输入精确用户名并点击“预览”，即可加载资料、徽章、Board 和公开连接。" Visibility="{x:Bind ViewModel.ProfilePromptVisibility, Mode=OneWay}" />
+                            </StackPanel>
                         </Border>
 
-                        <ListView
-                            MaxHeight="160"
-                            ItemsSource="{x:Bind ViewModel.SearchResults, Mode=OneWay}"
-                            SelectionMode="Single"
-                            IsItemClickEnabled="True"
-                            ItemClick="SearchResult_OnItemClick">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:UserSearchResultItem">
-                                    <StackPanel Orientation="Horizontal" Spacing="10" Padding="4">
-                                        <Grid Width="36" Height="36">
-                                            <Border Background="{ThemeResource AccentFillColorSecondaryBrush}" CornerRadius="18">
-                                                <TextBlock
-                                                    HorizontalAlignment="Center"
-                                                    VerticalAlignment="Center"
-                                                    Text="{x:Bind Initials}" />
-                                            </Border>
-                                        </Grid>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Nick}" />
-                                            <TextBlock Opacity="0.7" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Subtitle}" />
-                                        </StackPanel>
+                        <Border Style="{StaticResource DashboardCardStyle}" Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}">
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource HomeHeroIconBorderStyle}" VerticalAlignment="Top">
+                                        <FontIcon Glyph="&#xE77B;" Style="{StaticResource HomeHeroIconStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource HomeSectionTitleStyle}" Text="{x:Bind ViewModel.ViewedProfileTitle, Mode=OneWay}" TextWrapping="WrapWholeWords" />
+                                        <TextBlock Text="{x:Bind ViewModel.ViewedProfileBody, Mode=OneWay}" TextWrapping="Wrap" />
+                                        <TextBlock FontSize="12" Opacity="0.65" Text="{x:Bind ViewModel.ViewedProfileMeta, Mode=OneWay}" TextWrapping="Wrap" />
                                     </StackPanel>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-
-                        <TextBlock
-                            Margin="4,0"
-                            Opacity="0.62"
-                            Text="搜索后点击用户，或输入精确用户名并点击“预览”，即可加载资料、徽章、Board 和公开连接。"
-                            TextWrapping="WrapWholeWords"
-                            Visibility="{x:Bind ViewModel.ProfilePromptVisibility, Mode=OneWay}" />
-
-                        <Border
-                            Padding="16"
-                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}">
-                            <StackPanel Spacing="8">
-                                <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind ViewModel.ViewedProfileTitle, Mode=OneWay}" />
-                                <TextBlock Text="{x:Bind ViewModel.ViewedProfileBody, Mode=OneWay}" TextWrapping="Wrap" />
-                                <TextBlock Opacity="0.75" Text="{x:Bind ViewModel.ViewedProfileMeta, Mode=OneWay}" TextWrapping="Wrap" />
-                                <TextBlock Opacity="0.85" Text="{x:Bind ViewModel.RelationshipActionHint, Mode=OneWay}" />
+                                </Grid>
+                                <TextBlock FontSize="12" Opacity="0.75" Text="{x:Bind ViewModel.RelationshipActionHint, Mode=OneWay}" Visibility="{x:Bind ViewModel.StatusVisibility(ViewModel.RelationshipActionHint), Mode=OneWay}" TextWrapping="Wrap" />
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button
-                                        Command="{x:Bind ViewModel.OpenViewedProfilePageCommand}"
-                                        Content="资料页" />
-                                    <Button
-                                        Command="{x:Bind ViewModel.StartDirectChatWithViewedCommand}"
-                                        Content="私聊"
-                                        Style="{StaticResource AccentButtonStyle}" />
-                                    <Button Command="{x:Bind ViewModel.SendFriendRequestCommand}" Content="加好友" />
-                                    <Button Command="{x:Bind ViewModel.BlockViewedCommand}" Content="拉黑" />
-                                    <Button Command="{x:Bind ViewModel.UnblockViewedCommand}" Content="取消拉黑" />
-                                    <Button Command="{x:Bind ViewModel.MuteViewedCommand}" Content="静音" />
-                                    <Button Command="{x:Bind ViewModel.UnmuteViewedCommand}" Content="取消静音" />
+                                    <Button Command="{x:Bind ViewModel.StartDirectChatWithViewedCommand}" Style="{StaticResource HomePrimaryButtonStyle}">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE8BD;" FontSize="14" />
+                                            <TextBlock Text="私聊" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Command="{x:Bind ViewModel.SendFriendRequestCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE8FA;" FontSize="14" />
+                                            <TextBlock Text="加好友" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Command="{x:Bind ViewModel.OpenViewedProfilePageCommand}" Content="资料页" />
+                                    <Button Style="{StaticResource DashboardIconButtonStyle}" Width="36" Height="36" CornerRadius="18" ToolTipService.ToolTip="更多操作" AutomationProperties.Name="更多操作">
+                                        <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                        <Button.Flyout>
+                                            <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                                                <MenuFlyoutItem Text="静音" Command="{x:Bind ViewModel.MuteViewedCommand}" />
+                                                <MenuFlyoutItem Text="取消静音" Command="{x:Bind ViewModel.UnmuteViewedCommand}" />
+                                                <MenuFlyoutSeparator />
+                                                <MenuFlyoutItem Text="拉黑" Command="{x:Bind ViewModel.BlockViewedCommand}" />
+                                                <MenuFlyoutItem Text="取消拉黑" Command="{x:Bind ViewModel.UnblockViewedCommand}" />
+                                            </MenuFlyout>
+                                        </Button.Flyout>
+                                    </Button>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="徽章" />
-                        <ListView
-                            MaxHeight="140"
-                            ItemTemplate="{StaticResource SocialRowTemplate}"
-                            ItemsSource="{x:Bind ViewModel.ViewedBadges, Mode=OneWay}"
-                            SelectionMode="None"
-                            Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}" />
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="主页组件 Board" />
-                        <ListView
-                            MaxHeight="140"
-                            ItemTemplate="{StaticResource SocialRowTemplate}"
-                            ItemsSource="{x:Bind ViewModel.ViewedBoard, Mode=OneWay}"
-                            SelectionMode="None"
-                            Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}" />
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="公开连接" />
-                        <ListView
-                            MaxHeight="120"
-                            ItemTemplate="{StaticResource SocialRowTemplate}"
-                            ItemsSource="{x:Bind ViewModel.ViewedConnections, Mode=OneWay}"
-                            SelectionMode="None"
-                            Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}" />
+                        <Border Style="{StaticResource DashboardCardStyle}" Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE7C1;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="徽章" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.ViewedBadges.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无公开徽章" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.ViewedBadges.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.ViewedBadges}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}" Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE8A1;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="主页组件 Board" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.ViewedBoard.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无主页组件" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.ViewedBoard.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.ViewedBoard}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}" Visibility="{x:Bind ViewModel.ProfileDataVisibility, Mode=OneWay}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE71B;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="公开连接" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.ViewedConnections.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无公开连接" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.ViewedConnections.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.ViewedConnections}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                     </Grid>
                 </ScrollViewer>
@@ -591,112 +761,123 @@
 
             <!-- 好友 -->
             <PivotItem Header="好友">
-                <ScrollViewer x:Name="FriendsSectionRoot" x:Load="{x:Bind ViewModel.IsFriendsSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="FriendsSectionRoot" x:Load="{x:Bind ViewModel.IsFriendsSectionLoaded, Mode=OneWay}" Padding="0,20,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
-                    <StackPanel HorizontalAlignment="Stretch" Spacing="16">
-                        <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
+                    <StackPanel Style="{StaticResource HomeSectionStackStyle}">
+                        <Border Style="{StaticResource HomeHeroCardStyle}">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Border Width="48" Height="48" Background="{ThemeResource HomeSoftAccentBrush}" CornerRadius="15">
-                                    <FontIcon HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="21" Glyph="&#xE716;" />
+                                <Border Style="{StaticResource HomeHeroIconBorderStyle}">
+                                    <FontIcon Glyph="&#xE716;" Style="{StaticResource HomeHeroIconStyle}" />
                                 </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                                    <TextBlock Style="{StaticResource HomeSectionTitleStyle}" Text="好友与连接" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                    <TextBlock Style="{StaticResource HomeHeroTitleStyle}" Text="好友与连接" />
                                     <TextBlock Style="{StaticResource HomeSectionCaptionStyle}" Text="管理好友请求、密友关系与日常联系。" />
                                 </StackPanel>
-                                <Border Grid.Column="2" Padding="14,8" VerticalAlignment="Center" Background="{ThemeResource HomeSoftAccentBrush}" CornerRadius="12">
-                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind ViewModel.FriendsSummary, Mode=OneWay}" />
+                                <Border Grid.Column="2" Style="{StaticResource HomeChipStyle}" Visibility="{x:Bind ViewModel.StatusVisibility(ViewModel.FriendsSummary), Mode=OneWay}">
+                                    <TextBlock Text="{x:Bind ViewModel.FriendsSummary, Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" />
                                 </Border>
                             </Grid>
                         </Border>
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="好友请求" />
-                        <ListView
-                            MaxHeight="200"
-                            ItemsSource="{x:Bind ViewModel.FriendRequests, Mode=OneWay}"
-                            SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                            <TextBlock Opacity="0.7" Text="{x:Bind Subtitle}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="AcceptFriendCommand"
-                                                Content="接受" />
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="DeclineFriendCommand"
-                                                Content="拒绝" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
 
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="好友" />
-                        <ListView
-                            MaxHeight="280"
-                            ItemsSource="{x:Bind ViewModel.Friends, Mode=OneWay}"
-                            SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                            <TextBlock Opacity="0.7" Text="{x:Bind Subtitle}" />
-                                            <TextBlock Opacity="0.5" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Meta}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="StartDirectChatWithFriendCommand"
-                                                Content="私聊"
-                                                Style="{StaticResource AccentButtonStyle}" />
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="OpenFriendProfileCommand"
-                                                Content="资料" />
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="SetCloseFriendCommand"
-                                                Content="密友" />
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="RemoveFriendCommand"
-                                                Content="移除" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE8FA;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="好友请求" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.FriendRequests.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂时没有新的好友请求" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.FriendRequests.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.FriendRequests}" Layout="{StaticResource HomeRowsLayout}">
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Grid Padding="10,8" ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Style="{StaticResource HomeAvatarBorderStyle}"><TextBlock Text="{x:Bind Initials}" Style="{StaticResource HomeAvatarTextStyle}" /></Border>
+                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock FontSize="12" Opacity="0.65" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                                                    <Button Style="{StaticResource HomeRowAccentButtonStyle}" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="AcceptFriendCommand" Content="接受" />
+                                                    <Button Style="{StaticResource HomeRowActionButtonStyle}" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="DeclineFriendCommand" Content="拒绝" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
 
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="密友" />
-                        <ListView
-                            MaxHeight="160"
-                            ItemTemplate="{StaticResource SocialRowTemplate}"
-                            ItemsSource="{x:Bind ViewModel.CloseFriends, Mode=OneWay}"
-                            SelectionMode="None" />
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE716;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="好友" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.Friends.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="还没有好友，去“找人”认识新朋友吧" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.Friends.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Friends}" Layout="{StaticResource HomeRowsLayout}">
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Grid Padding="10,8" ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Style="{StaticResource HomeAvatarBorderStyle}"><TextBlock Text="{x:Bind Initials}" Style="{StaticResource HomeAvatarTextStyle}" /></Border>
+                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock FontSize="12" Opacity="0.65" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock FontSize="11" Opacity="0.5" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                                                    <Button Style="{StaticResource HomeRowAccentButtonStyle}" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="StartDirectChatWithFriendCommand" Content="私聊" />
+                                                    <Button Style="{StaticResource HomeRowActionButtonStyle}" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="OpenFriendProfileCommand" Content="资料" />
+                                                    <Button Style="{StaticResource DashboardIconButtonStyle}" VerticalAlignment="Center" ToolTipService.ToolTip="更多" AutomationProperties.HelpText="更多好友操作">
+                                                        <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                                        <Button.Flyout>
+                                                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                                <MenuFlyoutItem Text="设为密友" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="SetCloseFriendCommand" />
+                                                                <MenuFlyoutSeparator />
+                                                                <MenuFlyoutItem Text="移除好友" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="RemoveFriendCommand" />
+                                                            </MenuFlyout>
+                                                        </Button.Flyout>
+                                                    </Button>
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xEB51;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="密友" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.CloseFriends.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="在好友的“更多”菜单中设为密友" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.CloseFriends.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.CloseFriends}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                     </Grid>
                 </ScrollViewer>
@@ -704,167 +885,200 @@
 
             <!-- 领域 -->
             <PivotItem Header="领域">
-                <ScrollViewer x:Name="RealmsSectionRoot" x:Load="{x:Bind ViewModel.IsRealmsSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="RealmsSectionRoot" x:Load="{x:Bind ViewModel.IsRealmsSectionLoaded, Mode=OneWay}" Padding="0,20,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
-                    <StackPanel HorizontalAlignment="Stretch" Spacing="16">
-                        <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
+                    <StackPanel Style="{StaticResource HomeSectionStackStyle}">
+                        <Border Style="{StaticResource HomeHeroCardStyle}">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Border Width="48" Height="48" Background="{ThemeResource HomeSoftAccentBrush}" CornerRadius="15">
-                                    <FontIcon HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="21" Glyph="&#xE909;" />
+                                <Border Style="{StaticResource HomeHeroIconBorderStyle}">
+                                    <FontIcon Glyph="&#xE909;" Style="{StaticResource HomeHeroIconStyle}" />
                                 </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                                    <TextBlock Style="{StaticResource HomeSectionTitleStyle}" Text="你的领域空间" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                    <TextBlock Style="{StaticResource HomeHeroTitleStyle}" Text="你的领域空间" />
                                     <TextBlock Style="{StaticResource HomeSectionCaptionStyle}" Text="创建兴趣空间，邀请成员，并探索公开社区。" />
                                 </StackPanel>
-                                <Border Grid.Column="2" Padding="14,8" VerticalAlignment="Center" Background="{ThemeResource HomeSoftAccentBrush}" CornerRadius="12">
-                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind ViewModel.RealmQuotaText, Mode=OneWay}" />
+                                <Border Grid.Column="2" Style="{StaticResource HomeChipStyle}" Visibility="{x:Bind ViewModel.StatusVisibility(ViewModel.RealmQuotaText), Mode=OneWay}">
+                                    <TextBlock Text="{x:Bind ViewModel.RealmQuotaText, Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" />
                                 </Border>
                             </Grid>
                         </Border>
-                        <Border Style="{StaticResource HomeSectionCardStyle}">
-                            <Grid ColumnSpacing="10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="160" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox PlaceholderText="唯一标识 slug" Text="{x:Bind ViewModel.NewRealmSlug, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                <TextBox Grid.Column="1" PlaceholderText="领域名称" Text="{x:Bind ViewModel.NewRealmName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                <Button Grid.Column="2" Command="{x:Bind ViewModel.CreateRealmCommand}" Content="创建领域" Style="{StaticResource HomePrimaryButtonStyle}" />
-                            </Grid>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="14">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Glyph="&#xE710;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                    <TextBlock Text="创建领域" Style="{StaticResource HomeSectionTitleStyle}" />
+                                </StackPanel>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="2*" />
+                                        <ColumnDefinition Width="3*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox PlaceholderText="唯一标识 slug" Text="{x:Bind ViewModel.NewRealmSlug, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBox Grid.Column="1" PlaceholderText="领域名称" Text="{x:Bind ViewModel.NewRealmName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Button Grid.Column="2" Command="{x:Bind ViewModel.CreateRealmCommand}" Content="创建领域" Style="{StaticResource HomePrimaryButtonStyle}" />
+                                </Grid>
+                            </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="我的领域" />
-                        <ListView
-                            MaxHeight="180"
-                            ItemsSource="{x:Bind ViewModel.MyRealms, Mode=OneWay}"
-                            SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                            <TextBlock Opacity="0.7" Text="{x:Bind Subtitle}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="OpenRealmDetailCommand"
-                                                Content="详情"
-                                                Style="{StaticResource AccentButtonStyle}" />
-                                            <Button Click="SocialAction_OnClick" Tag="{x:Bind}"
-                                                AutomationProperties.Name="SelectRealmCommand" Content="成员与权限" />
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="LeaveRealmCommand"
-                                                Content="退出" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
+                        <Border Style="{StaticResource DashboardCardStyle}" Visibility="{x:Bind AnyVisibility(ViewModel.RealmInvites.Count), Mode=OneWay}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE715;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="待处理邀请" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.RealmInvites.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.RealmInvites}" Layout="{StaticResource HomeRowsLayout}">
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Grid Padding="10,8" ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Style="{StaticResource HomeAvatarBorderStyle}"><TextBlock Text="{x:Bind Initials}" Style="{StaticResource HomeAvatarTextStyle}" /></Border>
+                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock FontSize="12" Opacity="0.65" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                                                    <Button Style="{StaticResource HomeRowAccentButtonStyle}" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="AcceptRealmInviteCommand" Content="接受" />
+                                                    <Button Style="{StaticResource HomeRowActionButtonStyle}" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="DeclineRealmInviteCommand" Content="拒绝" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
 
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="公开领域" />
-                        <ListView
-                            MaxHeight="180"
-                            ItemsSource="{x:Bind ViewModel.PublicRealms, Mode=OneWay}"
-                            SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                            <TextBlock Opacity="0.7" Text="{x:Bind Subtitle}" TextWrapping="Wrap" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="OpenRealmDetailCommand"
-                                                Content="详情"
-                                                Style="{StaticResource AccentButtonStyle}" />
-                                            <Button Click="SocialAction_OnClick" Tag="{x:Bind}"
-                                                AutomationProperties.Name="SelectRealmCommand" Content="成员与权限" />
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="JoinRealmCommand"
-                                                Content="加入" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE909;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="我的领域" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.MyRealms.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="还没有加入任何领域" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.MyRealms.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.MyRealms}" Layout="{StaticResource HomeRowsLayout}">
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Grid Padding="10,8" ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Style="{StaticResource HomeAvatarBorderStyle}" CornerRadius="12"><TextBlock Text="{x:Bind Initials}" Style="{StaticResource HomeAvatarTextStyle}" /></Border>
+                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock FontSize="12" Opacity="0.65" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" TextWrapping="WrapWholeWords" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                                                    <Button Style="{StaticResource HomeRowAccentButtonStyle}" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="OpenRealmDetailCommand" Content="详情" />
+                                                    <Button Style="{StaticResource HomeRowActionButtonStyle}" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="SelectRealmCommand" Content="成员与权限" />
+                                                    <Button Style="{StaticResource DashboardIconButtonStyle}" VerticalAlignment="Center" ToolTipService.ToolTip="更多" AutomationProperties.HelpText="更多领域操作">
+                                                        <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                                        <Button.Flyout>
+                                                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                                <MenuFlyoutItem Text="退出领域" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="LeaveRealmCommand" />
+                                                            </MenuFlyout>
+                                                        </Button.Flyout>
+                                                    </Button>
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
 
-                        <Button Content="加载更多公开领域" Command="{x:Bind ViewModel.LoadMorePublicRealmsCommand}"
-                            IsEnabled="{x:Bind ViewModel.HasMorePublicRealms, Mode=OneWay}" />
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="邀请" />
-                        <ListView
-                            MaxHeight="140"
-                            ItemsSource="{x:Bind ViewModel.RealmInvites, Mode=OneWay}"
-                            SelectionMode="None">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="AcceptRealmInviteCommand"
-                                                Content="接受" />
-                                            <Button
-                                                Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="DeclineRealmInviteCommand"
-                                                Content="拒绝" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
+                        <Border Style="{StaticResource DashboardCardStyle}" Visibility="{x:Bind ViewModel.StatusVisibility(ViewModel.SelectedRealmSlug), Mode=OneWay}">
+                            <StackPanel Spacing="14">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE902;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="成员与权限" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind ViewModel.SelectedRealmSlug, Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox PlaceholderText="邀请用户 GUID" Text="{x:Bind ViewModel.InviteUserId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Button Grid.Column="1" Command="{x:Bind ViewModel.InviteToSelectedRealmCommand}" Content="邀请加入" Style="{StaticResource HomePrimaryButtonStyle}" />
+                                </Grid>
+                                <TextBlock Text="成员" Style="{StaticResource HomeSubHeadingStyle}" />
+                                <TextBlock Text="暂无成员数据" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.SelectedRealmMembers.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.SelectedRealmMembers}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                                <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                <TextBlock Text="角色权限" Style="{StaticResource HomeSubHeadingStyle}" />
+                                <TextBlock Text="暂无权限数据" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.SelectedRealmPermissions.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.SelectedRealmPermissions}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
 
-                        <TextBlock
-                            Style="{StaticResource SubtitleTextBlockStyle}"
-                            Text="{x:Bind ViewModel.SelectedRealmSlug, Mode=OneWay}" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBox
-                                Width="280"
-                                PlaceholderText="邀请用户 GUID"
-                                Text="{x:Bind ViewModel.InviteUserId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                            <Button Command="{x:Bind ViewModel.InviteToSelectedRealmCommand}" Content="邀请加入" />
-                        </StackPanel>
-                        <TextBlock Opacity="0.7" Text="成员" />
-                        <ListView
-                            MaxHeight="160"
-                            ItemTemplate="{StaticResource SocialRowTemplate}"
-                            ItemsSource="{x:Bind ViewModel.SelectedRealmMembers, Mode=OneWay}"
-                            SelectionMode="None" />
-                        <TextBlock Opacity="0.7" Text="角色权限" />
-                        <ListView
-                            MaxHeight="140"
-                            ItemTemplate="{StaticResource SocialRowTemplate}"
-                            ItemsSource="{x:Bind ViewModel.SelectedRealmPermissions, Mode=OneWay}"
-                            SelectionMode="None" />
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE774;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="公开领域" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.PublicRealms.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无公开领域" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.PublicRealms.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.PublicRealms}" Layout="{StaticResource HomeRowsLayout}">
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Grid Padding="10,8" ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Style="{StaticResource HomeAvatarBorderStyle}" CornerRadius="12"><TextBlock Text="{x:Bind Initials}" Style="{StaticResource HomeAvatarTextStyle}" /></Border>
+                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock FontSize="12" Opacity="0.65" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" TextWrapping="WrapWholeWords" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                                                    <Button Style="{StaticResource HomeRowAccentButtonStyle}" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="JoinRealmCommand" Content="加入" />
+                                                    <Button Style="{StaticResource HomeRowActionButtonStyle}" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="OpenRealmDetailCommand" Content="详情" />
+                                                    <Button Style="{StaticResource DashboardIconButtonStyle}" VerticalAlignment="Center" ToolTipService.ToolTip="更多" AutomationProperties.HelpText="更多领域操作">
+                                                        <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                                        <Button.Flyout>
+                                                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                                <MenuFlyoutItem Text="成员与权限" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="SelectRealmCommand" />
+                                                            </MenuFlyout>
+                                                        </Button.Flyout>
+                                                    </Button>
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                                <Button HorizontalAlignment="Center" Style="{StaticResource DashboardTextButtonStyle}" Command="{x:Bind ViewModel.LoadMorePublicRealmsCommand}" Visibility="{x:Bind BoolVisibility(ViewModel.HasMorePublicRealms), Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Text="加载更多公开领域" />
+                                        <FontIcon Glyph="&#xE70D;" FontSize="10" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                     </Grid>
                 </ScrollViewer>
@@ -872,63 +1086,175 @@
 
             <!-- 成长 -->
             <PivotItem Header="成长">
-                <ScrollViewer x:Name="GrowthSectionRoot" x:Load="{x:Bind ViewModel.IsGrowthSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="GrowthSectionRoot" x:Load="{x:Bind ViewModel.IsGrowthSectionLoaded, Mode=OneWay}" Padding="0,20,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
-                    <StackPanel HorizontalAlignment="Stretch" Spacing="16">
-                        <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border Width="48" Height="48" Background="{ThemeResource HomeSoftAccentBrush}" CornerRadius="15">
-                                    <FontIcon HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="21" Glyph="&#xE735;" />
-                                </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                                    <TextBlock Style="{StaticResource HomeSectionTitleStyle}" Text="记录每一步成长" />
-                                    <TextBlock Style="{StaticResource HomeSectionCaptionStyle}" Text="在这里回顾徽章、经验、积分、成就和任务进度。" />
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="徽章墙" />
-                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.Badges, Mode=OneWay}">
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                            <TextBlock Opacity="0.7" Text="{x:Bind Subtitle}" />
-                                            <TextBlock Opacity="0.5" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Meta}" />
-                                        </StackPanel>
-                                        <Button
-                                            Grid.Column="1"
-                                            Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="ActivateBadgeCommand"
-                                            Content="设为展示" />
+                    <StackPanel Style="{StaticResource HomeSectionStackStyle}">
+                        <Border Style="{StaticResource HomeHeroCardStyle}">
+                            <StackPanel Spacing="16">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource HomeHeroIconBorderStyle}">
+                                        <FontIcon Glyph="&#xE735;" Style="{StaticResource HomeHeroIconStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                        <TextBlock Style="{StaticResource HomeHeroTitleStyle}" Text="记录每一步成长" />
+                                        <TextBlock Style="{StaticResource HomeSectionCaptionStyle}" Text="在这里回顾徽章、经验、积分、成就和任务进度。" />
+                                    </StackPanel>
+                                    <Border Grid.Column="2" Style="{StaticResource HomeChipStyle}" Visibility="{x:Bind ViewModel.StatusVisibility(ViewModel.LevelText), Mode=OneWay}">
+                                        <TextBlock Text="{x:Bind ViewModel.LevelText, Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" />
+                                    </Border>
+                                </Grid>
+                                <StackPanel Spacing="6">
+                                    <ProgressBar Maximum="1" Value="{x:Bind ViewModel.LevelProgress, Mode=OneWay}" Foreground="{ThemeResource DashboardAccentBrush}" Background="{ThemeResource HomeSoftAccentBrush}" MinHeight="6" CornerRadius="3" />
+                                    <Grid>
+                                        <TextBlock Text="{x:Bind ViewModel.ProgressText, Mode=OneWay}" FontSize="12" Opacity="0.65" />
+                                        <TextBlock HorizontalAlignment="Right" Text="{x:Bind ViewModel.CreditsText, Mode=OneWay}" FontSize="12" Opacity="0.65" />
                                     </Grid>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
 
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Board" />
-                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.BoardItems, Mode=OneWay}" />
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="经验流水" />
-                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.LevelingRecords, Mode=OneWay}" />
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="积分流水" />
-                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.CreditRecords, Mode=OneWay}" />
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="成就" />
-                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.Achievements, Mode=OneWay}" />
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="任务" />
-                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.Quests, Mode=OneWay}" />
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="奖励发放" />
-                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.Grants, Mode=OneWay}" />
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="动作日志" />
-                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.ActionLogs, Mode=OneWay}" />
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE7C1;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="徽章墙" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.Badges.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="还没有获得徽章" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.Badges.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Badges}">
+                                    <ItemsRepeater.Layout>
+                                        <UniformGridLayout MinItemWidth="300" MinColumnSpacing="10" MinRowSpacing="10" ItemsStretch="Fill" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Border Padding="12" CornerRadius="16" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Style="{StaticResource HomeAvatarBorderStyle}">
+                                                        <FontIcon Glyph="&#xE7C1;" FontSize="16" Foreground="{ThemeResource DashboardAccentBrush}" />
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock FontSize="12" Opacity="0.65" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" TextWrapping="WrapWholeWords" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock FontSize="11" Opacity="0.5" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <Button Grid.Column="2" Style="{StaticResource HomeRowActionButtonStyle}" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="ActivateBadgeCommand" Content="设为展示" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE734;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="成就" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind ViewModel.AchievementStatsText, Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无成就记录" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.Achievements.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Achievements}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE73A;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="任务" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.Quests.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无任务" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.Quests.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Quests}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE8A1;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="主页组件 Board" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.BoardItems.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无主页组件" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.BoardItems.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.BoardItems}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE81C;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="经验流水" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.LevelingRecords.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无经验记录" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.LevelingRecords.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.LevelingRecords}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE8C7;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="积分流水" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.CreditRecords.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无积分记录" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.CreditRecords.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.CreditRecords}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE88C;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="奖励发放" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.Grants.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无奖励" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.Grants.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Grants}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE81C;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="动作日志" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.ActionLogs.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无动作日志" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.ActionLogs.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.ActionLogs}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                     </Grid>
                 </ScrollViewer>
@@ -936,64 +1262,110 @@
 
             <!-- 日历 -->
             <PivotItem Header="日历">
-                <ScrollViewer x:Name="CalendarSectionRoot" x:Load="{x:Bind ViewModel.IsCalendarSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="CalendarSectionRoot" x:Load="{x:Bind ViewModel.IsCalendarSectionLoaded, Mode=OneWay}" Padding="0,20,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
-                    <StackPanel HorizontalAlignment="Stretch" Spacing="16">
-                        <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
+                    <StackPanel Style="{StaticResource HomeSectionStackStyle}">
+                        <Border Style="{StaticResource HomeHeroCardStyle}">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Border Width="48" Height="48" Background="{ThemeResource HomeSoftAccentBrush}" CornerRadius="15">
-                                    <FontIcon HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="21" Glyph="&#xE787;" />
+                                <Border Style="{StaticResource HomeHeroIconBorderStyle}">
+                                    <FontIcon Glyph="&#xE787;" Style="{StaticResource HomeHeroIconStyle}" />
                                 </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                                    <TextBlock Style="{StaticResource HomeSectionTitleStyle}" Text="今天，由你安排" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                    <TextBlock Style="{StaticResource HomeHeroTitleStyle}" Text="今天，由你安排" />
                                     <TextBlock Style="{StaticResource HomeSectionCaptionStyle}" Text="集中管理日程、倒计时与值得纪念的日子。" />
                                 </StackPanel>
-                                <TextBlock Grid.Column="2" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold" Text="{x:Bind ViewModel.CalendarDayText, Mode=OneWay}" />
+                                <Border Grid.Column="2" Style="{StaticResource HomeChipStyle}" Visibility="{x:Bind ViewModel.StatusVisibility(ViewModel.CalendarDayText), Mode=OneWay}">
+                                    <TextBlock Text="{x:Bind ViewModel.CalendarDayText, Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" />
+                                </Border>
                             </Grid>
                         </Border>
-                        <Border Style="{StaticResource HomeSectionCardStyle}">
-                            <Grid ColumnSpacing="10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox PlaceholderText="添加一条新日程…" Text="{x:Bind ViewModel.NewEventTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                <Button Grid.Column="1" Command="{x:Bind ViewModel.CreateEventCommand}" Content="添加日程" Style="{StaticResource HomePrimaryButtonStyle}" />
-                            </Grid>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="14">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Glyph="&#xE710;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                    <TextBlock Text="新建日程" Style="{StaticResource HomeSectionTitleStyle}" />
+                                </StackPanel>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox PlaceholderText="添加一条新日程…" Text="{x:Bind ViewModel.NewEventTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Button Grid.Column="1" Command="{x:Bind ViewModel.CreateEventCommand}" Content="添加日程" Style="{StaticResource HomePrimaryButtonStyle}" />
+                                </Grid>
+                            </StackPanel>
                         </Border>
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="日程" />
-                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.CalendarEvents, Mode=OneWay}">
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SocialListItemViewModel">
-                                    <Grid Padding="4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" />
-                                            <TextBlock Opacity="0.7" Text="{x:Bind Subtitle}" />
-                                            <TextBlock Opacity="0.5" Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind Meta}" />
-                                        </StackPanel>
-                                        <Button
-                                            Grid.Column="1"
-                                            Click="SocialAction_OnClick"
-                                                Tag="{x:Bind}"
-                                                AutomationProperties.Name="DeleteEventCommand"
-                                            Content="删除" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="倒计时" />
-                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.CountdownItems, Mode=OneWay}" />
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="纪念日" />
-                        <ItemsRepeater ItemTemplate="{StaticResource SocialRowTemplate}" ItemsSource="{x:Bind ViewModel.NotableDays, Mode=OneWay}" />
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE787;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="日程" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.CalendarEvents.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无日程，在上方添加一条吧" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.CalendarEvents.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.CalendarEvents}" Layout="{StaticResource HomeRowsLayout}">
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Grid Padding="10,8" ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Style="{StaticResource HomeAvatarBorderStyle}" CornerRadius="12">
+                                                    <FontIcon Glyph="&#xE823;" FontSize="16" Foreground="{ThemeResource DashboardAccentBrush}" />
+                                                </Border>
+                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextWrapping="WrapWholeWords" />
+                                                    <TextBlock FontSize="12" Opacity="0.65" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" TextWrapping="WrapWholeWords" />
+                                                    <TextBlock FontSize="11" Opacity="0.5" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" />
+                                                </StackPanel>
+                                                <Button Grid.Column="2" Style="{StaticResource DashboardIconButtonStyle}" VerticalAlignment="Center" Click="SocialAction_OnClick" Tag="{x:Bind}" AutomationProperties.Name="DeleteEventCommand" ToolTipService.ToolTip="删除日程">
+                                                    <FontIcon Glyph="&#xE74D;" FontSize="14" />
+                                                </Button>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE916;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="倒计时" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.CountdownItems.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无倒计时" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.CountdownItems.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.CountdownItems}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE734;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="纪念日" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.NotableDays.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="暂无纪念日" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.NotableDays.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.NotableDays}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                     </Grid>
                 </ScrollViewer>
@@ -1001,57 +1373,105 @@
 
             <!-- 工单 -->
             <PivotItem Header="工单">
-                <ScrollViewer x:Name="TicketsSectionRoot" x:Load="{x:Bind ViewModel.IsTicketsSectionLoaded, Mode=OneWay}" Padding="0,12,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="TicketsSectionRoot" x:Load="{x:Bind ViewModel.IsTicketsSectionLoaded, Mode=OneWay}" Padding="0,20,0,24" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid HorizontalAlignment="Stretch">
-                    <StackPanel HorizontalAlignment="Stretch" Spacing="16">
-                        <Border Padding="22" Background="{ThemeResource HomeHeroBrush}" CornerRadius="20">
+                    <StackPanel Style="{StaticResource HomeSectionStackStyle}">
+                        <Border Style="{StaticResource HomeHeroCardStyle}">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <Border Width="48" Height="48" Background="{ThemeResource HomeSoftAccentBrush}" CornerRadius="15">
-                                    <FontIcon HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="21" Glyph="&#xE90F;" />
+                                <Border Style="{StaticResource HomeHeroIconBorderStyle}">
+                                    <FontIcon Glyph="&#xE90F;" Style="{StaticResource HomeHeroIconStyle}" />
                                 </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                                    <TextBlock Style="{StaticResource HomeSectionTitleStyle}" Text="需要帮助？" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                    <TextBlock Style="{StaticResource HomeHeroTitleStyle}" Text="需要帮助？" />
                                     <TextBlock Style="{StaticResource HomeSectionCaptionStyle}" Text="清晰描述你的问题，我们会通过工单持续跟进。" />
                                 </StackPanel>
-                                <Border Grid.Column="2" Padding="14,8" VerticalAlignment="Center" Background="{ThemeResource HomeSoftAccentBrush}" CornerRadius="12">
-                                    <TextBlock FontWeight="SemiBold" Text="{x:Bind ViewModel.TicketCountText, Mode=OneWay}" />
+                                <Border Grid.Column="2" Style="{StaticResource HomeChipStyle}" Visibility="{x:Bind ViewModel.StatusVisibility(ViewModel.TicketCountText), Mode=OneWay}">
+                                    <TextBlock Text="{x:Bind ViewModel.TicketCountText, Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" />
                                 </Border>
                             </Grid>
                         </Border>
-                        <Border Style="{StaticResource HomeSectionCardStyle}">
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
                             <StackPanel Spacing="12">
-                                <TextBlock Style="{StaticResource HomeSectionTitleStyle}" Text="创建新工单" />
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Glyph="&#xE70F;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                    <TextBlock Text="创建新工单" Style="{StaticResource HomeSectionTitleStyle}" />
+                                </StackPanel>
                                 <TextBox PlaceholderText="一句话概括问题" Text="{x:Bind ViewModel.NewTicketTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                 <TextBox MinHeight="110" AcceptsReturn="True" PlaceholderText="补充问题详情、复现步骤或期待的结果…" Text="{x:Bind ViewModel.NewTicketContent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" />
-                                <Button HorizontalAlignment="Right" Command="{x:Bind ViewModel.CreateTicketCommand}" Content="提交工单" Style="{StaticResource HomePrimaryButtonStyle}" />
+                                <Button HorizontalAlignment="Right" Command="{x:Bind ViewModel.CreateTicketCommand}" Style="{StaticResource HomePrimaryButtonStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon Glyph="&#xE724;" FontSize="14" />
+                                        <TextBlock Text="提交工单" />
+                                    </StackPanel>
+                                </Button>
                             </StackPanel>
                         </Border>
-                        <ListView
-                            MaxHeight="360"
-                            ItemTemplate="{StaticResource SocialRowTemplate}"
-                            ItemsSource="{x:Bind ViewModel.Tickets, Mode=OneWay}"
-                            SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Ticket_OnItemClick" />
-                        <Button Content="加载更多工单" Command="{x:Bind ViewModel.LoadMoreTicketsCommand}"
-                            IsEnabled="{x:Bind ViewModel.HasMoreTickets, Mode=OneWay}" />
-                        <Border Style="{StaticResource HomeSectionCardStyle}"
-                            Visibility="{x:Bind ViewModel.StatusVisibility(ViewModel.TicketDetailTitle), Mode=OneWay}">
-                            <StackPanel Spacing="10">
-                                <TextBlock Style="{StaticResource HomeSectionTitleStyle}"
-                                    Text="{x:Bind ViewModel.TicketDetailTitle, Mode=OneWay}" TextWrapping="Wrap" />
-                                <ItemsRepeater
-                                    ItemTemplate="{StaticResource SocialRowTemplate}"
-                                    ItemsSource="{x:Bind ViewModel.TicketMessages}" />
-                                <TextBox PlaceholderText="回复工单" AcceptsReturn="True" TextWrapping="Wrap"
-                                    IsEnabled="{x:Bind ViewModel.CanReplyToTicket, Mode=OneWay}"
-                                    Text="{x:Bind ViewModel.TicketReplyText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                <Button Content="发送回复" HorizontalAlignment="Right"
-                                    Command="{x:Bind ViewModel.ReplyToTicketCommand}"
-                                    IsEnabled="{x:Bind ViewModel.CanReplyToTicket, Mode=OneWay}" />
+
+                        <Border Style="{StaticResource DashboardCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE8FD;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                        <TextBlock Text="我的工单" Style="{StaticResource HomeSectionTitleStyle}" />
+                                    </StackPanel>
+                                    <Border HorizontalAlignment="Right" Style="{StaticResource HomeChipStyle}"><TextBlock Text="{x:Bind CountText(ViewModel.Tickets.Count), Mode=OneWay}" Style="{StaticResource HomeChipTextStyle}" /></Border>
+                                </Grid>
+                                <TextBlock Text="还没有提交过工单" Style="{StaticResource HomeEmptyTextStyle}" Visibility="{x:Bind EmptyVisibility(ViewModel.Tickets.Count, ViewModel.IsBusy), Mode=OneWay}" />
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Tickets}" Layout="{StaticResource HomeRowsLayout}">
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SocialListItemViewModel">
+                                            <Button Style="{StaticResource HomeRowButtonStyle}" Click="Ticket_OnClick" Tag="{x:Bind}" AutomationProperties.Name="{x:Bind Title}">
+                                                <Grid Padding="10,8" ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Style="{StaticResource HomeAvatarBorderStyle}" CornerRadius="12">
+                                                        <FontIcon Glyph="&#xE8F2;" FontSize="16" Foreground="{ThemeResource DashboardAccentBrush}" />
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock FontSize="12" Opacity="0.65" Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="2" VerticalAlignment="Center" FontSize="11" Opacity="0.55" Text="{x:Bind Meta}" Visibility="{x:Bind MetaVisibility}" />
+                                                    <FontIcon Grid.Column="3" Glyph="&#xE76C;" FontSize="11" Opacity="0.5" />
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                                <Button HorizontalAlignment="Center" Style="{StaticResource DashboardTextButtonStyle}" Command="{x:Bind ViewModel.LoadMoreTicketsCommand}" Visibility="{x:Bind BoolVisibility(ViewModel.HasMoreTickets), Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Text="加载更多工单" />
+                                        <FontIcon Glyph="&#xE70D;" FontSize="10" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource DashboardCardStyle}" Visibility="{x:Bind ViewModel.StatusVisibility(ViewModel.TicketDetailTitle), Mode=OneWay}">
+                            <StackPanel Spacing="12">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Glyph="&#xE8BD;" Style="{StaticResource DashboardHeadingIconStyle}" />
+                                    <TextBlock Style="{StaticResource HomeSectionTitleStyle}" Text="{x:Bind ViewModel.TicketDetailTitle, Mode=OneWay}" TextWrapping="WrapWholeWords" />
+                                </StackPanel>
+                                <ItemsRepeater ItemsSource="{x:Bind ViewModel.TicketMessages}" ItemTemplate="{StaticResource SocialRowTemplate}" Layout="{StaticResource HomeRowsLayout}" />
+                                <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                <TextBox MinHeight="72" PlaceholderText="回复工单…" AcceptsReturn="True" TextWrapping="Wrap" IsEnabled="{x:Bind ViewModel.CanReplyToTicket, Mode=OneWay}" Text="{x:Bind ViewModel.TicketReplyText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button HorizontalAlignment="Right" Style="{StaticResource HomePrimaryButtonStyle}" Command="{x:Bind ViewModel.ReplyToTicketCommand}" IsEnabled="{x:Bind ViewModel.CanReplyToTicket, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon Glyph="&#xE724;" FontSize="14" />
+                                        <TextBlock Text="发送回复" />
+                                    </StackPanel>
+                                </Button>
                             </StackPanel>
                         </Border>
                     </StackPanel>
