@@ -82,6 +82,18 @@
     <Compile Include="..\SolarWin\Helpers\OfflineCache.cs" Link="Helpers\OfflineCache.cs" />
     <Compile Include="..\SolarWin\Helpers\LeasedLruCache.cs" Link="Helpers\LeasedLruCache.cs" />
     <Compile Include="..\SolarWin\Helpers\AppPaths.cs" Link="Helpers\AppPaths.cs" />
+    <Compile Include="..\SolarWin\Helpers\IntroModels.cs" Link="Helpers\IntroModels.cs" />
+    <Compile Include="..\SolarWin\Helpers\IntroContent.cs" Link="Helpers\IntroContent.cs" />
+    <Compile Include="..\SolarWin\Helpers\IntroGate.cs" Link="Helpers\IntroGate.cs" />
+    <Compile Include="..\SolarWin\Helpers\AiLocalChatContext.cs" Link="Helpers\AiLocalChatContext.cs" />
+    <Compile Include="..\SolarWin\Helpers\AiLocalChatPolicy.cs" Link="Helpers\AiLocalChatPolicy.cs" />
+    <Compile Include="..\SolarWin\Helpers\AiToolSchemas.cs" Link="Helpers\AiToolSchemas.cs" />
+    <Compile Include="..\SolarWin\Helpers\AiToolCalls.cs" Link="Helpers\AiToolCalls.cs" />
+    <Compile Include="..\SolarWin\Services\IAiChatService.cs" Link="Services\IAiChatService.cs" />
+    <Compile Include="..\SolarWin\Services\IAiToolExecutor.cs" Link="Services\IAiToolExecutor.cs" />
+    <Compile Include="..\SolarWin\Services\AiToolOrchestrator.cs" Link="Services\AiToolOrchestrator.cs" />
+    <Compile Include="..\SolarWin\Services\AiChatService.cs" Link="Services\AiChatService.cs" />
+    <Compile Include="..\SolarWin\Services\AiLocalChatTools.cs" Link="Services\AiLocalChatTools.cs" />
     <Compile Include="..\SolarWin\Helpers\DeviceInfoHelper.cs" Link="Helpers\DeviceInfoHelper.cs" />
     <Compile Include="..\SolarWin\Helpers\AsyncConcurrencyHelper.cs" Link="Helpers\AsyncConcurrencyHelper.cs" />
     <Compile Include="..\SolarWin\Services\LuckinJson.cs" Link="Services\LuckinJson.cs" />
@@ -154,6 +166,12 @@
     <Compile Include="..\SolarWin\Data\Migrations\20261207000100_OptimizeChatMessageMaintenance.cs" Link="Data\Migrations\20261207000100_OptimizeChatMessageMaintenance.cs" />
     <Compile Include="..\SolarWin\Repositories\IChatSearchRepository.cs" Link="Repositories\IChatSearchRepository.cs" />
     <Compile Include="..\SolarWin\Repositories\ChatSearchRepository.cs" Link="Repositories\ChatSearchRepository.cs" />
+    <Compile Include="..\SolarWin\Helpers\ChatNotificationKeywords.cs" Link="Helpers\ChatNotificationKeywords.cs" />
+    <Compile Include="..\SolarWin\Helpers\ChatQuietHours.cs" Link="Helpers\ChatQuietHours.cs" />
+    <Compile Include="..\SolarWin\Helpers\ChatNotificationPolicy.cs" Link="Helpers\ChatNotificationPolicy.cs" />
+    <Compile Include="..\SolarWin\Helpers\ChatRoomNotifyLevelResolver.cs" Link="Helpers\ChatRoomNotifyLevelResolver.cs" />
+    <Compile Include="..\SolarWin\Services\IChatRoomNotifyLevelStore.cs" Link="Services\IChatRoomNotifyLevelStore.cs" />
+    <Compile Include="..\SolarWin\Services\ChatRoomNotifyLevelStore.cs" Link="Services\ChatRoomNotifyLevelStore.cs" />
   </ItemGroup>
 
   <ItemGroup Condition="Exists('..\SolarWin.Mls.Native\target\win-x64\SolarWin.Mls.Native.dll')">

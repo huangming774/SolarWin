@@ -113,8 +113,19 @@ public static class ServiceCollectionExtensions
         }));
 
         services.AddSingleton<IGitHubUpdateService, GitHubUpdateService>();
+        services.AddSingleton<IIntroService, IntroService>();
 
         services.AddSingleton<IAiChatService, AiChatService>();
+        // Read-only local chat tools + the tool-calling loop. The executor re-checks the privacy
+        // switch itself, so a closed switch can never reach the local database.
+        services.AddSingleton<IAiToolExecutor>(provider => new AiLocalChatTools(
+            provider.GetRequiredService<IRoomLocalStore>(),
+            provider.GetRequiredService<IChatLocalStore>(),
+            provider.GetRequiredService<IChatSearchService>(),
+            () => AppSettings.AiAllowLocalChatAccess
+                  && provider.GetRequiredService<IAuthService>().IsAuthenticated,
+            () => provider.GetRequiredService<IAuthService>().CurrentAccount?.Id));
+        services.AddSingleton<AiToolOrchestrator>();
         services.AddSingleton<ISolarApiClient, SolarApiClient>();
         services.AddSingleton<IAuthService, AuthService>();
         services.AddSingleton<ICaptchaService, CaptchaService>();
@@ -140,6 +151,7 @@ public static class ServiceCollectionExtensions
             return socket;
         });
         services.AddSingleton<IChatMessageNotifier, ChatMessageNotifier>();
+        services.AddSingleton<IChatRoomNotifyLevelStore, ChatRoomNotifyLevelStore>();
         // Messager API response cache (rooms / messages / members) — process-wide
         services.AddSingleton<IChatDataCache, ChatDataCache>();
         services.AddSingleton(provider => new MediaSession(

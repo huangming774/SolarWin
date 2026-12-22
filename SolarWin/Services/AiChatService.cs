@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -44,6 +45,7 @@ public sealed class AiChatService : IAiChatService
         var endpoints = BuildEndpointCandidates(request.ApiUrl);
 
         Exception? lastError = null;
+        var toolsUnsupported = false;
         foreach (var endpoint in endpoints)
         {
             // Prefer stream; if 400/unsupported, try non-stream on same endpoint
@@ -52,6 +54,14 @@ public sealed class AiChatService : IAiChatService
             if (streamResult.Ok || IsCancel(streamResult))
             {
                 return streamResult;
+            }
+
+            if (streamResult.ToolsUnsupported)
+            {
+                // This endpoint rejects the tools field; another candidate may still accept it.
+                toolsUnsupported = true;
+                lastError = new InvalidOperationException(streamResult.Error ?? "接口不支持 tools");
+                continue;
             }
 
             // Non-stream fallback for this endpoint
@@ -69,17 +79,24 @@ public sealed class AiChatService : IAiChatService
                     await onDelta(new AiChatDelta { Reasoning = plain.ReasoningContent }).ConfigureAwait(false);
                 }
 
-                return AiChatResult.Success(
-                    plain.Content ?? string.Empty,
-                    plain.ReasoningContent,
-                    streamed: false);
+                return Preserve(plain, streamed: false);
+            }
+
+            if (plain.ToolsUnsupported)
+            {
+                toolsUnsupported = true;
             }
 
             lastError = new InvalidOperationException(plain.Error ?? streamResult.Error ?? "未知错误");
             // try next endpoint candidate
         }
 
-        return AiChatResult.Fail(lastError?.Message ?? "所有兼容端点均失败");
+        return new AiChatResult
+        {
+            Ok = false,
+            Error = lastError?.Message ?? "所有兼容端点均失败",
+            ToolsUnsupported = toolsUnsupported,
+        };
     }
 
     public async Task<AiChatResult> CompleteAsync(
@@ -95,6 +112,7 @@ public sealed class AiChatService : IAiChatService
         var messages = PrepareMessages(request);
         var endpoints = BuildEndpointCandidates(request.ApiUrl);
         string? lastErr = null;
+        var toolsUnsupported = false;
         foreach (var endpoint in endpoints)
         {
             var result = await TryCompleteOnceAsync(
@@ -104,10 +122,20 @@ public sealed class AiChatService : IAiChatService
                 return result;
             }
 
+            if (result.ToolsUnsupported)
+            {
+                toolsUnsupported = true;
+            }
+
             lastErr = result.Error;
         }
 
-        return AiChatResult.Fail(lastErr ?? "请求失败");
+        return new AiChatResult
+        {
+            Ok = false,
+            Error = lastErr ?? "请求失败",
+            ToolsUnsupported = toolsUnsupported,
+        };
     }
 
     private async Task<AiChatResult> TryStreamOnceAsync(
@@ -146,8 +174,7 @@ public sealed class AiChatService : IAiChatService
             if (!response.IsSuccessStatusCode)
             {
                 var errBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                return AiChatResult.Fail(
-                    TryParseError(errBody) ?? $"{(int)response.StatusCode} {response.ReasonPhrase}");
+                return FailForResponse(response.StatusCode, response.ReasonPhrase, errBody);
             }
 
             var mediaType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
@@ -170,14 +197,12 @@ public sealed class AiChatService : IAiChatService
                     }
                 }
 
-                return AiChatResult.Success(
-                    parsed.Content ?? string.Empty,
-                    parsed.ReasoningContent,
-                    streamed: false);
+                return Preserve(parsed, streamed: false);
             }
 
             var receivedContent = false;
             var receivedReasoning = false;
+            var toolCalls = new AiToolCallAccumulator();
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken)
                 .ConfigureAwait(false);
@@ -218,7 +243,7 @@ public sealed class AiChatService : IAiChatService
                     break;
                 }
 
-                if (!TryParseStreamChunk(payload, out var contentDelta, out var reasoningDelta))
+                if (!TryParseStreamChunk(payload, toolCalls, out var contentDelta, out var reasoningDelta))
                 {
                     continue;
                 }
@@ -236,12 +261,19 @@ public sealed class AiChatService : IAiChatService
                 }
             }
 
-            if (!receivedContent && !receivedReasoning)
+            var completedCalls = toolCalls.Complete();
+            if (!receivedContent && !receivedReasoning && completedCalls.Count == 0)
             {
                 return AiChatResult.Fail("流式响应为空或无法解析（可检查 API 是否支持 stream）");
             }
 
-            return AiChatResult.Success(string.Empty, streamed: true);
+            return new AiChatResult
+            {
+                Ok = true,
+                Content = string.Empty,
+                UsedStreaming = true,
+                ToolCalls = completedCalls,
+            };
         }
     }
 
@@ -276,8 +308,7 @@ public sealed class AiChatService : IAiChatService
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            return AiChatResult.Fail(
-                TryParseError(body) ?? $"{(int)response.StatusCode} {response.ReasonPhrase}");
+            return FailForResponse(response.StatusCode, response.ReasonPhrase, body);
         }
 
         return ParseCompletionJson(body);
@@ -322,13 +353,24 @@ public sealed class AiChatService : IAiChatService
         var payload = new Dictionary<string, object?>
         {
             ["model"] = request.Model.Trim(),
-            ["messages"] = messages.Select(m => new Dictionary<string, object?>
-            {
-                ["role"] = m.Role,
-                ["content"] = m.Content,
-            }).ToList(),
+            ["messages"] = messages.Select(BuildMessagePayload).ToList(),
             ["stream"] = stream,
         };
+
+        if (request.Tools is { Count: > 0 } tools)
+        {
+            payload["tools"] = tools.Select(tool => new Dictionary<string, object?>
+            {
+                ["type"] = "function",
+                ["function"] = new Dictionary<string, object?>
+                {
+                    ["name"] = tool.Name,
+                    ["description"] = tool.Description,
+                    // Parameters must travel as a JSON object, not as a string.
+                    ["parameters"] = JsonSerializer.Deserialize<JsonElement>(tool.ParametersJsonSchema),
+                },
+            }).ToList();
+        }
 
         if (stream)
         {
@@ -359,6 +401,36 @@ public sealed class AiChatService : IAiChatService
         return payload;
     }
 
+    private static Dictionary<string, object?> BuildMessagePayload(AiChatTurn turn)
+    {
+        var message = new Dictionary<string, object?>
+        {
+            ["role"] = turn.Role,
+            ["content"] = turn.Content,
+        };
+
+        if (turn.ToolCalls is { Count: > 0 } calls)
+        {
+            message["tool_calls"] = calls.Select(call => new Dictionary<string, object?>
+            {
+                ["id"] = call.Id,
+                ["type"] = "function",
+                ["function"] = new Dictionary<string, object?>
+                {
+                    ["name"] = call.Name,
+                    ["arguments"] = call.ArgumentsJson,
+                },
+            }).ToList();
+        }
+
+        if (!string.IsNullOrEmpty(turn.ToolCallId))
+        {
+            message["tool_call_id"] = turn.ToolCallId;
+        }
+
+        return message;
+    }
+
     private static IReadOnlyList<AiChatTurn> PrepareMessages(AiChatRequest request)
     {
         var list = request.Messages.ToList();
@@ -380,6 +452,13 @@ public sealed class AiChatService : IAiChatService
         while (total > maxChars && list.Count > 2)
         {
             total -= list[0].Content?.Length ?? 0;
+            list.RemoveAt(0);
+        }
+
+        // A tool result without the assistant turn that requested it is rejected by the API,
+        // and head-trimming can cut that request while keeping its reply.
+        while (list.Count > 1 && list[0].Role == "tool")
+        {
             list.RemoveAt(0);
         }
 
@@ -457,7 +536,11 @@ public sealed class AiChatService : IAiChatService
         return list;
     }
 
-    private static bool TryParseStreamChunk(string payload, out string? content, out string? reasoning)
+    private static bool TryParseStreamChunk(
+        string payload,
+        AiToolCallAccumulator toolCalls,
+        out string? content,
+        out string? reasoning)
     {
         content = null;
         reasoning = null;
@@ -474,6 +557,7 @@ public sealed class AiChatService : IAiChatService
                 var c0 = choices[0];
                 if (c0.TryGetProperty("delta", out var delta) && delta.ValueKind == JsonValueKind.Object)
                 {
+                    CollectToolCallFragments(delta, toolCalls);
                     content = ExtractText(delta, "content")
                               ?? ExtractText(delta, "text");
                     reasoning = ExtractText(delta, "reasoning_content")
@@ -485,6 +569,7 @@ public sealed class AiChatService : IAiChatService
                 // Non-delta chunk message (some proxies)
                 if (c0.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.Object)
                 {
+                    CollectToolCallFragments(msg, toolCalls);
                     content = ExtractText(msg, "content");
                     reasoning = ExtractText(msg, "reasoning_content") ?? ExtractText(msg, "reasoning");
                     return content is not null || reasoning is not null;
@@ -548,6 +633,23 @@ public sealed class AiChatService : IAiChatService
                     var reasoning = ExtractText(message, "reasoning_content")
                                     ?? ExtractText(message, "reasoning")
                                     ?? ExtractNestedReasoning(message);
+                    IReadOnlyList<AiToolCall> toolCalls = [];
+                    if (message.TryGetProperty("tool_calls", out var callsElement))
+                    {
+                        toolCalls = AiToolCallParser.ParseToolCalls(callsElement);
+                    }
+
+                    if (toolCalls.Count > 0)
+                    {
+                        return new AiChatResult
+                        {
+                            Ok = true,
+                            Content = content ?? string.Empty,
+                            ReasoningContent = reasoning,
+                            ToolCalls = toolCalls,
+                        };
+                    }
+
                     if (!string.IsNullOrWhiteSpace(content) || !string.IsNullOrWhiteSpace(reasoning))
                     {
                         return AiChatResult.Success(
@@ -753,6 +855,64 @@ public sealed class AiChatService : IAiChatService
         var trimmed = body.Trim();
         return trimmed.Length > 400 ? trimmed[..400] + "…" : trimmed;
     }
+
+    private static void CollectToolCallFragments(JsonElement source, AiToolCallAccumulator accumulator)
+    {
+        if (!source.TryGetProperty("tool_calls", out var calls) || calls.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (var item in calls.EnumerateArray())
+        {
+            if (AiToolCallParser.ParseStreamFragment(item) is { } fragment)
+            {
+                accumulator.Add(fragment);
+            }
+        }
+    }
+
+    private static AiChatResult FailForResponse(HttpStatusCode status, string? reasonPhrase, string body) => new()
+    {
+        Ok = false,
+        Error = TryParseError(body) ?? $"{(int)status} {reasonPhrase}",
+        ToolsUnsupported = LooksLikeToolsUnsupported(status, body),
+    };
+
+    /// <summary>Heuristic for "this endpoint refuses the tools field", so the caller can retry without tools.</summary>
+    private static bool LooksLikeToolsUnsupported(HttpStatusCode status, string body)
+    {
+        if (status is not (HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity))
+        {
+            return false;
+        }
+
+        var text = (TryParseError(body) ?? body).ToLowerInvariant();
+        if (!text.Contains("tool", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return text.Contains("not support", StringComparison.Ordinal)
+               || text.Contains("unsupported", StringComparison.Ordinal)
+               || text.Contains("unrecognized", StringComparison.Ordinal)
+               || text.Contains("unknown", StringComparison.Ordinal)
+               || text.Contains("unexpected", StringComparison.Ordinal)
+               || text.Contains("invalid", StringComparison.Ordinal)
+               || text.Contains("not allowed", StringComparison.Ordinal)
+               || text.Contains("not implemented", StringComparison.Ordinal);
+    }
+
+    private static AiChatResult Preserve(AiChatResult result, bool streamed) => new()
+    {
+        Ok = result.Ok,
+        Content = result.Content,
+        ReasoningContent = result.ReasoningContent,
+        Error = result.Error,
+        UsedStreaming = streamed,
+        ToolCalls = result.ToolCalls,
+        ToolsUnsupported = result.ToolsUnsupported,
+    };
 
     private static bool IsCancel(AiChatResult r) =>
         r.Error is "已取消";

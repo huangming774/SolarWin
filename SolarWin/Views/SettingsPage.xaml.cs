@@ -60,6 +60,10 @@ public sealed partial class SettingsPage : Page
     private void OnPageSizeChanged(object sender, SizeChangedEventArgs e)
         => UpdateResponsiveLayout(e.NewSize.Width, force: false);
 
+    /// <summary>Asks the shell to replay the intro; the overlay lives on ShellPage, not here.</summary>
+    private void ShowIntro_OnClick(object sender, RoutedEventArgs e)
+        => App.Services.GetRequiredService<IIntroService>().RequestShow();
+
     private void UpdateResponsiveLayout(double width, bool force)
     {
         if (width <= 0)

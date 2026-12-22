@@ -3,6 +3,7 @@ using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Xaml;
+using SolarWin.Data;
 using SolarWin.Helpers;
 using SolarWin.Services;
 
@@ -10,6 +11,9 @@ namespace SolarWin.ViewModels;
 
 /// <summary>
 /// User-configured OpenAI-compatible AI chat: no default model, SSE streaming, optional 1M context.
+/// With the local-chat switch on, the model may also call read-only local tools; quick actions
+/// (summary / translate) send a prepared local transcript instead. Nothing local is read while
+/// the switch is off.
 /// </summary>
 public partial class AiViewModel : ObservableObject
 {
@@ -17,28 +21,36 @@ public partial class AiViewModel : ObservableObject
     private const int MaxHistoryTurns = 160;
     private const int MaxBubbles = 160;
 
-    private readonly IAiChatService _ai;
+    private readonly AiToolOrchestrator _orchestrator;
+    private readonly IRoomLocalStore _rooms;
+    private readonly IChatLocalStore _messages;
+    private readonly IAuthService _auth;
     private readonly IToastService _toast;
     private CancellationTokenSource? _sendCts;
     private readonly List<AiChatTurn> _history = [];
     private int _chatGeneration;
+    private AiQuickActionRequest? _queuedAction;
 
-    public AiViewModel(IAiChatService ai, IToastService toast, IAuthService auth)
+    public AiViewModel(
+        AiToolOrchestrator orchestrator,
+        IRoomLocalStore rooms,
+        IChatLocalStore messages,
+        IAuthService auth,
+        IToastService toast)
     {
-        _ai = ai;
+        _orchestrator = orchestrator;
+        _rooms = rooms;
+        _messages = messages;
+        _auth = auth;
         _toast = toast;
         LoadSettingsFromStore();
-        auth.AuthenticationStateChanged += (_, _) =>
-        {
-            if (!auth.IsAuthenticated)
-            {
-                NewChat();
-                Draft = string.Empty;
-            }
-        };
+        auth.AuthenticationStateChanged += (_, _) => OnAuthenticationChanged();
     }
 
     public ObservableCollection<AiBubbleItem> Messages { get; } = [];
+
+    /// <summary>Local conversations offered by the quick-action picker.</summary>
+    public ObservableCollection<AiRoomOption> Rooms { get; } = [];
 
     public IReadOnlyList<string> EffortLabels { get; } =
     [
@@ -48,15 +60,26 @@ public partial class AiViewModel : ObservableObject
         "高 (high)",
     ];
 
+    public IReadOnlyList<int> MessageCountOptions { get; } = [20, 50, 100];
+
     private static readonly string?[] EffortValues = [null, "low", "medium", "high"];
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SummarizeRoomCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TranslateRoomCommand))]
     public partial string ApiUrl { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SummarizeRoomCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TranslateRoomCommand))]
     public partial string ApiKey { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SummarizeRoomCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TranslateRoomCommand))]
     public partial string ModelName { get; set; } = string.Empty;
 
     [ObservableProperty]
@@ -81,6 +104,8 @@ public partial class AiViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SummarizeRoomCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TranslateRoomCommand))]
     [NotifyPropertyChangedFor(nameof(CancelVisibility))]
     public partial bool IsSending { get; set; }
 
@@ -93,12 +118,48 @@ public partial class AiViewModel : ObservableObject
     [ObservableProperty]
     public partial string? ErrorMessage { get; set; }
 
+    /// <summary>Privacy switch: may the AI read local chat history? Off by default.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LocalChatStatusText))]
+    [NotifyPropertyChangedFor(nameof(CanUseLocalChat))]
+    [NotifyCanExecuteChangedFor(nameof(SummarizeRoomCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TranslateRoomCommand))]
+    public partial bool AllowLocalChat { get; set; }
+
+    public bool CanUseLocalChat => AiLocalChatPolicy.CanExposeLocalChat(AllowLocalChat, _auth.IsAuthenticated);
+
+    public string LocalChatStatusText => AiLocalChatPolicy.DescribeStatus(AllowLocalChat, _auth.IsAuthenticated);
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SummarizeRoomCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TranslateRoomCommand))]
+    public partial int SelectedRoomIndex { get; set; } = -1;
+
+    public AiRoomOption? SelectedRoom =>
+        SelectedRoomIndex >= 0 && SelectedRoomIndex < Rooms.Count ? Rooms[SelectedRoomIndex] : null;
+
+    [ObservableProperty]
+    public partial int SelectedCountIndex { get; set; } = 1;
+
+    public int MessageCount =>
+        MessageCountOptions[Math.Clamp(SelectedCountIndex, 0, MessageCountOptions.Count - 1)];
+
+    [ObservableProperty]
+    public partial string TargetLanguage { get; set; } = "中文";
+
     public bool CanSend =>
         !IsSending
         && !string.IsNullOrWhiteSpace(Draft)
         && !string.IsNullOrWhiteSpace(ApiUrl)
         && !string.IsNullOrWhiteSpace(ApiKey)
         && !string.IsNullOrWhiteSpace(ModelName);
+
+    private bool HasApiConfig =>
+        !string.IsNullOrWhiteSpace(ApiUrl)
+        && !string.IsNullOrWhiteSpace(ApiKey)
+        && !string.IsNullOrWhiteSpace(ModelName);
+
+    private bool CanRunRoomAction => CanUseLocalChat && !IsSending && SelectedRoom is not null && HasApiConfig;
 
     partial void OnDraftChanged(string value) => SendCommand.NotifyCanExecuteChanged();
 
@@ -121,12 +182,50 @@ public partial class AiViewModel : ObservableObject
             : "已关闭 1M 上下文（默认会裁剪过长历史）";
     }
 
+    partial void OnAllowLocalChatChanged(bool value)
+    {
+        AppSettings.AiAllowLocalChatAccess = value;
+        StatusText = value
+            ? "已开启本地聊天记录访问（只读检索，不发送未解密内容）"
+            : "已关闭本地聊天记录访问（AI 不会读取本机聊天记录）";
+
+        if (value)
+        {
+            _ = RefreshRoomsAsync();
+        }
+        else
+        {
+            Rooms.Clear();
+            SelectedRoomIndex = -1;
+        }
+    }
+
+    private void OnAuthenticationChanged()
+    {
+        OnPropertyChanged(nameof(CanUseLocalChat));
+        OnPropertyChanged(nameof(LocalChatStatusText));
+        SummarizeRoomCommand.NotifyCanExecuteChanged();
+        TranslateRoomCommand.NotifyCanExecuteChanged();
+
+        if (!_auth.IsAuthenticated)
+        {
+            NewChat();
+            Draft = string.Empty;
+            Rooms.Clear();
+            SelectedRoomIndex = -1;
+            return;
+        }
+
+        _ = RefreshRoomsAsync();
+    }
+
     public void LoadSettingsFromStore()
     {
         ApiUrl = AppSettings.AiApiUrl;
         ApiKey = AppSettings.AiApiKey;
         ModelName = AppSettings.AiModelName;
         Use1MContext = AppSettings.AiUse1MContext;
+        AllowLocalChat = AppSettings.AiAllowLocalChatAccess;
 
         var saved = AppSettings.AiReasoningEffort;
         SelectedEffortIndex = saved.ToLowerInvariant() switch
@@ -137,9 +236,7 @@ public partial class AiViewModel : ObservableObject
             _ => 0,
         };
 
-        var configured = !string.IsNullOrWhiteSpace(ApiUrl)
-                         && !string.IsNullOrWhiteSpace(ApiKey)
-                         && !string.IsNullOrWhiteSpace(ModelName);
+        var configured = HasApiConfig;
         IsSettingsExpanded = !configured;
         StatusText = configured
             ? $"模型 {ModelName} · 就绪{(Use1MContext ? " · 1M 上下文" : string.Empty)} · 流式"
@@ -162,9 +259,7 @@ public partial class AiViewModel : ObservableObject
         StatusText = string.IsNullOrWhiteSpace(ModelName)
             ? "已保存（请填写模型名称后再对话）"
             : $"已保存 · {ModelName}";
-        IsSettingsExpanded = string.IsNullOrWhiteSpace(ApiUrl)
-                             || string.IsNullOrWhiteSpace(ApiKey)
-                             || string.IsNullOrWhiteSpace(ModelName);
+        IsSettingsExpanded = !HasApiConfig;
         _toast.Success("AI 配置已保存");
         SendCommand.NotifyCanExecuteChanged();
     }
@@ -190,28 +285,168 @@ public partial class AiViewModel : ObservableObject
     [RelayCommand]
     private void CancelSend() => _sendCts?.Cancel();
 
-    [RelayCommand(CanExecute = nameof(CanSend))]
-    private async Task SendAsync()
+    [RelayCommand]
+    private async Task RefreshRoomsAsync()
     {
-        var text = Draft.Trim();
-        if (string.IsNullOrEmpty(text))
+        Rooms.Clear();
+        SelectedRoomIndex = -1;
+        if (!CanUseLocalChat)
         {
             return;
         }
 
+        try
+        {
+            var rooms = await _rooms
+                .GetRoomsOrderedAsync(expectedAccountId: _auth.CurrentAccount?.Id)
+                .ConfigureAwait(true);
+
+            foreach (var room in rooms.Take(AiLocalChatTools.MaxListedRooms))
+            {
+                var name = string.IsNullOrWhiteSpace(room.Name) ? "（未命名会话）" : room.Name.Trim();
+                Rooms.Add(new AiRoomOption(room.RoomId, name, room.LastActivity.ToLocalTime().ToString("MM-dd HH:mm")));
+            }
+
+            SelectedRoomIndex = Rooms.Count > 0 ? 0 : -1;
+            StatusText = Rooms.Count == 0 ? "本机没有已保存的会话" : $"已载入 {Rooms.Count} 个会话";
+        }
+        catch (Exception ex)
+        {
+            StatusText = "读取会话列表失败：" + ex.Message;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRunRoomAction))]
+    private Task SummarizeRoomAsync() => RunRoomActionAsync(AiQuickActionKind.Summary);
+
+    [RelayCommand(CanExecute = nameof(CanRunRoomAction))]
+    private Task TranslateRoomAsync() => RunRoomActionAsync(AiQuickActionKind.Translate);
+
+    private async Task RunRoomActionAsync(AiQuickActionKind kind)
+    {
+        if (SelectedRoom is not { } room)
+        {
+            return;
+        }
+
+        try
+        {
+            var stored = await _messages.GetNewestMessagesAsync(room.RoomId, MessageCount).ConfigureAwait(true);
+            var selfId = _auth.CurrentAccount?.Id;
+            var messages = stored.Select(message => AiContextMessageFactory.FromMessage(message, selfId)).ToList();
+            await RunQuickActionAsync(new AiQuickActionRequest(kind, room.Name, messages, null), startNewChat: false)
+                .ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _toast.Error("读取本地聊天记录失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>Queues a quick action (e.g. from chat detail); the AI page runs it once the user lands on it.</summary>
+    public void QueueQuickAction(AiQuickActionRequest request) => _queuedAction = request;
+
+    private AiQuickActionRequest? TakeQueuedAction()
+    {
+        var request = _queuedAction;
+        _queuedAction = null;
+        return request;
+    }
+
+    public async Task RunQueuedActionAsync()
+    {
+        if (TakeQueuedAction() is not { } request)
+        {
+            return;
+        }
+
+        await RunQuickActionAsync(request, startNewChat: true).ConfigureAwait(true);
+    }
+
+    private async Task RunQuickActionAsync(AiQuickActionRequest request, bool startNewChat)
+    {
+        if (!CanUseLocalChat)
+        {
+            _toast.Show(LocalChatStatusText);
+            return;
+        }
+
+        if (!HasApiConfig)
+        {
+            _toast.Error("请先配置 API URL、Key 与模型名称");
+            IsSettingsExpanded = true;
+            return;
+        }
+
+        if (startNewChat)
+        {
+            NewChat();
+        }
+
+        if (IsSending)
+        {
+            _toast.Show("AI 正在回复，请稍后再试");
+            return;
+        }
+
+        var block = LocalChatContextBuilder.Build(request.Messages);
+        if (block.IncludedCount == 0)
+        {
+            Messages.Add(AiBubbleItem.Notice("没有可读取的明文消息（可能尚未解密，或都是附件/系统消息）。"));
+            return;
+        }
+
+        var language = string.IsNullOrWhiteSpace(request.TargetLanguage)
+            ? TargetLanguage
+            : request.TargetLanguage!.Trim();
+        if (string.IsNullOrWhiteSpace(language))
+        {
+            language = "中文";
+        }
+
+        var instruction = request.Kind == AiQuickActionKind.Summary
+            ? $"以下是「{request.RoomName}」的聊天记录（按时间升序）。请用中文总结：主要话题、关键结论与待办事项，尽量简洁。"
+            : $"以下是「{request.RoomName}」的聊天记录（按时间升序）。请把每条消息翻译成{language}，按原顺序输出「发送者：译文」，保持简洁。";
+
+        var label = request.Kind == AiQuickActionKind.Summary
+            ? $"AI 摘要 ·「{request.RoomName}」· {block.IncludedCount} 条"
+            : $"AI 翻译 ·「{request.RoomName}」· {block.IncludedCount} 条";
+
+        await SendCoreAsync(label, instruction + Environment.NewLine + Environment.NewLine + block.Text)
+            .ConfigureAwait(true);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanSend))]
+    private Task SendAsync()
+    {
+        var text = Draft.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            return Task.CompletedTask;
+        }
+
+        Draft = string.Empty;
+        return SendCoreAsync(text, text);
+    }
+
+    /// <summary>
+    /// One turn: <paramref name="displayText"/> is the bubble the user sees, <paramref name="promptText"/>
+    /// is what actually goes to the model (quick actions hide their transcript behind a short label).
+    /// </summary>
+    private async Task SendCoreAsync(string displayText, string promptText)
+    {
         AppSettings.AiApiUrl = ApiUrl.Trim();
         AppSettings.AiApiKey = ApiKey;
         AppSettings.AiModelName = ModelName.Trim();
         AppSettings.AiReasoningEffort = ResolveEffort() ?? string.Empty;
         AppSettings.AiUse1MContext = Use1MContext;
 
-        Draft = string.Empty;
         ErrorMessage = null;
         IsSending = true;
         StatusText = Use1MContext ? "流式生成中…（1M 上下文）" : "流式生成中…";
 
-        Messages.Add(AiBubbleItem.User(text));
-        _history.Add(new AiChatTurn { Role = "user", Content = text });
+        Messages.Add(AiBubbleItem.User(displayText));
+        _history.Add(new AiChatTurn { Role = "user", Content = promptText });
 
         var assistantBubble = AiBubbleItem.AssistantPlaceholder(
             string.IsNullOrWhiteSpace(ModelName) ? null : ModelName.Trim());
@@ -240,12 +475,14 @@ public partial class AiViewModel : ObservableObject
                 ApiKey = ApiKey,
                 Model = ModelName.Trim(),
                 Messages = _history.ToArray(),
+                // Tools are only offered when the privacy switch allows it.
+                Tools = CanUseLocalChat ? AiLocalChatToolCatalog.All : null,
                 ReasoningEffort = ResolveEffort(),
                 Use1MContext = Use1MContext,
                 Stream = true,
             };
 
-            var result = await _ai.StreamCompleteAsync(
+            var result = await _orchestrator.RunAsync(
                 request,
                 delta =>
                 {
@@ -337,6 +574,12 @@ public partial class AiViewModel : ObservableObject
 
                     return Task.CompletedTask;
                 },
+                activity =>
+                {
+                    // Tool lines are appended to the conversation flow on the UI thread.
+                    App.DispatcherQueue?.TryEnqueue(() => AppendToolActivity(activity, sendGeneration));
+                    return Task.CompletedTask;
+                },
                 ct).ConfigureAwait(true);
 
             // Final paint
@@ -401,6 +644,11 @@ public partial class AiViewModel : ObservableObject
             assistantBubble.TimeText = DateTime.Now.ToString("HH:mm");
             _history.Add(new AiChatTurn { Role = "assistant", Content = content });
 
+            if (result.ToolsUnsupported)
+            {
+                Messages.Add(AiBubbleItem.Notice("当前接口不支持 tools，已自动去掉工具重试；快捷动作（摘要/翻译）不受影响。"));
+            }
+
             var mode = result.UsedStreaming ? "流式" : "整包";
             var effort = ResolveEffort();
             StatusText = effort is null
@@ -455,6 +703,19 @@ public partial class AiViewModel : ObservableObject
         }
     }
 
+    private void AppendToolActivity(AiToolActivity activity, int generation)
+    {
+        if (!ViewModelRaceOwnership.OwnsConversation(generation, _chatGeneration))
+        {
+            return;
+        }
+
+        Messages.Add(AiBubbleItem.ToolActivity(activity.Summary, activity.ItemCount, activity.IsError));
+        StatusText = activity.IsError
+            ? $"工具调用失败：{activity.Summary}"
+            : $"已检索：{activity.Summary} → {activity.ItemCount} 条";
+    }
+
     /// <summary>Drop oldest turns/bubbles beyond the session cap (never mid-stream).</summary>
     private void TrimHistory()
     {
@@ -479,6 +740,25 @@ public partial class AiViewModel : ObservableObject
         return EffortValues[SelectedEffortIndex];
     }
 }
+
+/// <summary>One local conversation in the quick-action picker.</summary>
+public sealed record AiRoomOption(Guid RoomId, string Name, string LastActiveText)
+{
+    public override string ToString() => Name;
+}
+
+public enum AiQuickActionKind
+{
+    Summary,
+    Translate,
+}
+
+/// <summary>A prepared quick action: a local transcript plus what to do with it.</summary>
+public sealed record AiQuickActionRequest(
+    AiQuickActionKind Kind,
+    string RoomName,
+    IReadOnlyList<AiContextMessage> Messages,
+    string? TargetLanguage = null);
 
 /// <summary>Chat bubble for the AI page ListView.</summary>
 public partial class AiBubbleItem : ObservableObject
@@ -531,6 +811,24 @@ public partial class AiBubbleItem : ObservableObject
         Content = string.Empty,
         ModelHint = model,
         TimeText = DateTime.Now.ToString("HH:mm"),
+    };
+
+    public static AiBubbleItem Notice(string content) => new()
+    {
+        IsUser = false,
+        RoleLabel = "提示",
+        Content = content,
+        TimeText = DateTime.Now.ToString("HH:mm"),
+    };
+
+    /// <summary>One line in the conversation flow for a local tool call.</summary>
+    public static AiBubbleItem ToolActivity(string summary, int itemCount, bool isError) => new()
+    {
+        IsUser = false,
+        RoleLabel = isError ? "工具失败" : "工具",
+        Content = isError ? $"检索失败：{summary}" : $"已检索：{summary} → {itemCount} 条",
+        TimeText = DateTime.Now.ToString("HH:mm"),
+        IsError = isError,
     };
 }
 
