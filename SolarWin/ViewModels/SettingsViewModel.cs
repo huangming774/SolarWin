@@ -102,6 +102,10 @@ public partial class SettingsViewModel : ObservableObject
         MinimizeToTray = AppSettings.MinimizeToTray;
         UseSystemNotifications = AppSettings.UseSystemNotifications;
         ChatMessageNotifications = AppSettings.ChatMessageNotifications;
+        QuietHoursEnabled = AppSettings.ChatQuietHoursEnabled;
+        QuietHoursStart = AppSettings.ChatQuietHoursStart;
+        QuietHoursEnd = AppSettings.ChatQuietHoursEnd;
+        NotificationKeywordsText = AppSettings.ChatNotificationKeywordsText;
         McpEnabled = AppSettings.McpEnabled;
         McpEndpoint = _mcp.Endpoint;
         McpAccessToken = AppSettings.McpAccessToken;
@@ -200,6 +204,18 @@ public partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool ChatMessageNotifications { get; set; }
+
+    [ObservableProperty]
+    public partial bool QuietHoursEnabled { get; set; }
+
+    [ObservableProperty]
+    public partial TimeSpan QuietHoursStart { get; set; }
+
+    [ObservableProperty]
+    public partial TimeSpan QuietHoursEnd { get; set; }
+
+    [ObservableProperty]
+    public partial string NotificationKeywordsText { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial string ProtocolStatusText { get; set; } =
@@ -382,6 +398,14 @@ public partial class SettingsViewModel : ObservableObject
     partial void OnUseSystemNotificationsChanged(bool value) => AppSettings.UseSystemNotifications = value;
 
     partial void OnChatMessageNotificationsChanged(bool value) => AppSettings.ChatMessageNotifications = value;
+
+    partial void OnQuietHoursEnabledChanged(bool value) => AppSettings.ChatQuietHoursEnabled = value;
+
+    partial void OnQuietHoursStartChanged(TimeSpan value) => AppSettings.ChatQuietHoursStart = value;
+
+    partial void OnQuietHoursEndChanged(TimeSpan value) => AppSettings.ChatQuietHoursEnd = value;
+
+    partial void OnNotificationKeywordsTextChanged(string value) => AppSettings.ChatNotificationKeywordsText = value;
 
     partial void OnIsLoadingNotificationSettingsChanged(bool value) => NotifyNotificationCollectionVisibility();
 

@@ -17,10 +17,14 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
     private readonly ISystemNotificationService _system;
     private readonly ITrayService _tray;
     private readonly IToastService _inAppToast;
+    private readonly IChatDataCache _cache;
+    private readonly ISolarApiClient _api;
+    private readonly IChatRoomNotifyLevelStore _notifyLevels;
 
     private readonly object _sync = new();
     private readonly HashSet<Guid> _notifiedMessageIds = [];
     private readonly Queue<Guid> _notifiedOrder = new();
+    private readonly HashSet<Guid> _backfillAttempted = [];
     private bool _hooked;
 
     public ChatMessageNotifier(
@@ -28,13 +32,19 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
         IAuthService auth,
         ISystemNotificationService system,
         ITrayService tray,
-        IToastService inAppToast)
+        IToastService inAppToast,
+        IChatDataCache cache,
+        ISolarApiClient api,
+        IChatRoomNotifyLevelStore notifyLevels)
     {
         _ws = ws;
         _auth = auth;
         _system = system;
         _tray = tray;
         _inAppToast = inAppToast;
+        _cache = cache;
+        _api = api;
+        _notifyLevels = notifyLevels;
     }
 
     public Guid? ActiveRoomId { get; set; }
@@ -81,7 +91,10 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
             // New session → allow fresh ids; drop old account noise.
             _notifiedMessageIds.Clear();
             _notifiedOrder.Clear();
+            _backfillAttempted.Clear();
         }
+
+        _notifyLevels.Clear();
 
         if (_auth.IsAuthenticated)
         {
@@ -141,14 +154,22 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
             return;
         }
 
-        if (!AppSettings.ChatMessageNotifications)
+        var roomId = msg.ChatRoomId;
+        var isViewingRoom = ActiveRoomId is { } active && active != Guid.Empty
+                            && roomId == active && IsWindowForeground();
+
+        ChatNotificationDecision decision;
+        try
         {
+            decision = Evaluate(msg, roomId, isViewingRoom);
+        }
+        catch
+        {
+            // 判定链路异常：宁可不弹，也不能影响 WS 收包。
             return;
         }
 
-        var roomId = msg.ChatRoomId;
-        // Viewing this conversation in the foreground → no OS/in-app popup.
-        if (ActiveRoomId is { } active && active != Guid.Empty && roomId == active && IsWindowForeground())
+        if (!decision.ShouldShow)
         {
             return;
         }
@@ -163,6 +184,10 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
         var title = string.IsNullOrWhiteSpace(roomName)
             ? senderName
             : $"{senderName} · {roomName}";
+        if (!string.IsNullOrEmpty(decision.MatchedKeyword))
+        {
+            title = $"【关键词】{title}";
+        }
 
         var body = BuildPreview(msg);
         var launch = roomId != Guid.Empty
@@ -254,6 +279,143 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
         }
 
         return false;
+    }
+
+    private ChatNotificationDecision Evaluate(SnChatMessage msg, Guid roomId, bool isViewingRoom)
+    {
+        var membership = ResolveMembership(msg, roomId);
+        var keywords = ChatNotificationKeywords.Parse(AppSettings.ChatNotificationKeywordsText);
+
+        return ChatNotificationPolicy.Evaluate(new ChatNotificationRequest(
+            GlobalEnabled: AppSettings.ChatMessageNotifications,
+            IsViewingRoom: isViewingRoom,
+            RoomNotify: membership?.Notify,
+            IsMentioningMe: IsMentioningMe(msg, membership),
+            IsEncrypted: msg.IsEncrypted,
+            PlainText: msg.Content,
+            Keywords: keywords,
+            QuietHours: new ChatQuietHours(
+                AppSettings.ChatQuietHoursEnabled,
+                AppSettings.ChatQuietHoursStart,
+                AppSettings.ChatQuietHoursEnd),
+            LocalTimeOfDay: DateTimeOffset.Now.TimeOfDay));
+    }
+
+    /// <summary>
+    /// Store hit wins (never re-resolve over a value the detail page just wrote);
+    /// otherwise resolve from payload + caches and remember it. Unknown level → null (treated as All)
+    /// plus one background backfill per room per session.
+    /// </summary>
+    private ChatRoomMembership? ResolveMembership(SnChatMessage msg, Guid roomId)
+    {
+        if (roomId == Guid.Empty)
+        {
+            return null;
+        }
+
+        if (_notifyLevels.TryGet(roomId, out var cached))
+        {
+            return cached;
+        }
+
+        SnChatRoom? cachedRoom = null;
+        if (_cache.TryGetRooms(out var rooms))
+        {
+            foreach (var room in rooms)
+            {
+                if (room.Id == roomId)
+                {
+                    cachedRoom = room;
+                    break;
+                }
+            }
+        }
+
+        IReadOnlyList<SnChatMember>? cachedMembers = null;
+        if (_cache.TryGetRoomMembers(roomId, out var members, out _))
+        {
+            cachedMembers = members;
+        }
+
+        ChatRoomMembership? resolved;
+        try
+        {
+            resolved = ChatRoomNotifyLevelResolver.Resolve(
+                _auth.CurrentAccount?.Id ?? Guid.Empty,
+                msg.ChatRoom?.Members,
+                cachedRoom?.Members,
+                cachedMembers);
+        }
+        catch
+        {
+            resolved = null;
+        }
+
+        if (resolved is { } value)
+        {
+            _notifyLevels.Set(roomId, value);
+            return value;
+        }
+
+        _ = BackfillNotifyLevelAsync(roomId);
+        return null;
+    }
+
+    /// <summary>
+    /// members_mentioned semantics are unverified (member id vs account id), so accept either.
+    /// </summary>
+    private bool IsMentioningMe(SnChatMessage msg, ChatRoomMembership? membership)
+    {
+        if (msg.MembersMentioned is not { Count: > 0 } mentioned)
+        {
+            return false;
+        }
+
+        var accountId = _auth.CurrentAccount?.Id ?? Guid.Empty;
+        var memberId = membership?.MemberId ?? Guid.Empty;
+
+        foreach (var id in mentioned)
+        {
+            if (id == Guid.Empty)
+            {
+                continue;
+            }
+
+            if ((memberId != Guid.Empty && id == memberId)
+                || (accountId != Guid.Empty && id == accountId))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private async Task BackfillNotifyLevelAsync(Guid roomId)
+    {
+        lock (_sync)
+        {
+            if (!_backfillAttempted.Add(roomId))
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var me = await _api.GetMyChatMembershipAsync(roomId, cts.Token).ConfigureAwait(false);
+            if (me is null)
+            {
+                return;
+            }
+
+            _notifyLevels.Set(roomId, new ChatRoomMembership(me.Notify, me.Id));
+        }
+        catch
+        {
+            // 补齐失败静默忽略：本次会话该房间不再重试，级别按未知（= 全部）处理。
+        }
     }
 
     private bool TryMarkNotified(Guid messageId)

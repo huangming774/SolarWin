@@ -179,5 +179,12 @@
                 </StackPanel>
             </StackPanel>
         </Border>
+
+        <!-- Welcome tour / what's-new intro (global overlay, above the call banner) -->
+        <controls:IntroOverlay
+            x:Name="IntroOverlay"
+            Grid.RowSpan="2"
+            Visibility="Collapsed"
+            Canvas.ZIndex="200" />
     </Grid>
 </Page>

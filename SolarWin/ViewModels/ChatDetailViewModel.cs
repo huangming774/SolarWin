@@ -42,6 +42,7 @@ public partial class ChatDetailViewModel : ObservableObject
     private readonly IMlsClientService _mls;
     private readonly DysonFileImageLoader _imageLoader;
     private readonly ChatViewModel _chatList;
+    private readonly IChatRoomNotifyLevelStore _notifyLevels;
     private readonly SemaphoreSlim _syncGate = new(1, 1);
     private readonly object _mediaStopGate = new();
     private readonly HashSet<Guid> _knownMessageIds = [];
@@ -89,6 +90,8 @@ public partial class ChatDetailViewModel : ObservableObject
     private CancellationTokenSource? _typingCts;
     private CancellationTokenSource? _presenceCts;
     private readonly Dictionary<Guid, string> _typingNames = [];
+    /// <summary>My member id in the current room (from the last /members/me load).</summary>
+    private Guid _myMemberId;
 
     // Stored delegates so transient VMs can detach from singleton services (see Unhook).
     private readonly EventHandler _callStateHandler;
@@ -110,7 +113,8 @@ public partial class ChatDetailViewModel : ObservableObject
         IChatLocalStore localStore,
         IMlsClientService mls,
         DysonFileImageLoader imageLoader,
-        ChatViewModel chatList)
+        ChatViewModel chatList,
+        IChatRoomNotifyLevelStore notifyLevels)
     {
         _api = api;
         _authService = authService;
@@ -126,6 +130,7 @@ public partial class ChatDetailViewModel : ObservableObject
         _mls = mls;
         _imageLoader = imageLoader;
         _chatList = chatList;
+        _notifyLevels = notifyLevels;
         _callStateHandler = (_, _) => EnqueueUi(SyncCallUiFromService);
         _callParticipantsHandler = (_, _) => EnqueueUi(SyncCallParticipantsFromMedia);
         _callDevicesHandler = (_, _) => EnqueueUi(RefreshDeviceNameLists);
@@ -1821,6 +1826,9 @@ public partial class ChatDetailViewModel : ObservableObject
                 return;
             }
 
+            _myMemberId = me.Id;
+            _notifyLevels.Set(roomId, new ChatRoomMembership(me.Notify, me.Id));
+
             var notify = me.Notify switch
             {
                 ChatMemberNotify.Mentions => "通知：仅提及",
@@ -2005,6 +2013,16 @@ public partial class ChatDetailViewModel : ObservableObject
             {
                 NotifyLevel = next,
             }).ConfigureAwait(true);
+
+            var nextLevel = (ChatMemberNotify)next;
+            if (_myMemberId != Guid.Empty)
+            {
+                _notifyLevels.Set(RoomId, new ChatRoomMembership(nextLevel, _myMemberId));
+            }
+            else
+            {
+                _notifyLevels.SetNotify(RoomId, nextLevel);
+            }
 
             NotifyModeText = next switch
             {

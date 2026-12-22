@@ -433,6 +433,74 @@
                             </Grid>
                         </StackPanel>
                     </Border>
+
+                    <!-- Chat notification tiers (quiet hours + keywords) -->
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel Spacing="14">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xEA8F;" Style="{StaticResource SettingsIconStyle}" />
+                                <TextBlock Style="{StaticResource SettingsSectionTitleStyle}" Text="通知分级" />
+                            </StackPanel>
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="勿扰时段" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="每天固定时段内不弹聊天消息提醒" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    Margin="0,0,-12,0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    IsOn="{x:Bind ViewModel.QuietHoursEnabled, Mode=TwoWay}"
+                                    OffContent=""
+                                    OnContent="" />
+                            </Grid>
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="时段" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="开始与结束相同 = 全天勿扰；开始晚于结束 = 跨零点" />
+                                </StackPanel>
+                                <TimePicker
+                                    Grid.Column="1"
+                                    MinWidth="120"
+                                    VerticalAlignment="Center"
+                                    MinuteIncrement="5"
+                                    Time="{x:Bind ViewModel.QuietHoursStart, Mode=TwoWay}" />
+                                <TimePicker
+                                    Grid.Column="2"
+                                    MinWidth="120"
+                                    VerticalAlignment="Center"
+                                    MinuteIncrement="5"
+                                    Time="{x:Bind ViewModel.QuietHoursEnd, Mode=TwoWay}" />
+                            </Grid>
+
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <StackPanel Spacing="6">
+                                <TextBlock FontWeight="SemiBold" Text="关键词提醒" />
+                                <TextBox
+                                    Height="96"
+                                    AcceptsReturn="True"
+                                    PlaceholderText="每行一个关键词"
+                                    Text="{x:Bind ViewModel.NotificationKeywordsText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                    TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="关键词每行一个，忽略大小写；命中时优先于勿扰与会话静音；加密消息不参与匹配" />
+                                <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="按会话静音：打开会话 → 菜单 → 通知：全部/仅提及/关闭（与账号云端同步）" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                     </StackPanel>
                 </Grid>
             </ScrollViewer>
@@ -1093,6 +1161,25 @@
                                         IsEnabled="{x:Bind ViewModel.CanCheckUpdates, Mode=OneWay}"
                                         Style="{StaticResource SettingsPrimaryButtonStyle}" />
                                 </StackPanel>
+                            </Grid>
+
+                            <Rectangle Style="{StaticResource SettingsDividerStyle}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock FontWeight="SemiBold" Text="新功能介绍" />
+                                    <TextBlock Style="{StaticResource SettingsDescriptionStyle}" Text="重看欢迎引导，或查看当前版本的新功能" />
+                                </StackPanel>
+                                <Button
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Click="ShowIntro_OnClick"
+                                    Content="查看"
+                                    Style="{StaticResource SettingsPrimaryButtonStyle}" />
                             </Grid>
 
                             <Rectangle Style="{StaticResource SettingsDividerStyle}" />

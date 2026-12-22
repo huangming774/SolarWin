@@ -43,6 +43,15 @@ public sealed partial class AiPage : Page
         SyncApiKeyBox();
         ViewModel.Messages.CollectionChanged += _messagesChangedHandler;
         UpdateEmptyState();
+
+        // Rooms may have changed while the user was elsewhere.
+        if (ViewModel.AllowLocalChat)
+        {
+            ViewModel.RefreshRoomsCommand.Execute(null);
+        }
+
+        // A quick action queued from chat detail runs as soon as the user lands here.
+        _ = ViewModel.RunQueuedActionAsync();
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)

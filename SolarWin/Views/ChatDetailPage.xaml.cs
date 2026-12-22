@@ -512,6 +512,9 @@ public sealed partial class ChatDetailPage : Page
         if (item.CanOpenThread) Add("打开消息线程", ThreadMessage_OnClick);
         Add("点赞", ReactMessage_OnClick);
         Add("置顶", PinMessage_OnClick);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add("AI 摘要（前后各 20 条）", AiSummaryMessage_OnClick);
+        Add("AI 翻译（前后各 20 条）", AiTranslateMessage_OnClick);
         if (item.IsMine)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
@@ -522,6 +525,76 @@ public sealed partial class ChatDetailPage : Page
         if (args.TryGetPosition(bubble, out var point)) menu.ShowAt(bubble, point);
         else menu.ShowAt(bubble);
         args.Handled = true;
+    }
+
+    private const int AiContextRadius = 20;
+
+    private void AiSummaryMessage_OnClick(object sender, RoutedEventArgs e)
+        => QueueAiQuickAction(sender, AiQuickActionKind.Summary);
+
+    private void AiTranslateMessage_OnClick(object sender, RoutedEventArgs e)
+        => QueueAiQuickAction(sender, AiQuickActionKind.Translate);
+
+    /// <summary>Queue the hovered message ± 20 as a local transcript for the AI page, then jump there.</summary>
+    private void QueueAiQuickAction(object sender, AiQuickActionKind kind)
+    {
+        if (sender is not FrameworkElement { Tag: MessageItemViewModel item })
+        {
+            return;
+        }
+
+        var ai = App.Services.GetRequiredService<AiViewModel>();
+        if (!ai.CanUseLocalChat)
+        {
+            _toast.Show(ai.LocalChatStatusText);
+            return;
+        }
+
+        var index = ViewModel.Messages.IndexOf(item);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var from = Math.Max(0, index - AiContextRadius);
+        var to = Math.Min(ViewModel.Messages.Count, index + AiContextRadius + 1);
+        var selfId = App.Services.GetRequiredService<IAuthService>().CurrentAccount?.Id;
+        var messages = new List<AiContextMessage>(to - from);
+        for (var i = from; i < to; i++)
+        {
+            messages.Add(AiContextMessageFactory.FromMessage(ViewModel.Messages[i].Message, selfId));
+        }
+
+        ai.QueueQuickAction(new AiQuickActionRequest(kind, ViewModel.RoomTitle, messages, null));
+        HideActions();
+        NavigateToAiPage();
+    }
+
+    private void NavigateToAiPage()
+    {
+        if (FindShell() is { } shell)
+        {
+            shell.NavigateToAi();
+            return;
+        }
+
+        Frame?.Navigate(typeof(AiPage));
+    }
+
+    private ShellPage? FindShell()
+    {
+        DependencyObject? node = this;
+        while (node is not null)
+        {
+            if (node is ShellPage shell)
+            {
+                return shell;
+            }
+
+            node = VisualTreeHelper.GetParent(node);
+        }
+
+        return null;
     }
 
     private void RetryMessage_OnClick(object sender, RoutedEventArgs e)

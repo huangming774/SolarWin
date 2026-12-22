@@ -19,6 +19,7 @@ public sealed partial class ShellPage : Page
     private readonly IIncomingCallService _incomingCalls;
     private readonly IGitHubUpdateService _updateService;
     private readonly IAuthService _auth;
+    private readonly IIntroService _intro;
     private Guid? _pageAccountId;
     private bool _syncingNavSelection;
     private DispatcherTimer? _toastTimer;
@@ -36,6 +37,7 @@ public sealed partial class ShellPage : Page
         _incomingCalls = App.Services.GetRequiredService<IIncomingCallService>();
         _updateService = App.Services.GetRequiredService<IGitHubUpdateService>();
         _auth = App.Services.GetRequiredService<IAuthService>();
+        _intro = App.Services.GetRequiredService<IIntroService>();
         _pageAccountId = _auth.CurrentAccount?.Id;
         InitializeComponent();
         ContentFrame.CacheSize = MaxCachedPages;
@@ -44,6 +46,7 @@ public sealed partial class ShellPage : Page
         ViewModel.LoggedOut += OnLoggedOut;
         _toast.MessageRaised += OnToastMessage;
         _incomingCalls.Changed += OnIncomingCallChanged;
+        _intro.ShowRequested += OnIntroShowRequested;
         Unloaded += OnUnloaded;
     }
 
@@ -115,6 +118,45 @@ public sealed partial class ShellPage : Page
         }
 
         StartStartupUpdateCheck();
+        ShowPendingIntro();
+    }
+
+    /// <summary>First run / new version: play the intro decks that have not been seen yet.</summary>
+    private void ShowPendingIntro()
+    {
+        try
+        {
+            var pending = _intro.GetPendingDecks();
+            if (pending.Count > 0)
+            {
+                IntroOverlay.Show(pending);
+            }
+        }
+        catch (Exception ex)
+        {
+            // The intro is optional polish; it must never keep the shell from opening.
+            System.Diagnostics.Debug.WriteLine($"[Intro] {ex}");
+        }
+    }
+
+    /// <summary>Settings asked for a replay of the current version's deck (or the welcome tour).</summary>
+    private void OnIntroShowRequested(object? sender, EventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                var deck = _intro.GetReplayDeck();
+                if (deck is not null)
+                {
+                    IntroOverlay.Show([deck]);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Intro] {ex}");
+            }
+        });
     }
 
     private void StartStartupUpdateCheck()
@@ -226,6 +268,13 @@ public sealed partial class ShellPage : Page
     {
         SelectNavTag("chat");
         NavigateContent(typeof(ChatDetailPage), roomId);
+    }
+
+    /// <summary>Deep link: open the AI page (e.g. a quick action queued from chat detail).</summary>
+    public void NavigateToAi()
+    {
+        SelectNavTag("ai");
+        NavigateContent(typeof(AiPage));
     }
 
     private void SelectNavTag(string tag)
@@ -493,6 +542,7 @@ public sealed partial class ShellPage : Page
         ViewModel.LoggedOut -= OnLoggedOut;
         _toast.MessageRaised -= OnToastMessage;
         _incomingCalls.Changed -= OnIncomingCallChanged;
+        _intro.ShowRequested -= OnIntroShowRequested;
         WallpaperHelper.Changed -= OnWallpaperSettingsChanged;
         ActualThemeChanged -= OnActualThemeChanged;
         _uiSettings.ColorValuesChanged -= OnSystemColorsChanged;

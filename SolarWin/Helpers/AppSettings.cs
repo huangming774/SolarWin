@@ -15,6 +15,8 @@ public static class AppSettings
     private const string LuckinLastCityKey = "LuckinLastCity";
     private const string CheckUpdatesOnStartupKey = "CheckUpdatesOnStartup";
     private const string SkippedUpdateVersionKey = "SkippedUpdateVersion";
+    private const string IntroWelcomeSeenKey = "IntroWelcomeSeen";
+    private const string IntroLastSeenVersionKey = "IntroLastSeenVersion";
 
     public static bool MinimizeToTray
     {
@@ -133,12 +135,27 @@ public static class AppSettings
         set => SettingsStore.SetString(SkippedUpdateVersionKey, value?.Trim() ?? string.Empty);
     }
 
+    /// <summary>Whether the first-run welcome tour has already been shown (finished or skipped).</summary>
+    public static bool IntroWelcomeSeen
+    {
+        get => SettingsStore.GetString(IntroWelcomeSeenKey) == "1";
+        set => SettingsStore.SetString(IntroWelcomeSeenKey, value ? "1" : "0");
+    }
+
+    /// <summary>App version whose "what's new" deck was last shown (finished or skipped).</summary>
+    public static string IntroLastSeenVersion
+    {
+        get => SettingsStore.GetString(IntroLastSeenVersionKey) ?? string.Empty;
+        set => SettingsStore.SetString(IntroLastSeenVersionKey, value?.Trim() ?? string.Empty);
+    }
+
     // —— OpenAI-compatible AI chat (user-configured endpoint; no baked-in defaults) ——
     private const string AiApiUrlKey = "AiApiUrl";
     private const string AiApiKeyKey = "AiApiKey";
     private const string AiModelNameKey = "AiModelName";
     private const string AiReasoningEffortKey = "AiReasoningEffort";
     private const string AiUse1MContextKey = "AiUse1MContext";
+    private const string AiAllowLocalChatAccessKey = "AiAllowLocalChatAccess";
 
     /// <summary>Base URL or full chat/completions URL. Empty until user configures.</summary>
     public static string AiApiUrl
@@ -173,4 +190,69 @@ public static class AppSettings
         get => SettingsStore.GetString(AiUse1MContextKey) == "1";
         set => SettingsStore.SetString(AiUse1MContextKey, value ? "1" : "0");
     }
+
+    /// <summary>
+    /// When true (and signed in) the AI may read local chat history through read-only tools and
+    /// quick actions. Off by default: nothing local is read or sent until the user turns it on.
+    /// </summary>
+    public static bool AiAllowLocalChatAccess
+    {
+        get => SettingsStore.GetString(AiAllowLocalChatAccessKey) == "1";
+        set => SettingsStore.SetString(AiAllowLocalChatAccessKey, value ? "1" : "0");
+    }
+
+    // —— Chat notification tiers (quiet hours + keywords) ——
+    private const string ChatQuietHoursEnabledKey = "ChatQuietHoursEnabled";
+    private const string ChatQuietHoursStartKey = "ChatQuietHoursStart";
+    private const string ChatQuietHoursEndKey = "ChatQuietHoursEnd";
+    private const string ChatNotificationKeywordsKey = "ChatNotificationKeywords";
+
+    /// <summary>Daily quiet hours for chat popups (default off).</summary>
+    public static bool ChatQuietHoursEnabled
+    {
+        get => SettingsStore.GetString(ChatQuietHoursEnabledKey) == "1";
+        set => SettingsStore.SetString(ChatQuietHoursEnabledKey, value ? "1" : "0");
+    }
+
+    /// <summary>Quiet hours start as local time of day. Invalid stored values fall back to 23:00.</summary>
+    public static TimeSpan ChatQuietHoursStart
+    {
+        get => ParseClock(SettingsStore.GetString(ChatQuietHoursStartKey), new TimeSpan(23, 0, 0));
+        set => SettingsStore.SetString(ChatQuietHoursStartKey, FormatClock(value));
+    }
+
+    /// <summary>Quiet hours end as local time of day. Invalid stored values fall back to 08:00.</summary>
+    public static TimeSpan ChatQuietHoursEnd
+    {
+        get => ParseClock(SettingsStore.GetString(ChatQuietHoursEndKey), new TimeSpan(8, 0, 0));
+        set => SettingsStore.SetString(ChatQuietHoursEndKey, FormatClock(value));
+    }
+
+    /// <summary>
+    /// Raw multi-line keyword list (one keyword per line). Named with a Text suffix on purpose:
+    /// a same-named property would shadow the ChatNotificationKeywords helper class in this namespace.
+    /// </summary>
+    public static string ChatNotificationKeywordsText
+    {
+        get => SettingsStore.GetString(ChatNotificationKeywordsKey) ?? string.Empty;
+        set => SettingsStore.SetString(ChatNotificationKeywordsKey, value ?? string.Empty);
+    }
+
+    private static TimeSpan ParseClock(string? raw, TimeSpan fallback)
+    {
+        if (raw is { Length: 5 }
+            && raw[2] == ':'
+            && int.TryParse(raw[..2], out var hours)
+            && int.TryParse(raw[3..], out var minutes)
+            && hours is >= 0 and <= 23
+            && minutes is >= 0 and <= 59)
+        {
+            return new TimeSpan(hours, minutes, 0);
+        }
+
+        return fallback;
+    }
+
+    private static string FormatClock(TimeSpan value)
+        => $"{Math.Clamp(value.Hours, 0, 23):00}:{Math.Clamp(value.Minutes, 0, 59):00}";
 }
