@@ -255,6 +255,32 @@
                                                     TextTrimming="CharacterEllipsis"
                                                     TextWrapping="WrapWholeWords"
                                                     Visibility="{x:Bind ContentVisibility}" />
+                                                <ItemsRepeater
+                                                    HorizontalAlignment="Left"
+                                                    ItemsSource="{x:Bind Stickers, Mode=OneWay}"
+                                                    Visibility="{x:Bind StickersVisibility, Mode=OneWay}">
+                                                    <ItemsRepeater.Layout>
+                                                        <UniformGridLayout
+                                                            ItemsStretch="None"
+                                                            MinColumnSpacing="6"
+                                                            MinRowSpacing="6"
+                                                            Orientation="Horizontal" />
+                                                    </ItemsRepeater.Layout>
+                                                    <ItemsRepeater.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:MessageStickerViewModel">
+                                                            <controls:FastWin2DImage
+                                                                Width="48"
+                                                                Height="48"
+                                                                CornerRadius="6"
+                                                                DecodeWidth="256"
+                                                                EnableFadeIn="True"
+                                                                ShowPlaceholder="True"
+                                                                Source="{x:Bind FileId, Mode=OneWay}"
+                                                                Stretch="Uniform"
+                                                                ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
+                                                        </DataTemplate>
+                                                    </ItemsRepeater.ItemTemplate>
+                                                </ItemsRepeater>
                                                 <Grid>
                                                     <TextBlock Style="{StaticResource ExploreSecondaryTextStyle}" Text="{x:Bind StatsText, Mode=OneWay}" />
                                                     <FontIcon
@@ -1151,6 +1177,32 @@
                                                             TextTrimming="CharacterEllipsis"
                                                             TextWrapping="WrapWholeWords"
                                                             Visibility="{x:Bind ContentVisibility}" />
+                                                        <ItemsRepeater
+                                                            HorizontalAlignment="Left"
+                                                            ItemsSource="{x:Bind Stickers, Mode=OneWay}"
+                                                            Visibility="{x:Bind StickersVisibility, Mode=OneWay}">
+                                                            <ItemsRepeater.Layout>
+                                                                <UniformGridLayout
+                                                                    ItemsStretch="None"
+                                                                    MinColumnSpacing="6"
+                                                                    MinRowSpacing="6"
+                                                                    Orientation="Horizontal" />
+                                                            </ItemsRepeater.Layout>
+                                                            <ItemsRepeater.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:MessageStickerViewModel">
+                                                                    <controls:FastWin2DImage
+                                                                        Width="44"
+                                                                        Height="44"
+                                                                        CornerRadius="6"
+                                                                        DecodeWidth="256"
+                                                                        EnableFadeIn="True"
+                                                                        ShowPlaceholder="True"
+                                                                        Source="{x:Bind FileId, Mode=OneWay}"
+                                                                        Stretch="Uniform"
+                                                                        ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
+                                                                </DataTemplate>
+                                                            </ItemsRepeater.ItemTemplate>
+                                                        </ItemsRepeater>
                                                     </StackPanel>
                                                 </Button>
                                                 <Button

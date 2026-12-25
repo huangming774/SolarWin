@@ -345,6 +345,16 @@ public interface ISolarApiClient
         bool recycled = false,
         CancellationToken cancellationToken = default);
 
+    /// <summary>GET /drive/files/root/children or /drive/files/{folderId}/children (indexed Drive tree).</summary>
+    Task<List<SnCloudFile>> GetIndexedDriveFilesAsync(
+        string? folderId = null,
+        int offset = 0,
+        int take = 40,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>GET /drive/files/{fileId} — fetch single cloud file metadata by ID.</summary>
+    Task<SnCloudFile> GetCloudFileInfoAsync(string fileId, CancellationToken cancellationToken = default);
+
     Task<SnCloudFile> CreateFolderAsync(string name, string? parentId, CancellationToken cancellationToken = default);
 
     Task<SnCloudFile> RenameFileAsync(string fileId, string newName, CancellationToken cancellationToken = default);
@@ -392,7 +402,10 @@ public interface ISolarApiClient
     /// <summary>GET /stargate/wallets — current default wallet.</summary>
     Task<SnWallet?> GetWalletAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>POST /stargate/wallets — create a personal wallet.</summary>
+    /// <summary>GET /stargate/wallets/{id} — specific wallet by ID.</summary>
+    Task<SnWallet> GetWalletByIdAsync(Guid walletId, CancellationToken cancellationToken = default);
+
+    /// <summary>POST /stargate/wallets — create a personal or realm wallet.</summary>
     Task<SnWallet> CreateWalletAsync(CreateWalletRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>POST /stargate/wallets/{id}/default — set the default wallet.</summary>
@@ -401,8 +414,23 @@ public interface ISolarApiClient
     /// <summary>POST /stargate/wallets/{id}/public-id/(enable|disable) — change public ID availability.</summary>
     Task<SnWallet> SetWalletPublicIdEnabledAsync(Guid walletId, bool enabled, CancellationToken cancellationToken = default);
 
+    /// <summary>GET /stargate/accounts/me/pin-status — check whether account has a PIN and requires validation.</summary>
+    Task<WalletPinStatusResponse> GetWalletPinStatusAsync(CancellationToken cancellationToken = default);
+
     /// <summary>GET /stargate/wallets/stats — filtered wallet statistics.</summary>
     Task<SnWalletStats> GetWalletStatsAsync(Guid walletId, string currency, int period = 30, CancellationToken cancellationToken = default);
+
+    /// <summary>GET /stargate/wallets/exchange — configured one-way currency exchange options.</summary>
+    Task<List<SnWalletExchangeOption>> GetWalletExchangeOptionsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>POST /stargate/wallets/exchange — exchange currency from the selected wallet.</summary>
+    Task<SnWalletExchangeResponse> ExchangeWalletCurrencyAsync(WalletExchangeRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>POST /stargate/wallets/transfer/requests — create a locked transfer request link/QR.</summary>
+    Task<WalletTransferRequestData> CreateWalletTransferRequestAsync(CreateWalletTransferRequestBody request, CancellationToken cancellationToken = default);
+
+    /// <summary>GET /stargate/wallets/transfer/requests/{id} — fetch transfer request details.</summary>
+    Task<WalletTransferRequestData> GetWalletTransferRequestAsync(Guid requestId, CancellationToken cancellationToken = default);
 
     /// <summary>GET /stargate/wallets/transactions — transaction history.</summary>
     Task<List<SnWalletTransaction>> GetTransactionsAsync(
@@ -424,6 +452,54 @@ public interface ISolarApiClient
 
     /// <summary>POST /stargate/wallets/transactions/{id}/reject — reject and refund a pending transaction.</summary>
     Task<SnWalletTransaction> RejectWalletTransactionAsync(Guid transactionId, CancellationToken cancellationToken = default);
+
+    /// <summary>GET /stargate/wallets/funds — created funds (cheques) list.</summary>
+    Task<List<SnWalletFund>> GetWalletFundsAsync(int offset = 0, int take = 20, CancellationToken cancellationToken = default);
+
+    /// <summary>GET /stargate/wallets/funds/{id} — specific fund (cheque) details.</summary>
+    Task<SnWalletFund> GetWalletFundAsync(Guid fundId, CancellationToken cancellationToken = default);
+
+    /// <summary>POST /stargate/wallets/funds — create a new fund (cheque).</summary>
+    Task<SnWalletFund> CreateWalletFundAsync(CreateWalletFundRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>POST /stargate/wallets/funds/{id}/order — create payment order for an unpaid fund.</summary>
+    Task<SnWalletOrder> CreateWalletFundOrderAsync(Guid fundId, CancellationToken cancellationToken = default);
+
+    /// <summary>POST /stargate/wallets/funds/{id}/receive — claim/receive a fund share.</summary>
+    Task ReceiveWalletFundAsync(Guid fundId, CancellationToken cancellationToken = default);
+
+    /// <summary>POST /stargate/wallets/funds/{id}/contribute — contribute to a raising fund.</summary>
+    Task<SnWalletTransaction> ContributeWalletFundAsync(Guid fundId, decimal amount, CancellationToken cancellationToken = default);
+
+    /// <summary>GET /stargate/wallets/funds/{id}/contributors — list contributors of a raising fund.</summary>
+    Task<List<SnWalletFundRecipient>> GetWalletFundContributorsAsync(Guid fundId, CancellationToken cancellationToken = default);
+
+    /// <summary>GET /stargate/wallets/funds/recipients — received fund records for the current account.</summary>
+    Task<List<SnWalletFundRecipient>> GetWalletFundRecipientsAsync(int offset = 0, int take = 20, CancellationToken cancellationToken = default);
+
+    /// <summary>DELETE /stargate/wallets/funds/{id} — delete a fund.</summary>
+    Task DeleteWalletFundAsync(Guid fundId, CancellationToken cancellationToken = default);
+
+    /// <summary>GET /stargate/orders/mine — purchase orders associated with user's wallets.</summary>
+    Task<List<SnWalletOrder>> GetMyWalletOrdersAsync(int offset = 0, int take = 20, string? status = null, CancellationToken cancellationToken = default);
+
+    /// <summary>GET /stargate/orders/mine/{id} — single order details.</summary>
+    Task<SnWalletOrder> GetMyWalletOrderAsync(Guid orderId, CancellationToken cancellationToken = default);
+
+    /// <summary>POST /stargate/orders/{id}/pay — pay a pending order via Solarpay.</summary>
+    Task<SnWalletOrder> PayWalletOrderAsync(Guid orderId, PayWalletOrderRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>GET /stargate/invoices/mine — invoices queued for the current user.</summary>
+    Task<List<SnWalletInvoice>> GetMyWalletInvoicesAsync(int offset = 0, int take = 20, string? status = null, CancellationToken cancellationToken = default);
+
+    /// <summary>GET /stargate/invoices/mine/{id} — single invoice details.</summary>
+    Task<SnWalletInvoice> GetMyWalletInvoiceAsync(Guid invoiceId, CancellationToken cancellationToken = default);
+
+    /// <summary>POST /stargate/invoices/mine/{id}/pay — pay an open invoice.</summary>
+    Task<SnWalletInvoice> PayMyWalletInvoiceAsync(Guid invoiceId, CancellationToken cancellationToken = default);
+
+    /// <summary>POST /stargate/wallets/funds/{fundId}/receive — claim / receive a wallet fund / check.</summary>
+    Task ClaimWalletFundAsync(Guid fundId, CancellationToken cancellationToken = default);
 
     /// <summary>GET /stargate/subscriptions/groups/solian.stellar — current Stellar plan and catalog.</summary>
     Task<SnStellarSubscriptionGroup> GetStellarSubscriptionGroupAsync(CancellationToken cancellationToken = default);
@@ -739,7 +815,12 @@ public interface ISolarApiClient
 
     Task<SnUserCalendarEvent> CreateCalendarEventAsync(CreateCalendarEventRequest request, CancellationToken cancellationToken = default);
 
+    Task<SnUserCalendarEvent?> GetCalendarEventByIdAsync(Guid eventId, CancellationToken cancellationToken = default);
+
     Task DeleteCalendarEventAsync(Guid eventId, CancellationToken cancellationToken = default);
+
+    // Pulsar / Work status shelves
+    Task<List<PulsarCollection>> GetPulsarCollectionsAsync(int offset = 0, int take = 50, CancellationToken cancellationToken = default);
 
     // Tickets
     Task<List<SnTicket>> GetMyTicketsAsync(CancellationToken cancellationToken = default, int offset = 0, int take = 20);

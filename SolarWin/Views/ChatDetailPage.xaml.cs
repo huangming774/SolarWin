@@ -92,6 +92,7 @@ public sealed partial class ChatDetailPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        StopAndDisposeVoicePlayer();
         ViewModel.SetCallVideoPreviewVisible(false);
         CancelThumbnailLoads();
         ViewModel.StopPolling();
@@ -135,6 +136,7 @@ public sealed partial class ChatDetailPage : Page
         }
 
         _windowWasInactive = false;
+        StopAndDisposeVoicePlayer();
         HideActions();
         _hideActions.Tick -= HideActions_OnTick;
         CancelAnchorRestore();

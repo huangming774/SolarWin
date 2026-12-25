@@ -17,6 +17,7 @@ public partial class SphereExploreViewModel : ObservableObject
     private readonly ISolarApiClient _api;
     private readonly IToastService _toast;
     private readonly DysonFileImageLoader _imageLoader;
+    private readonly IStickerResolverService _stickerResolver;
     private readonly bool[] _tabLoaded = new bool[5];
     private int _activeTabIndex;
     internal NavigationRefresh RefreshOnEntry { get; } = new(TimeSpan.FromMinutes(1));
@@ -24,11 +25,13 @@ public partial class SphereExploreViewModel : ObservableObject
     public SphereExploreViewModel(
         ISolarApiClient api,
         IToastService toast,
-        DysonFileImageLoader imageLoader)
+        DysonFileImageLoader imageLoader,
+        IStickerResolverService stickerResolver)
     {
         _api = api;
         _toast = toast;
         _imageLoader = imageLoader;
+        _stickerResolver = stickerResolver;
     }
 
     public RangeObservableCollection<SocialListItemViewModel> MyPublishers { get; } = [];
@@ -479,6 +482,7 @@ public partial class SphereExploreViewModel : ObservableObject
             items[i] = new PostItemViewModel(prepared[i], _imageLoader);
         }
 
+        _ = PostStickerHydrator.HydrateAsync(_stickerResolver, items);
         return items;
     }
 
@@ -528,6 +532,11 @@ public partial class SphereExploreViewModel : ObservableObject
     private async Task LoadStickersAsync()
     {
         var packs = await _api.GetMyStickerPacksAsync().ConfigureAwait(true);
+        foreach (var ownership in packs)
+        {
+            _stickerResolver.RememberPack(ownership.Pack, ownership.Pack?.Stickers);
+        }
+
         ReplaceAll(StickerPacks, packs.Select(o => new StickerPackItemViewModel(o, _imageLoader)));
         NotifyStickerProperties();
     }
@@ -955,7 +964,7 @@ public partial class SphereExploreViewModel : ObservableObject
             return;
         }
 
-        await LoadPackContentAsync(item.PackId, item.Title).ConfigureAwait(true);
+        await LoadPackContentAsync(item.PackId, item.Title, item.Pack).ConfigureAwait(true);
     }
 
     public void OpenPackFromStickerHit(StickerItemViewModel? sticker)
@@ -965,10 +974,10 @@ public partial class SphereExploreViewModel : ObservableObject
             return;
         }
 
-        _ = LoadPackContentAsync(sticker.PackId, sticker.Title);
+        _ = LoadPackContentAsync(sticker.PackId, sticker.Title, pack: null);
     }
 
-    private async Task LoadPackContentAsync(Guid packId, string? title)
+    private async Task LoadPackContentAsync(Guid packId, string? title, StickerPack? pack = null)
     {
         if (packId == Guid.Empty)
         {
@@ -984,6 +993,7 @@ public partial class SphereExploreViewModel : ObservableObject
             NotifyOpenPackProperties();
 
             var stickers = await _api.GetStickerPackContentAsync(packId).ConfigureAwait(true);
+            _stickerResolver.RememberPack(pack, stickers);
             ReplaceAll(
                 OpenPackStickers,
                 stickers.OrderBy(x => x.Order).ThenBy(x => x.Name)

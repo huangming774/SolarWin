@@ -44,6 +44,7 @@ public sealed partial class PostsPage : Page
     {
         base.OnNavigatedTo(e);
         ResetThumbnailLoads();
+        ViewModel.RefreshAiAvailability();
         ViewModel.CaptureViewport = _viewport.Capture;
         ViewModel.RestoreViewport = _viewport.Restore;
         _viewport.Restore(ViewModel.Anchor);
@@ -289,6 +290,8 @@ public sealed partial class PostsPage : Page
         if (e.ClickedItem is StickerPickItem item && ViewModel.AddPostSticker(item))
         {
             StickerPickerFlyout.Hide();
+            ComposerTextBox.Focus(FocusState.Programmatic);
+            ComposerTextBox.SelectionStart = ComposerTextBox.Text.Length;
         }
     }
 
@@ -443,6 +446,22 @@ public sealed partial class PostsPage : Page
         }
     }
 
+    private async void TranslatePost_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            await ViewModel.ToggleTranslateAsync(item, forceRefresh: false).ConfigureAwait(true);
+        }
+    }
+
+    private async void RetranslatePost_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            await ViewModel.ToggleTranslateAsync(item, forceRefresh: true).ConfigureAwait(true);
+        }
+    }
+
     private void AuthorAvatar_OnClick(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: PostItemViewModel item })
@@ -463,7 +482,7 @@ public sealed partial class PostsPage : Page
     {
         if (sender is FrameworkElement { Tag: PostItemViewModel item })
         {
-            await ShowPostImagePreviewAsync(item).ConfigureAwait(true);
+            await ShowPostImagePreviewAsync(item, initialIndex: 0).ConfigureAwait(true);
         }
     }
 
@@ -471,31 +490,31 @@ public sealed partial class PostsPage : Page
     {
         if (sender is FrameworkElement { Tag: PostImagePreviewItem tile })
         {
-            await ImagePreviewHelper.ShowAsync(
+            var gallery = tile.GalleryImages.Count > 0
+                ? tile.GalleryImages
+                : [new ImagePreviewGalleryItem(tile.ThumbnailUrl, tile.FullUrl)];
+            await ImagePreviewHelper.ShowGalleryAsync(
                 XamlRoot,
-                imageUrl: tile.ThumbnailUrl,
-                title: tile.PreviewTitle,
-                fullResUrl: tile.FullUrl,
+                gallery,
+                initialIndex: tile.Index,
                 imageLoader: _imageLoader).ConfigureAwait(true);
         }
     }
 
-    private async Task ShowPostImagePreviewAsync(PostItemViewModel item)
+    private async Task ShowPostImagePreviewAsync(PostItemViewModel item, int initialIndex = 0)
     {
-        var thumbUrl = item.FirstImageUrl;
-        var fullUrl = item.FullImageUrls.Count > 0
-            ? item.FullImageUrls[0]
-            : thumbUrl;
-        if (string.IsNullOrWhiteSpace(thumbUrl) && string.IsNullOrWhiteSpace(fullUrl))
+        var gallery = item.GalleryImages.Count > 0
+            ? item.GalleryImages
+            : ImagePreviewLayout.BuildGalleryItems(item.ImageUrls, item.FullImageUrls);
+        if (gallery.Count == 0)
         {
             return;
         }
 
-        await ImagePreviewHelper.ShowAsync(
+        await ImagePreviewHelper.ShowGalleryAsync(
             XamlRoot,
-            imageUrl: fullUrl ?? thumbUrl,
-            title: "图片预览",
-            fullResUrl: fullUrl,
+            gallery,
+            initialIndex: initialIndex,
             imageLoader: _imageLoader).ConfigureAwait(true);
     }
 

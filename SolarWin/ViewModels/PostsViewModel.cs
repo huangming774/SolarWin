@@ -24,6 +24,8 @@ public partial class PostsViewModel : ObservableObject
     private readonly IToastService _toast;
     private readonly DysonFileImageLoader _imageLoader;
     private readonly IAuthService _auth;
+    private readonly IPostTranslationService _translator;
+    private readonly IStickerResolverService _stickerResolver;
     private readonly List<(StickerPack Pack, List<SnSticker> Stickers)> _postStickerPackCache = [];
 
     private int _accountVersion;
@@ -53,13 +55,29 @@ public partial class PostsViewModel : ObservableObject
         IToastService toast,
         DysonFileImageLoader imageLoader,
         IAuthService auth,
-        AuthSessionGate session)
+        AuthSessionGate session,
+        IPostTranslationService translator,
+        IStickerResolverService stickerResolver)
     {
         _api = api;
         _toast = toast;
         _imageLoader = imageLoader;
         _auth = auth;
         _session = session;
+        _translator = translator;
+        _stickerResolver = stickerResolver;
+        AppSettings.AiConfigurationChanged += (_, _) =>
+        {
+            var dq = App.DispatcherQueue;
+            if (dq is not null)
+            {
+                dq.TryEnqueue(RefreshAiAvailability);
+            }
+            else
+            {
+                RefreshAiAvailability();
+            }
+        };
         _accountId = auth.CurrentAccount?.Id;
         _sessionVersion = session.Version;
         _tabs[0] = _window;
@@ -306,6 +324,7 @@ public partial class PostsViewModel : ObservableObject
                 }
 
                 _postStickerPackCache.Add((pack, stickers));
+                _stickerResolver.RememberPack(pack, stickers);
                 PostStickerPacks.Add(new StickerPackTabItem
                 {
                     PackId = pack.Id,
@@ -381,7 +400,36 @@ public partial class PostsViewModel : ObservableObject
 
     public bool AddPostSticker(StickerPickItem? item)
     {
-        if (item is null || string.IsNullOrWhiteSpace(item.ImageFileId))
+        if (item is null)
+        {
+            _toast.Warning("贴纸不可用");
+            return false;
+        }
+
+        var prefix = item.PackPrefix?.Trim() ?? string.Empty;
+        var slug = item.Slug?.Trim() ?? string.Empty;
+        if (prefix.Length > 0 && slug.Length > 0)
+        {
+            if (!IsComposerEnabled)
+            {
+                return false;
+            }
+
+            var placeholder = $":{prefix}+{slug}:";
+            if (!string.IsNullOrWhiteSpace(item.ImageFileId))
+            {
+                _stickerResolver.Remember(placeholder, item.ImageFileId, item.Title);
+            }
+
+            NewPostContent = string.IsNullOrEmpty(NewPostContent)
+                ? placeholder
+                : NewPostContent + placeholder;
+            NotifyComposer();
+            _toast.Success("贴纸已插入");
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(item.ImageFileId))
         {
             _toast.Warning("贴纸图片不可用");
             return false;
@@ -516,7 +564,11 @@ public partial class PostsViewModel : ObservableObject
                 StatusText = FormatStatusText();
                 RestoreViewport?.Invoke(Anchor);
                 IsBusy = IsLoadingMore = false;
-                if (!NeedsInitialLoad) return;
+                if (!NeedsInitialLoad)
+                {
+                    _ = PostStickerHydrator.HydrateAsync(_stickerResolver, _window.Rows, ct);
+                    return;
+                }
             }
 
             IsBusy = true;
@@ -580,6 +632,7 @@ public partial class PostsViewModel : ObservableObject
             ct.ThrowIfCancellationRequested();
             if (generation != _loadGeneration) return;
             CommitPage(page, initial: true);
+            _ = PostStickerHydrator.HydrateAsync(_stickerResolver, _window.Rows, ct);
         }
         catch (Exception) when (ct.IsCancellationRequested || generation != _loadGeneration) { }
         catch (OperationCanceledException)
@@ -650,10 +703,12 @@ public partial class PostsViewModel : ObservableObject
             ct.ThrowIfCancellationRequested();
             if (generation != _loadGeneration) return;
 
-            await Items.AppendWindowAsync(MaterializeFeedItems(prepared), MaxFeedItems, ct);
+            var added = MaterializeFeedItems(prepared).ToList();
+            await Items.AppendWindowAsync(added, MaxFeedItems, ct);
             ct.ThrowIfCancellationRequested();
             if (generation != _loadGeneration) return;
             CommitPage(page, initial: false);
+            _ = PostStickerHydrator.HydrateAsync(_stickerResolver, added, ct);
         }
         catch (Exception) when (ct.IsCancellationRequested || generation != _loadGeneration) { }
         catch (OperationCanceledException)
@@ -671,6 +726,42 @@ public partial class PostsViewModel : ObservableObject
                 NotifyFeedUiState();
             }
         }
+    }
+
+    public void RefreshAiAvailability()
+    {
+        var configured = _translator.IsConfigured;
+        for (var i = 0; i < Items.Count; i++)
+        {
+            Items[i].RefreshAiAvailability(configured);
+        }
+
+        foreach (var tab in _tabs.Values)
+        {
+            for (var i = 0; i < tab.Rows.Length; i++)
+            {
+                tab.Rows[i].RefreshAiAvailability(configured);
+            }
+        }
+
+        if (_searchWindow is { Rows: { Length: > 0 } searchRows })
+        {
+            for (var i = 0; i < searchRows.Length; i++)
+            {
+                searchRows[i].RefreshAiAvailability(configured);
+            }
+        }
+    }
+
+    public async Task ToggleTranslateAsync(PostItemViewModel? item, bool forceRefresh = false)
+    {
+        if (item is null)
+        {
+            return;
+        }
+
+        using var cts = _session.LinkCancellation(_sessionVersion, CancellationToken.None);
+        await item.TranslateOrToggleAsync(_translator, forceRefresh, cts.Token).ConfigureAwait(true);
     }
 
     public async Task ToggleLikeAsync(PostItemViewModel? item)
@@ -1043,7 +1134,9 @@ public partial class PostsViewModel : ObservableObject
             {
                 try
                 {
-                    Items.Insert(0, new PostItemViewModel(created, _imageLoader, bindCachedImages: false));
+                    var createdCard = new PostItemViewModel(created, _imageLoader, bindCachedImages: false);
+                    Items.Insert(0, createdCard);
+                    _ = PostStickerHydrator.HydrateSingleAsync(_stickerResolver, createdCard);
                 }
                 catch
                 {
@@ -1078,7 +1171,9 @@ public partial class PostsViewModel : ObservableObject
                     HydrateCreatedAttachments(created, pendingAttachments);
                     if (!HasActiveSearch && FeedModeIndex != 2)
                     {
-                        Items.Insert(0, new PostItemViewModel(created, _imageLoader, bindCachedImages: false));
+                        var createdCard = new PostItemViewModel(created, _imageLoader, bindCachedImages: false);
+                        Items.Insert(0, createdCard);
+                        _ = PostStickerHydrator.HydrateSingleAsync(_stickerResolver, createdCard);
                     }
 
                     NewPostTitle = string.Empty;

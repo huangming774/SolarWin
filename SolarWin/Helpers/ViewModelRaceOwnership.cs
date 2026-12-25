@@ -26,6 +26,17 @@ public static class ViewModelRaceOwnership
            && snapshotOffset == currentOffset
            && string.Equals(snapshotDirection, currentDirection, StringComparison.Ordinal);
 
+    public static bool OwnsWalletCursorPage(
+        int snapshotVersion,
+        int currentVersion,
+        int snapshotOffset,
+        int currentOffset,
+        string? snapshotFilter = null,
+        string? currentFilter = null)
+        => snapshotVersion == currentVersion
+           && snapshotOffset == currentOffset
+           && string.Equals(snapshotFilter, currentFilter, StringComparison.Ordinal);
+
     public static bool OwnsConversation(int snapshotGeneration, int currentGeneration)
         => snapshotGeneration == currentGeneration;
 }

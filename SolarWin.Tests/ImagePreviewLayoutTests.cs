@@ -36,4 +36,47 @@ public class ImagePreviewLayoutTests
         Assert.Equal(expected, ImagePreviewLayout.ZoomOffset(
             offset, pointer, viewport, content, oldZoom, newZoom), 6);
     }
+
+    [Fact]
+    public void BuildGalleryItemsPairsSeedsAndFullResUrlsIncludingOverflowBeyondFour()
+    {
+        var thumbs = new[] { "t1", "t2", "t3", "t4", "t5", "t6" };
+        var fulls = new[] { "f1", "f2", "f3", "f4", "f5" };
+
+        var gallery = ImagePreviewLayout.BuildGalleryItems(thumbs, fulls);
+
+        Assert.Equal(6, gallery.Count);
+        Assert.Equal(new ImagePreviewGalleryItem("t1", "f1"), gallery[0]);
+        Assert.Equal(new ImagePreviewGalleryItem("t5", "f5"), gallery[4]);
+        // Falls back to seed when full-res slot is missing
+        Assert.Equal(new ImagePreviewGalleryItem("t6", "t6"), gallery[5]);
+    }
+
+    [Fact]
+    public void TryStepIndexAndCanNavigateRespectGalleryBounds()
+    {
+        Assert.False(ImagePreviewLayout.CanGoPrevious(0, 3));
+        Assert.True(ImagePreviewLayout.CanGoNext(0, 3));
+        Assert.False(ImagePreviewLayout.TryStepIndex(0, -1, 3, out var stayedStart));
+        Assert.Equal(0, stayedStart);
+
+        Assert.True(ImagePreviewLayout.TryStepIndex(0, 1, 3, out var second));
+        Assert.Equal(1, second);
+        Assert.True(ImagePreviewLayout.CanGoPrevious(second, 3));
+        Assert.True(ImagePreviewLayout.CanGoNext(second, 3));
+
+        Assert.True(ImagePreviewLayout.TryStepIndex(second, 1, 3, out var last));
+        Assert.Equal(2, last);
+        Assert.True(ImagePreviewLayout.CanGoPrevious(last, 3));
+        Assert.False(ImagePreviewLayout.CanGoNext(last, 3));
+        Assert.False(ImagePreviewLayout.TryStepIndex(last, 1, 3, out var stayedEnd));
+        Assert.Equal(2, stayedEnd);
+    }
+
+    [Fact]
+    public void FormatGalleryTitleIncludesOneBasedPositionForMultiImagePosts()
+    {
+        Assert.Equal("图片预览", ImagePreviewLayout.FormatGalleryTitle("图片预览", 0, 1));
+        Assert.Equal("图片预览 (2 / 5)", ImagePreviewLayout.FormatGalleryTitle("图片预览", 1, 5));
+    }
 }

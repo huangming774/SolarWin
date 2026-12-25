@@ -12,9 +12,11 @@ public sealed partial class MessageBodyTemplateSelector : DataTemplateSelector, 
     public DataTemplate Media { get; set; } = null!;
     public DataTemplate Sticker { get; set; } = null!;
     public DataTemplate Forward { get; set; } = null!;
+    public DataTemplate Rich { get; set; } = null!;
 
     protected override DataTemplate SelectTemplateCore(object item) => item switch
     {
+        MessageItemViewModel message when message.HasEmbeds || message.IsVoiceMessage => Rich,
         MessageItemViewModel { HasForwardedPreview: true } => Forward,
         MessageItemViewModel { HasAttachments: true } => Media,
         MessageItemViewModel message when message.HasStickers || message.StickerPlaceholders.Count > 0 => Sticker,

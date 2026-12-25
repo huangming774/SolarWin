@@ -41,6 +41,10 @@ public sealed class PreparedPostData
     public string? VideoSourceKey { get; init; }
     public required string VideoName { get; init; }
     public required string VideoMimeType { get; init; }
+    public IReadOnlyList<string> StickerPlaceholders { get; init; } = [];
+    public IReadOnlyList<string> ForwardedStickerPlaceholders { get; init; } = [];
+    public bool IsTranslatableEnglish { get; init; }
+    public string TranslationSourceText { get; init; } = string.Empty;
 }
 
 /// <summary>
@@ -54,6 +58,7 @@ public static class PostPrepPipeline
     public const string DefaultLikeSymbol = "thumb_up";
 
     private static readonly List<string> EmptyUrlList = [];
+    private static readonly string[] EmptyStickerList = [];
     private static readonly PostImageTileDescriptor[] EmptyTileList = [];
 
     /// <summary>
@@ -89,27 +94,57 @@ public static class PostPrepPipeline
 
         var title = post.Title?.Trim() ?? string.Empty;
         var hasTitle = !string.IsNullOrWhiteSpace(title);
-        var contentText = PostPresentationRules.NormalizeContent(post.Content, post.Description);
+        var rawContentText = PostPresentationRules.NormalizeContent(post.Content, post.Description);
+        var stickerPlaceholders = MessageTextScanner.ExtractStickerPlaceholders(rawContentText);
+        var contentText = stickerPlaceholders.Count > 0
+            ? MessageTextScanner.StripStickerPlaceholders(rawContentText).Trim()
+            : rawContentText;
+        var headlineContent = !string.IsNullOrWhiteSpace(contentText)
+            ? contentText
+            : (stickerPlaceholders.Count > 0 ? "[贴纸]" : contentText);
         var displayHeadline = PostPresentationRules.BuildDisplayHeadline(
             hasTitle ? title : null,
-            contentText,
+            headlineContent,
             authorName);
 
         var forwardedAuthor = string.Empty;
         var forwardedContent = string.Empty;
+        var fullForwardedText = string.Empty;
         string? forwardedText = null;
+        IReadOnlyList<string> forwardedStickerPlaceholders = EmptyStickerList;
         if (post.ForwardedPost is { } forwarded)
         {
             var fwdAuthor = forwarded.Publisher?.Nick ?? forwarded.Publisher?.Name ?? "未知";
+            var fwdRawBody = PostPresentationRules.NormalizeContent(forwarded.Content, forwarded.Description);
+            var fwdStickers = MessageTextScanner.ExtractStickerPlaceholders(fwdRawBody);
+            if (fwdStickers.Count > 0)
+            {
+                forwardedStickerPlaceholders = fwdStickers;
+            }
+
+            var fwdCleanBody = fwdStickers.Count > 0
+                ? MessageTextScanner.StripStickerPlaceholders(fwdRawBody).Trim()
+                : fwdRawBody;
+            fullForwardedText = PostTranslationRules.CombineTitleAndBody(forwarded.Title, fwdCleanBody);
             var fwdContent = PostPresentationRules.TruncatePreview(
-                PostPresentationRules.NormalizeContent(forwarded.Content, forwarded.Description),
+                fwdCleanBody,
                 maxLength: 200);
             forwardedAuthor = fwdAuthor;
             forwardedContent = fwdContent;
-            forwardedText = string.IsNullOrEmpty(fwdContent)
-                ? $"转发自 {fwdAuthor}"
-                : $"转发自 {fwdAuthor}：{fwdContent}";
+            forwardedText = !string.IsNullOrEmpty(fwdContent)
+                ? $"转发自 {fwdAuthor}：{fwdContent}"
+                : fwdStickers.Count > 0
+                    ? $"转发自 {fwdAuthor}：[贴纸]"
+                    : $"转发自 {fwdAuthor}";
         }
+
+        var translationSourceText = PostTranslationRules.BuildTranslationSourceText(
+            title,
+            contentText,
+            forwardedAuthor,
+            fullForwardedText,
+            post.Language);
+        var isTranslatableEnglish = translationSourceText.Length > 0;
 
         var nowLocal = referenceLocalNow ?? DateTimeOffset.Now;
         var timeText = FormatTime(post.PublishedAt ?? post.CreatedAt, nowLocal);
@@ -204,6 +239,10 @@ public static class PostPrepPipeline
             VideoSourceKey = videoSourceKey,
             VideoName = videoName,
             VideoMimeType = videoMimeType,
+            StickerPlaceholders = stickerPlaceholders.Count > 0 ? stickerPlaceholders : EmptyStickerList,
+            ForwardedStickerPlaceholders = forwardedStickerPlaceholders,
+            IsTranslatableEnglish = isTranslatableEnglish,
+            TranslationSourceText = translationSourceText,
         };
     }
 

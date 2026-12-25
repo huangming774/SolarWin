@@ -122,13 +122,16 @@ internal static class MessagePrepPipeline
         var isImageType = string.Equals(message.Type, "image", StringComparison.OrdinalIgnoreCase)
             || string.Equals(message.Type, "media", StringComparison.OrdinalIgnoreCase)
             || string.Equals(message.Type, "sticker", StringComparison.OrdinalIgnoreCase);
+        var isVoiceOrEmbedOnly = string.Equals(message.Type, "voice", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(message.Type, "audio", StringComparison.OrdinalIgnoreCase)
+            || HasRichMetaPayload(message.Meta);
 
         var rawContent = string.IsNullOrWhiteSpace(message.Content)
             ? (message.IsEncrypted
                 ? "（加密消息）"
-                : isImageType
+                : (isImageType || isVoiceOrEmbedOnly || message.Attachments is { Count: > 0 })
                     ? string.Empty
-                    : (message.Attachments is { Count: > 0 } ? string.Empty : $"[{message.Type ?? "消息"}]"))
+                    : $"[{message.Type ?? "消息"}]")
             : message.Content!;
 
         // URL schemes and sticker tokens need ':', code fences need a backtick.
@@ -183,5 +186,30 @@ internal static class MessagePrepPipeline
         }
 
         return results;
+    }
+
+    private static bool HasRichMetaPayload(Dictionary<string, System.Text.Json.JsonElement>? meta)
+    {
+        if (meta is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        if (meta.TryGetValue("embeds", out var embeds)
+            && embeds.ValueKind == System.Text.Json.JsonValueKind.Array
+            && embeds.GetArrayLength() > 0)
+        {
+            return true;
+        }
+
+        return meta.ContainsKey("voice_url")
+               || meta.ContainsKey("survey_id")
+               || meta.ContainsKey("fund_id")
+               || meta.ContainsKey("calendar_event_id")
+               || meta.ContainsKey("location_name")
+               || meta.ContainsKey("location_address")
+               || meta.ContainsKey("location_wkt")
+               || meta.ContainsKey("file_id")
+               || meta.ContainsKey("attachment_ids");
     }
 }

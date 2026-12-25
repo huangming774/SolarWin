@@ -206,6 +206,7 @@ public partial class ChatDetailViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RoomInitials))]
+    [NotifyPropertyChangedFor(nameof(ComposerPlaceholderText))]
     public partial string RoomTitle { get; set; } = "聊天";
 
     [ObservableProperty]
@@ -630,6 +631,7 @@ public partial class ChatDetailViewModel : ObservableObject
         Draft = string.Empty;
         ReplyTarget = null;
         ClearPendingImage();
+        ResetComposerExtendedState();
         ErrorMessage = null;
         _voiceLimitStopRequested = 0;
         IsLoadingMore = false;
@@ -876,8 +878,13 @@ public partial class ChatDetailViewModel : ObservableObject
         IsDraftEnabled = sendAllowed && !IsUploadingImage && !IsRecording && !IsSendingVoice;
         IsComposerEnabled = IsDraftEnabled;
         CanSend = IsComposerEnabled
-            && (!string.IsNullOrWhiteSpace(Draft) || !string.IsNullOrWhiteSpace(PendingImageFileId));
-        PendingImagePanelOpacity = string.IsNullOrWhiteSpace(PendingImageFileId) && string.IsNullOrWhiteSpace(PendingImageName)
+            && (!string.IsNullOrWhiteSpace(Draft)
+                || PendingAttachments.Count > 0
+                || !string.IsNullOrWhiteSpace(PendingImageFileId)
+                || PendingEmbeds.Count > 0);
+        PendingImagePanelOpacity = PendingAttachments.Count == 0
+            && string.IsNullOrWhiteSpace(PendingImageFileId)
+            && string.IsNullOrWhiteSpace(PendingImageName)
             ? 0.0
             : 1.0;
     }
@@ -898,6 +905,8 @@ public partial class ChatDetailViewModel : ObservableObject
             RecordingElapsedText = "0:00";
         }
         E2eeStatusText = _requiresUnavailableMlsState ? "MLS: 正在加载本机加密群组状态…" : "E2EE: 未启用";
+        OnPropertyChanged(nameof(LocationFeatureVisibility));
+        UpdatePeerStatusBanner(directStatus: null);
         UpdateCanSend();
         EnableMlsCommand.NotifyCanExecuteChanged();
         RecoverMlsCommand.NotifyCanExecuteChanged();
@@ -1733,6 +1742,7 @@ public partial class ChatDetailViewModel : ObservableObject
                 if (!IsStaleLoad(generation, roomId, cancellationToken))
                 {
                     OnlineStatusText = text;
+                    UpdatePeerStatusBanner(online.DirectMessageStatus, presenceMembers);
                 }
             }).ConfigureAwait(false);
         }
@@ -3420,6 +3430,7 @@ public partial class ChatDetailViewModel : ObservableObject
                 .ConfigureAwait(true);
 
             await AddMessageInternalAsync(sent, playSendAnimation: true);
+            IsVoiceComposeMode = false;
             _toast.Success($"语音已发送（{clip.DurationMs / 1000.0:0.0}s）");
         }
         catch (SolarApiException ex)
@@ -3476,15 +3487,17 @@ public partial class ChatDetailViewModel : ObservableObject
     [RelayCommand]
     private void ToggleStickerPanel()
     {
-        IsStickerPanelOpen = !IsStickerPanelOpen;
-        if (IsStickerPanelOpen)
+        if (IsComposerDrawerOpen && ComposerDrawerTabIndex == 2)
         {
-            IsBotPanelOpen = false;
-            if (StickerPacks.Count == 0)
-            {
-                _ = LoadStickerPacksAsync();
-            }
+            IsComposerDrawerOpen = false;
+            IsStickerPanelOpen = false;
+            return;
         }
+
+        IsBotPanelOpen = false;
+        IsVoiceComposeMode = false;
+        ComposerDrawerTabIndex = 2;
+        IsComposerDrawerOpen = true;
     }
 
     private async Task LoadStickerPacksAsync()
@@ -3551,6 +3564,7 @@ public partial class ChatDetailViewModel : ObservableObject
                 }
 
                 _stickerPackCache.Add((pack, stickers));
+                StickerLookupCache.RememberPack(pack, stickers);
                 StickerPacks.Add(new StickerPackTabItem
                 {
                     PackId = pack.Id,
@@ -3678,6 +3692,7 @@ public partial class ChatDetailViewModel : ObservableObject
             StickerFileIdCache[key[1..^1]] = fileId;
         }
 
+        StickerLookupCache.Remember(placeholder, fileId);
         TrimStickerFileIdCacheIfNeeded();
     }
 
@@ -3713,6 +3728,12 @@ public partial class ChatDetailViewModel : ObservableObject
         if (key.StartsWith(':') && key.EndsWith(':') && key.Length > 2
             && StickerFileIdCache.TryGetValue(key[1..^1], out fileId))
         {
+            return true;
+        }
+
+        if (StickerLookupCache.TryGet(placeholder, out var shared))
+        {
+            fileId = shared.FileId;
             return true;
         }
 
@@ -4536,6 +4557,7 @@ public partial class ChatDetailViewModel : ObservableObject
         bool isThreadRoot,
         string clientMessageId,
         string nonce,
+        SnChatMessage? sourceMessage = null,
         CancellationToken cancellationToken = default)
     {
         if (_requiresUnavailableMlsState)
@@ -4550,7 +4572,7 @@ public partial class ChatDetailViewModel : ObservableObject
             return ChatOutgoingRequest.Seal(outgoing.Request, threadId, isThreadRoot);
         }
 
-        return new SendMessageRequest
+        var request = new SendMessageRequest
         {
             Content = string.IsNullOrWhiteSpace(text) ? null : text,
             ClientMessageId = clientMessageId,
@@ -4560,6 +4582,13 @@ public partial class ChatDetailViewModel : ObservableObject
             ThreadId = threadId,
             IsThreadRoot = isThreadRoot,
         };
+
+        if (sourceMessage is not null)
+        {
+            PopulateSendRequestEmbedsFromMessage(sourceMessage, request);
+        }
+
+        return request;
     }
 
     private static string TruncatePreview(string? text)
@@ -4664,9 +4693,16 @@ public partial class ChatDetailViewModel : ObservableObject
                 throw new SolarApiException("上传成功但未返回文件 id。");
             }
 
-            PendingImageFileId = id;
-            PendingImageName = file.Name ?? fileName;
-            PendingAttachmentMimeType = file.MimeType ?? contentType;
+            var resolvedName = file.Name ?? fileName;
+            var resolvedMime = file.MimeType ?? contentType;
+            AddOrUpdatePendingAttachment(new ChatPendingAttachmentItem
+            {
+                FileId = id,
+                Name = resolvedName,
+                MimeType = resolvedMime,
+                Size = file.Size > 0 ? file.Size : size,
+                IsCloudLink = false,
+            });
             UploadProgress = 1;
             UpdateCanSend();
         }
@@ -4675,7 +4711,10 @@ public partial class ChatDetailViewModel : ObservableObject
             if (StillCurrent())
             {
                 ErrorMessage = ex.Message;
-                ClearPendingImage();
+                if (PendingAttachments.Count == 0)
+                {
+                    ClearPendingImage();
+                }
             }
         }
         catch (Exception ex)
@@ -4683,7 +4722,10 @@ public partial class ChatDetailViewModel : ObservableObject
             if (StillCurrent())
             {
                 ErrorMessage = ex.Message;
-                ClearPendingImage();
+                if (PendingAttachments.Count == 0)
+                {
+                    ClearPendingImage();
+                }
             }
         }
         finally
@@ -4702,6 +4744,14 @@ public partial class ChatDetailViewModel : ObservableObject
     [RelayCommand]
     private void ClearPendingImage()
     {
+        if (PendingAttachments.Count > 0)
+        {
+            PendingAttachments.Clear();
+            OnPropertyChanged(nameof(HasPendingAttachments));
+            OnPropertyChanged(nameof(PendingAttachmentsVisibility));
+            OnPropertyChanged(nameof(AttachmentsTabHeaderText));
+        }
+
         PendingImageName = null;
         PendingImagePath = null;
         PendingImageFileId = null;
@@ -4853,6 +4903,7 @@ public partial class ChatDetailViewModel : ObservableObject
             if (RoomId == roomId && _realtimeSyncActive)
             {
                 OnlineStatusText = text;
+                UpdatePeerStatusBanner(online.DirectMessageStatus, Members.Select(static m => m.Member));
             }
         }).ConfigureAwait(false);
     }

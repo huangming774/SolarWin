@@ -216,6 +216,33 @@
                                 TextWrapping="Wrap"
                                 Visibility="{x:Bind ViewModel.ContentVisibility, Mode=OneWay}" />
 
+                            <ItemsRepeater
+                                HorizontalAlignment="Left"
+                                ItemsSource="{x:Bind ViewModel.Stickers, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.StickersVisibility, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <UniformGridLayout
+                                        ItemsStretch="None"
+                                        MinColumnSpacing="8"
+                                        MinRowSpacing="8"
+                                        Orientation="Horizontal" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:MessageStickerViewModel">
+                                        <controls:FastWin2DImage
+                                            Width="{x:Bind MaxSide}"
+                                            Height="{x:Bind MaxSide}"
+                                            CornerRadius="8"
+                                            DecodeWidth="256"
+                                            EnableFadeIn="True"
+                                            ShowPlaceholder="True"
+                                            Source="{x:Bind FileId, Mode=OneWay}"
+                                            Stretch="Uniform"
+                                            ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+
                             <Border
                                 Padding="12,10"
                                 Background="{ThemeResource SubtleFillColorSecondaryBrush}"
@@ -242,7 +269,129 @@
                                         IsTextSelectionEnabled="True"
                                         LineHeight="22"
                                         Text="{x:Bind ViewModel.ForwardedContent, Mode=OneWay}"
-                                        TextWrapping="Wrap" />
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind ViewModel.ForwardedContentVisibility, Mode=OneWay}" />
+                                    <ItemsRepeater
+                                        HorizontalAlignment="Left"
+                                        ItemsSource="{x:Bind ViewModel.ForwardedStickers, Mode=OneWay}"
+                                        Visibility="{x:Bind ViewModel.ForwardedStickersVisibility, Mode=OneWay}">
+                                        <ItemsRepeater.Layout>
+                                            <UniformGridLayout
+                                                ItemsStretch="None"
+                                                MinColumnSpacing="6"
+                                                MinRowSpacing="6"
+                                                Orientation="Horizontal" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:MessageStickerViewModel">
+                                                <controls:FastWin2DImage
+                                                    Width="{x:Bind MaxSide}"
+                                                    Height="{x:Bind MaxSide}"
+                                                    CornerRadius="6"
+                                                    DecodeWidth="256"
+                                                    EnableFadeIn="True"
+                                                    ShowPlaceholder="True"
+                                                    Source="{x:Bind FileId, Mode=OneWay}"
+                                                    Stretch="Uniform"
+                                                    ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Main post AI Translate button & inline translation panel -->
+                            <StackPanel
+                                Orientation="Horizontal"
+                                Spacing="6"
+                                Visibility="{x:Bind ViewModel.TranslateRowVisibility, Mode=OneWay}">
+                                <Button
+                                    MinHeight="30"
+                                    MinWidth="0"
+                                    Padding="9,4"
+                                    AutomationProperties.Name="{x:Bind ViewModel.TranslateButtonText, Mode=OneWay}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Command="{x:Bind ViewModel.ToggleTranslateCommand}"
+                                    CornerRadius="6"
+                                    ToolTipService.ToolTip="使用已接入的 AI 翻译此帖">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <ProgressRing
+                                            Width="12"
+                                            Height="12"
+                                            VerticalAlignment="Center"
+                                            IsActive="{x:Bind ViewModel.IsTranslating, Mode=OneWay}"
+                                            Visibility="{x:Bind ViewModel.TranslatingRingVisibility, Mode=OneWay}" />
+                                        <FontIcon
+                                            VerticalAlignment="Center"
+                                            FontSize="13"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            Glyph="&#xE8C1;"
+                                            Visibility="{x:Bind ViewModel.TranslateIconVisibility, Mode=OneWay}" />
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            FontSize="13"
+                                            FontWeight="SemiBold"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            Text="{x:Bind ViewModel.TranslateButtonText, Mode=OneWay}" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+
+                            <Border
+                                Padding="13,10"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Visibility="{x:Bind ViewModel.TranslationPanelVisibility, Mode=OneWay}">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <FontIcon
+                                                VerticalAlignment="Center"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Glyph="&#xE8C1;" />
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                Style="{StaticResource DetailMetadataStyle}"
+                                                Text="{x:Bind ViewModel.TranslationHeaderText, Mode=OneWay}" />
+                                        </StackPanel>
+                                        <Button
+                                            Grid.Column="1"
+                                            MinHeight="24"
+                                            MinWidth="0"
+                                            Padding="6,2"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Command="{x:Bind ViewModel.RetranslateCommand}"
+                                            CornerRadius="6"
+                                            ToolTipService.ToolTip="重新翻译"
+                                            Visibility="{x:Bind ViewModel.RetranslateVisibility, Mode=OneWay}">
+                                            <TextBlock
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="重新翻译" />
+                                        </Button>
+                                    </Grid>
+                                    <TextBlock
+                                        FontSize="15"
+                                        IsTextSelectionEnabled="True"
+                                        LineHeight="24"
+                                        Text="{x:Bind ViewModel.TranslationDisplayBody, Mode=OneWay}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind ViewModel.TranslatedContentVisibility, Mode=OneWay}" />
+                                    <TextBlock
+                                        FontSize="13"
+                                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                        Text="{x:Bind ViewModel.TranslationError, Mode=OneWay}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind ViewModel.TranslationErrorVisibility, Mode=OneWay}" />
                                 </StackPanel>
                             </Border>
 
@@ -659,6 +808,128 @@
                                         Text="{x:Bind ContentText}"
                                         TextWrapping="Wrap"
                                         Visibility="{x:Bind ContentVisibility}" />
+                                    <ItemsRepeater
+                                        HorizontalAlignment="Left"
+                                        ItemsSource="{x:Bind Stickers, Mode=OneWay}"
+                                        Visibility="{x:Bind StickersVisibility, Mode=OneWay}">
+                                        <ItemsRepeater.Layout>
+                                            <UniformGridLayout
+                                                ItemsStretch="None"
+                                                MinColumnSpacing="6"
+                                                MinRowSpacing="6"
+                                                Orientation="Horizontal" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:MessageStickerViewModel">
+                                                <controls:FastWin2DImage
+                                                    Width="{x:Bind MaxSide}"
+                                                    Height="{x:Bind MaxSide}"
+                                                    CornerRadius="8"
+                                                    DecodeWidth="256"
+                                                    EnableFadeIn="True"
+                                                    ShowPlaceholder="True"
+                                                    Source="{x:Bind FileId, Mode=OneWay}"
+                                                    Stretch="Uniform"
+                                                    ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                    <StackPanel
+                                        Orientation="Horizontal"
+                                        Spacing="6"
+                                        Visibility="{x:Bind TranslateRowVisibility, Mode=OneWay}">
+                                        <Button
+                                            MinHeight="26"
+                                            MinWidth="0"
+                                            Padding="7,3"
+                                            AutomationProperties.Name="{x:Bind TranslateButtonText, Mode=OneWay}"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Click="TranslateReply_OnClick"
+                                            CornerRadius="6"
+                                            IsEnabled="{x:Bind CanClickTranslate, Mode=OneWay}"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="使用已接入的 AI 翻译此回复">
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <ProgressRing
+                                                    Width="11"
+                                                    Height="11"
+                                                    VerticalAlignment="Center"
+                                                    IsActive="{x:Bind IsTranslating, Mode=OneWay}"
+                                                    Visibility="{x:Bind TranslatingRingVisibility, Mode=OneWay}" />
+                                                <FontIcon
+                                                    VerticalAlignment="Center"
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                    Glyph="&#xE8C1;"
+                                                    Visibility="{x:Bind TranslateIconVisibility, Mode=OneWay}" />
+                                                <TextBlock
+                                                    VerticalAlignment="Center"
+                                                    FontSize="12"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                    Text="{x:Bind TranslateButtonText, Mode=OneWay}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                    <Border
+                                        Padding="10,8"
+                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Visibility="{x:Bind TranslationPanelVisibility, Mode=OneWay}">
+                                        <StackPanel Spacing="4">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                    <FontIcon
+                                                        VerticalAlignment="Center"
+                                                        FontSize="11"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Glyph="&#xE8C1;" />
+                                                    <TextBlock
+                                                        VerticalAlignment="Center"
+                                                        Style="{StaticResource DetailMetadataStyle}"
+                                                        Text="{x:Bind TranslationHeaderText, Mode=OneWay}" />
+                                                </StackPanel>
+                                                <Button
+                                                    Grid.Column="1"
+                                                    MinHeight="22"
+                                                    MinWidth="0"
+                                                    Padding="5,1"
+                                                    Background="Transparent"
+                                                    BorderThickness="0"
+                                                    Click="RetranslateReply_OnClick"
+                                                    CornerRadius="5"
+                                                    IsEnabled="{x:Bind CanClickTranslate, Mode=OneWay}"
+                                                    Tag="{x:Bind}"
+                                                    ToolTipService.ToolTip="重新翻译"
+                                                    Visibility="{x:Bind RetranslateVisibility, Mode=OneWay}">
+                                                    <TextBlock
+                                                        FontSize="11.5"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Text="重新翻译" />
+                                                </Button>
+                                            </Grid>
+                                            <TextBlock
+                                                FontSize="13.5"
+                                                IsTextSelectionEnabled="True"
+                                                LineHeight="21"
+                                                Text="{x:Bind TranslationDisplayBody, Mode=OneWay}"
+                                                TextWrapping="Wrap"
+                                                Visibility="{x:Bind TranslatedContentVisibility, Mode=OneWay}" />
+                                            <TextBlock
+                                                FontSize="12.5"
+                                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                Text="{x:Bind TranslationError, Mode=OneWay}"
+                                                TextWrapping="Wrap"
+                                                Visibility="{x:Bind TranslationErrorVisibility, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Border>
                                     <Button
                                         Padding="0"
                                         HorizontalAlignment="Left"
@@ -668,7 +939,7 @@
                                         CornerRadius="8"
                                         Tag="{x:Bind}"
                                         ToolTipService.ToolTip="点击放大"
-                                        Visibility="{x:Bind ImagesVisibility}">
+                                        Visibility="{x:Bind SingleImageVisibility}">
                                         <Border
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                             BorderThickness="1"
@@ -682,6 +953,64 @@
                                                 Stretch="Uniform" />
                                         </Border>
                                     </Button>
+                                    <ItemsRepeater
+                                        MaxWidth="420"
+                                        HorizontalAlignment="Left"
+                                        ItemsSource="{x:Bind PreviewImages}"
+                                        Visibility="{x:Bind MultiImageVisibility}">
+                                        <ItemsRepeater.Layout>
+                                            <UniformGridLayout
+                                                ItemsStretch="Fill"
+                                                MaximumRowsOrColumns="2"
+                                                MinColumnSpacing="6"
+                                                MinItemHeight="128"
+                                                MinItemWidth="128"
+                                                MinRowSpacing="6" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:PostImagePreviewItem">
+                                                <Button
+                                                    Padding="0"
+                                                    HorizontalAlignment="Stretch"
+                                                    VerticalAlignment="Stretch"
+                                                    HorizontalContentAlignment="Stretch"
+                                                    VerticalContentAlignment="Stretch"
+                                                    Background="Transparent"
+                                                    BorderThickness="0"
+                                                    Click="ReplyImageTile_OnClick"
+                                                    CornerRadius="8"
+                                                    Tag="{x:Bind}"
+                                                    ToolTipService.ToolTip="{x:Bind PreviewTitle}">
+                                                    <Border
+                                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="8">
+                                                        <Grid Height="128">
+                                                            <controls:FastWin2DImage
+                                                                Height="128"
+                                                                CornerRadius="7"
+                                                                DecodeWidth="360"
+                                                                Source="{x:Bind ThumbnailUrl}"
+                                                                Stretch="UniformToFill" />
+                                                            <Border
+                                                                Background="#96000000"
+                                                                CornerRadius="7"
+                                                                IsHitTestVisible="False"
+                                                                Visibility="{x:Bind OverflowVisibility}">
+                                                                <TextBlock
+                                                                    HorizontalAlignment="Center"
+                                                                    VerticalAlignment="Center"
+                                                                    FontSize="18"
+                                                                    FontWeight="SemiBold"
+                                                                    Foreground="White"
+                                                                    Text="{x:Bind OverflowText}" />
+                                                            </Border>
+                                                        </Grid>
+                                                    </Border>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
                                     <TextBlock
                                         Style="{StaticResource DetailMetadataStyle}"
                                         Text="{x:Bind StatsText, Mode=OneWay}"

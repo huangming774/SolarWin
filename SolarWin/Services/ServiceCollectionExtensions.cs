@@ -116,6 +116,12 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IIntroService, IntroService>();
 
         services.AddSingleton<IAiChatService, AiChatService>();
+        services.AddSingleton<IPostTranslationService>(provider => new PostTranslationService(
+            provider.GetRequiredService<IAiChatService>(),
+            () => new PostTranslationConfig(
+                AppSettings.AiApiUrl,
+                AppSettings.AiApiKey,
+                AppSettings.AiModelName)));
         // Read-only local chat tools + the tool-calling loop. The executor re-checks the privacy
         // switch itself, so a closed switch can never reach the local database.
         services.AddSingleton<IAiToolExecutor>(provider => new AiLocalChatTools(
@@ -127,6 +133,7 @@ public static class ServiceCollectionExtensions
             () => provider.GetRequiredService<IAuthService>().CurrentAccount?.Id));
         services.AddSingleton<AiToolOrchestrator>();
         services.AddSingleton<ISolarApiClient, SolarApiClient>();
+        services.AddSingleton<IStickerResolverService, StickerResolverService>();
         services.AddSingleton<IAuthService, AuthService>();
         services.AddSingleton<ICaptchaService, CaptchaService>();
         services.AddSingleton<IToastService, ToastService>();

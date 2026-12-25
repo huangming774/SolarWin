@@ -9,265 +9,874 @@
     mc:Ignorable="d">
 
     <Page.Resources>
-        <Style x:Key="WalletTransactionItemStyle" TargetType="ListViewItem">
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0,0,0,8" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Background" Value="Transparent" />
-        </Style>
-        <Style x:Key="WalletCardStyle" TargetType="Border">
-            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="16" />
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <LinearGradientBrush x:Key="WalletHeroBackgroundBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Offset="0" Color="#E8F1FF" />
+                        <GradientStop Offset="0.52" Color="#F2EEFF" />
+                        <GradientStop Offset="1" Color="#EDF7F8" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="WalletHeroStrokeBrush" Color="#243B64B8" />
+                    <SolidColorBrush x:Key="WalletHeroForegroundBrush" Color="#FF182036" />
+                    <SolidColorBrush x:Key="WalletHeroMutedForegroundBrush" Color="#B024304E" />
+                    <SolidColorBrush x:Key="WalletHeroPillBackgroundBrush" Color="#B8FFFFFF" />
+                    <SolidColorBrush x:Key="WalletHeroPillStrokeBrush" Color="#1F24304E" />
+                    <SolidColorBrush x:Key="WalletHeldPillBackgroundBrush" Color="#E6FEE2E2" />
+                    <SolidColorBrush x:Key="WalletHeldPillForegroundBrush" Color="#FFB91C1C" />
+                    <SolidColorBrush x:Key="WalletSoftAccentBrush" Color="#FFE4EDFF" />
+                    <SolidColorBrush x:Key="WalletTonalSurfaceBrush" Color="#FFF7F9FC" />
+                    <SolidColorBrush x:Key="WalletTonalInnerBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="WalletSegmentTrackBrush" Color="#12000000" />
+                    <SolidColorBrush x:Key="WalletSegmentActiveBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="WalletSegmentActiveForegroundBrush" Color="#FF182036" />
+                    <SolidColorBrush x:Key="WalletSegmentInactiveForegroundBrush" Color="#FF5C6274" />
+                    <SolidColorBrush x:Key="WalletActionTransferBadgeBrush" Color="#FFE4EDFF" />
+                    <SolidColorBrush x:Key="WalletActionTransferIconBrush" Color="#FF295BE0" />
+                    <SolidColorBrush x:Key="WalletActionQrBadgeBrush" Color="#FFE2F6EF" />
+                    <SolidColorBrush x:Key="WalletActionQrIconBrush" Color="#FF128061" />
+                    <SolidColorBrush x:Key="WalletActionFundBadgeBrush" Color="#FFEFE8FF" />
+                    <SolidColorBrush x:Key="WalletActionFundIconBrush" Color="#FF6C3FC5" />
+                    <SolidColorBrush x:Key="WalletActionExchangeBadgeBrush" Color="#FFFCE8F3" />
+                    <SolidColorBrush x:Key="WalletActionExchangeIconBrush" Color="#FFB83277" />
+                    <SolidColorBrush x:Key="WalletIncomeBadgeBrush" Color="#2216A34A" />
+                    <SolidColorBrush x:Key="WalletIncomeForegroundBrush" Color="#FF189A58" />
+                    <SolidColorBrush x:Key="WalletExpenseBadgeBrush" Color="#22EF4444" />
+                    <SolidColorBrush x:Key="WalletExpenseForegroundBrush" Color="#FFE04852" />
+                </ResourceDictionary>
+
+                <ResourceDictionary x:Key="Dark">
+                    <LinearGradientBrush x:Key="WalletHeroBackgroundBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Offset="0" Color="#22314A" />
+                        <GradientStop Offset="0.52" Color="#2E2946" />
+                        <GradientStop Offset="1" Color="#1E353D" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="WalletHeroStrokeBrush" Color="#2C9EB9FF" />
+                    <SolidColorBrush x:Key="WalletHeroForegroundBrush" Color="#FFF3F6FF" />
+                    <SolidColorBrush x:Key="WalletHeroMutedForegroundBrush" Color="#B8D5DFFF" />
+                    <SolidColorBrush x:Key="WalletHeroPillBackgroundBrush" Color="#22FFFFFF" />
+                    <SolidColorBrush x:Key="WalletHeroPillStrokeBrush" Color="#28FFFFFF" />
+                    <SolidColorBrush x:Key="WalletHeldPillBackgroundBrush" Color="#CC5C1F24" />
+                    <SolidColorBrush x:Key="WalletHeldPillForegroundBrush" Color="#FFFECACA" />
+                    <SolidColorBrush x:Key="WalletSoftAccentBrush" Color="#FF293751" />
+                    <SolidColorBrush x:Key="WalletTonalSurfaceBrush" Color="#FF1E2230" />
+                    <SolidColorBrush x:Key="WalletTonalInnerBrush" Color="#FF181B26" />
+                    <SolidColorBrush x:Key="WalletSegmentTrackBrush" Color="#1EFFFFFF" />
+                    <SolidColorBrush x:Key="WalletSegmentActiveBrush" Color="#33FFFFFF" />
+                    <SolidColorBrush x:Key="WalletSegmentActiveForegroundBrush" Color="#FFF4F7FF" />
+                    <SolidColorBrush x:Key="WalletSegmentInactiveForegroundBrush" Color="#FFA6AEBF" />
+                    <SolidColorBrush x:Key="WalletActionTransferBadgeBrush" Color="#FF283856" />
+                    <SolidColorBrush x:Key="WalletActionTransferIconBrush" Color="#FF98B9FF" />
+                    <SolidColorBrush x:Key="WalletActionQrBadgeBrush" Color="#FF203D37" />
+                    <SolidColorBrush x:Key="WalletActionQrIconBrush" Color="#FF7CE3C4" />
+                    <SolidColorBrush x:Key="WalletActionFundBadgeBrush" Color="#FF342B4F" />
+                    <SolidColorBrush x:Key="WalletActionFundIconBrush" Color="#FFC8B3FF" />
+                    <SolidColorBrush x:Key="WalletActionExchangeBadgeBrush" Color="#FF46283B" />
+                    <SolidColorBrush x:Key="WalletActionExchangeIconBrush" Color="#FFF7A9D0" />
+                    <SolidColorBrush x:Key="WalletIncomeBadgeBrush" Color="#2622C55E" />
+                    <SolidColorBrush x:Key="WalletIncomeForegroundBrush" Color="#FF34D379" />
+                    <SolidColorBrush x:Key="WalletExpenseBadgeBrush" Color="#26F87171" />
+                    <SolidColorBrush x:Key="WalletExpenseForegroundBrush" Color="#FFF87171" />
+                </ResourceDictionary>
+
+                <ResourceDictionary x:Key="Default">
+                    <LinearGradientBrush x:Key="WalletHeroBackgroundBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Offset="0" Color="#22314A" />
+                        <GradientStop Offset="0.52" Color="#2E2946" />
+                        <GradientStop Offset="1" Color="#1E353D" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="WalletHeroStrokeBrush" Color="#2C9EB9FF" />
+                    <SolidColorBrush x:Key="WalletHeroForegroundBrush" Color="#FFF3F6FF" />
+                    <SolidColorBrush x:Key="WalletHeroMutedForegroundBrush" Color="#B8D5DFFF" />
+                    <SolidColorBrush x:Key="WalletHeroPillBackgroundBrush" Color="#22FFFFFF" />
+                    <SolidColorBrush x:Key="WalletHeroPillStrokeBrush" Color="#28FFFFFF" />
+                    <SolidColorBrush x:Key="WalletHeldPillBackgroundBrush" Color="#CC5C1F24" />
+                    <SolidColorBrush x:Key="WalletHeldPillForegroundBrush" Color="#FFFECACA" />
+                    <SolidColorBrush x:Key="WalletSoftAccentBrush" Color="#FF293751" />
+                    <SolidColorBrush x:Key="WalletTonalSurfaceBrush" Color="#FF1E2230" />
+                    <SolidColorBrush x:Key="WalletTonalInnerBrush" Color="#FF181B26" />
+                    <SolidColorBrush x:Key="WalletSegmentTrackBrush" Color="#1EFFFFFF" />
+                    <SolidColorBrush x:Key="WalletSegmentActiveBrush" Color="#33FFFFFF" />
+                    <SolidColorBrush x:Key="WalletSegmentActiveForegroundBrush" Color="#FFF4F7FF" />
+                    <SolidColorBrush x:Key="WalletSegmentInactiveForegroundBrush" Color="#FFA6AEBF" />
+                    <SolidColorBrush x:Key="WalletActionTransferBadgeBrush" Color="#FF283856" />
+                    <SolidColorBrush x:Key="WalletActionTransferIconBrush" Color="#FF98B9FF" />
+                    <SolidColorBrush x:Key="WalletActionQrBadgeBrush" Color="#FF203D37" />
+                    <SolidColorBrush x:Key="WalletActionQrIconBrush" Color="#FF7CE3C4" />
+                    <SolidColorBrush x:Key="WalletActionFundBadgeBrush" Color="#FF342B4F" />
+                    <SolidColorBrush x:Key="WalletActionFundIconBrush" Color="#FFC8B3FF" />
+                    <SolidColorBrush x:Key="WalletActionExchangeBadgeBrush" Color="#FF46283B" />
+                    <SolidColorBrush x:Key="WalletActionExchangeIconBrush" Color="#FFF7A9D0" />
+                    <SolidColorBrush x:Key="WalletIncomeBadgeBrush" Color="#2622C55E" />
+                    <SolidColorBrush x:Key="WalletIncomeForegroundBrush" Color="#FF34D379" />
+                    <SolidColorBrush x:Key="WalletExpenseBadgeBrush" Color="#26F87171" />
+                    <SolidColorBrush x:Key="WalletExpenseForegroundBrush" Color="#FFF87171" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <Style x:Key="WalletCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="14" />
+            </Style>
+
+            <Style x:Key="WalletToolbarButtonStyle" TargetType="Button">
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="Padding" Value="12,6" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+
+            <Style x:Key="WalletPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="Padding" Value="14,7" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+
+            <Style x:Key="WalletCompactButtonStyle" TargetType="Button">
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="11,5" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+
+            <Style x:Key="WalletActionTileButtonStyle" TargetType="Button">
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="VerticalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Padding" Value="13,12" />
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="12" />
+            </Style>
+
+            <Style x:Key="WalletMetadataTextStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            </Style>
+
+            <Style x:Key="WalletListItemStyle" TargetType="ListViewItem">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0,0,0,8" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Background" Value="Transparent" />
+            </Style>
+
+            <Style x:Key="WalletHeroIconButtonStyle" TargetType="Button">
+                <Setter Property="Width" Value="34" />
+                <Setter Property="Height" Value="34" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Background" Value="{ThemeResource WalletHeroPillBackgroundBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource WalletHeroPillStrokeBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Foreground" Value="{ThemeResource WalletHeroForegroundBrush}" />
+            </Style>
+        </ResourceDictionary>
     </Page.Resources>
 
-    <Grid Padding="28,22,28,24">
-        <VisualStateManager.VisualStateGroups>
-            <VisualStateGroup>
-                <VisualState x:Name="Narrow">
-                    <VisualState.Setters>
-                        <Setter Target="WalletHero.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="StatsPanel.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="HeaderTitle.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="HeaderActions.(Grid.Row)" Value="1" />
-                        <Setter Target="HeaderActions.(Grid.Column)" Value="0" />
-                        <Setter Target="HeaderActions.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="TransactionHeading.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="TransactionFilters.(Grid.Row)" Value="1" />
-                        <Setter Target="TransactionFilters.(Grid.Column)" Value="0" />
-                        <Setter Target="TransactionFilters.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="WalletTotals.(Grid.Row)" Value="1" />
-                        <Setter Target="WalletTotals.(Grid.Column)" Value="0" />
-                        <Setter Target="WalletTotals.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="WalletPublicId.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="TransferHint.(Grid.Row)" Value="1" />
-                        <Setter Target="TransferHint.(Grid.Column)" Value="0" />
-                        <Setter Target="TransferHint.(Grid.ColumnSpan)" Value="3" />
-                        <Setter Target="TransferHint.HorizontalAlignment" Value="Left" />
-                        <Setter Target="StatsPanel.(Grid.Row)" Value="1" />
-                        <Setter Target="StatsPanel.(Grid.Column)" Value="0" />
-                        <Setter Target="StatsPanel.Margin" Value="0,16,0,0" />
-                        <Setter Target="WalletSelector.Width" Value="180" />
-                    </VisualState.Setters>
-                </VisualState>
-                <VisualState x:Name="Wide">
-                    <VisualState.Setters>
-                        <Setter Target="StatsPanel.(Grid.Row)" Value="0" />
-                        <Setter Target="StatsPanel.(Grid.Column)" Value="1" />
-                        <Setter Target="StatsPanel.Margin" Value="16,0,0,0" />
-                        <Setter Target="WalletSelector.Width" Value="240" />
-                    </VisualState.Setters>
-                </VisualState>
-            </VisualStateGroup>
-        </VisualStateManager.VisualStateGroups>
+    <Grid x:Name="RootHost" SizeChanged="RootHost_OnSizeChanged">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-        <ScrollViewer
-            HorizontalContentAlignment="Stretch"
-            HorizontalScrollBarVisibility="Disabled"
-            HorizontalScrollMode="Disabled"
-            VerticalScrollBarVisibility="Auto"
-            VerticalScrollMode="Auto">
-            <Grid x:Name="CenteringHost">
-                <Grid
-                    x:Name="WalletContent"
-                    MaxWidth="1180"
-                    HorizontalAlignment="Stretch"
-                    SizeChanged="WalletContent_OnSizeChanged"
-                    RowSpacing="16">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+        <!-- Unified Fluent Page Header (matches PostsPage & SphereExplorePage) -->
+        <Grid
+            x:Name="HeaderContainer"
+            MaxWidth="1160"
+            Padding="24,16,24,10"
+            HorizontalAlignment="Stretch"
+            RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-                <Grid ColumnSpacing="12" RowSpacing="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel x:Name="HeaderTitle" Spacing="3">
-                        <TextBlock
-                            FontSize="28"
-                            FontWeight="SemiBold"
-                            Text="钱包" />
-                        <TextBlock
-                            Opacity="0.62"
-                            Text="管理多钱包资产、转账与资金动态" TextWrapping="Wrap" />
-                    </StackPanel>
-                    <StackPanel
-                        x:Name="HeaderActions"
-                        Grid.Column="1"
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel VerticalAlignment="Center" Orientation="Horizontal" Spacing="10">
+                    <TextBlock
                         VerticalAlignment="Center"
-                        Orientation="Horizontal"
-                        Spacing="8">
-                        <ComboBox
-                            x:Name="WalletSelector"
-                            DisplayMemberPath="DisplayName"
-                            ItemsSource="{x:Bind ViewModel.Wallets, Mode=OneWay}"
-                            PlaceholderText="选择钱包"
-                            SelectedItem="{x:Bind ViewModel.SelectedWallet, Mode=OneWay}"
-                            SelectionChanged="WalletSelector_OnSelectionChanged" />
-                        <Button Click="CreateWallet_OnClick" ToolTipService.ToolTip="创建钱包">
-                            <FontIcon FontSize="14" Glyph="&#xE710;" />
-                        </Button>
-                        <Button Command="{x:Bind ViewModel.LoadCommand}" ToolTipService.ToolTip="刷新钱包">
-                            <FontIcon FontSize="14" Glyph="&#xE72C;" />
-                        </Button>
-                        <ProgressRing
-                            Width="22"
-                            Height="22"
-                            IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
-                    </StackPanel>
-                </Grid>
-
-                <StackPanel Grid.Row="1" Spacing="8">
-                    <InfoBar
-                        IsClosable="False"
-                        IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}"
-                        Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
-                        Severity="Error"
-                        Title="钱包操作失败" />
-                    <InfoBar
-                        IsClosable="True"
-                        IsOpen="{x:Bind ViewModel.HasActionMessage, Mode=OneWay}"
-                        Message="{x:Bind ViewModel.ActionMessage, Mode=OneWay}"
-                        Severity="Success"
-                        Title="操作完成" />
+                        AutomationProperties.HeadingLevel="Level1"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        Text="钱包" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Style="{StaticResource WalletMetadataTextStyle}"
+                        Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.StatusVisibility, Mode=OneWay}" />
+                    <ProgressRing
+                        Width="16"
+                        Height="16"
+                        VerticalAlignment="Center"
+                        IsActive="{x:Bind ViewModel.ShowHeaderBusy, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.HeaderBusyVisibility, Mode=OneWay}" />
                 </StackPanel>
 
-                <Border
-                    Grid.Row="2"
-                    Padding="36"
-                    Style="{StaticResource WalletCardStyle}"
-                    Visibility="{x:Bind ViewModel.NoWalletVisibility, Mode=OneWay}">
-                    <StackPanel
-                        HorizontalAlignment="Center"
-                        Spacing="12">
-                        <Border
-                            Width="64"
-                            Height="64"
-                            Background="{ThemeResource AccentFillColorSecondaryBrush}"
-                            CornerRadius="20">
-                            <FontIcon
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                FontSize="28"
-                                Glyph="&#xE8C7;" />
-                        </Border>
-                        <TextBlock
-                            HorizontalAlignment="Center"
-                            FontSize="20"
-                            FontWeight="SemiBold"
-                            Text="还没有钱包" />
-                        <TextBlock
-                            MaxWidth="420"
-                            HorizontalAlignment="Center"
-                            Opacity="0.62"
-                            Text="创建钱包后即可接收资产、查看交易记录并使用转账功能。"
-                            TextAlignment="Center"
-                            TextWrapping="Wrap" />
-                        <Button
-                            HorizontalAlignment="Center"
-                            Click="CreateWallet_OnClick">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
-                                <FontIcon FontSize="14" Glyph="&#xE710;" />
-                                <TextBlock Text="创建钱包" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                </Border>
-
                 <StackPanel
-                    Grid.Row="3"
-                    Spacing="16"
-                    Visibility="{x:Bind ViewModel.WalletContentVisibility, Mode=OneWay}">
-                    <Grid x:Name="SummaryGrid">
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <Button
+                        Width="36"
+                        Height="36"
+                        Padding="0"
+                        AutomationProperties.Name="刷新钱包"
+                        Command="{x:Bind ViewModel.LoadCommand}"
+                        IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}"
+                        Style="{StaticResource WalletToolbarButtonStyle}"
+                        ToolTipService.ToolTip="刷新钱包">
+                        <FontIcon FontSize="15" Glyph="&#xE72C;" />
+                    </Button>
+                    <Button
+                        Click="LookupFund_OnClick"
+                        Style="{StaticResource WalletToolbarButtonStyle}"
+                        ToolTipService.ToolTip="输入支票 ID 或链接查找并领取"
+                        Visibility="{x:Bind ViewModel.WalletContentVisibility, Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon FontSize="14" Glyph="&#xE8C7;" />
+                            <TextBlock Text="领取支票" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        Click="CreateWallet_OnClick"
+                        Style="{StaticResource WalletPrimaryButtonStyle}"
+                        ToolTipService.ToolTip="创建个人或领域钱包">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon FontSize="14" Glyph="&#xE710;" />
+                            <TextBlock Text="新建钱包" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Feedback InfoBars -->
+            <StackPanel Grid.Row="1" Spacing="8">
+                <InfoBar
+                    CornerRadius="10"
+                    IsClosable="True"
+                    IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                    Severity="Error"
+                    Title="操作提示" />
+                <InfoBar
+                    CornerRadius="10"
+                    IsClosable="True"
+                    IsOpen="{x:Bind ViewModel.HasActionMessage, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.ActionMessage, Mode=OneWay}"
+                    Severity="Success"
+                    Title="钱包动态" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Main Workspace -->
+        <Grid
+            x:Name="WorkspaceContainer"
+            Grid.Row="1"
+            MaxWidth="1160"
+            Padding="24,2,24,20"
+            HorizontalAlignment="Stretch">
+            <Grid x:Name="MainColumns" ColumnSpacing="18" HorizontalAlignment="Stretch">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="PrimaryColumn" Width="*" />
+                    <ColumnDefinition x:Name="DetailColumn" Width="0" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left / Main Wallet Column -->
+                <ScrollViewer
+                    HorizontalContentAlignment="Stretch"
+                    HorizontalScrollBarVisibility="Disabled"
+                    HorizontalScrollMode="Disabled"
+                    VerticalScrollBarVisibility="Auto"
+                    VerticalScrollMode="Auto">
+                    <Grid
+                        x:Name="PrimaryContentHost"
+                        MaxWidth="860"
+                        Padding="0,0,4,12"
+                        HorizontalAlignment="Stretch"
+                        RowSpacing="14">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.55*" />
-                            <ColumnDefinition Width="1*" />
-                        </Grid.ColumnDefinitions>
 
+                        <!-- Empty Wallet Onboarding Card -->
                         <Border
-                            x:Name="WalletHero"
-                            MinHeight="228"
-                            Padding="26,22"
-                            CornerRadius="18">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                    <GradientStop Offset="0" Color="#FF9E3F57" />
-                                    <GradientStop Offset="0.34" Color="#FF8B7028" />
-                                    <GradientStop Offset="0.66" Color="#FF187A7F" />
-                                    <GradientStop Offset="1" Color="#FF4A569D" />
-                                </LinearGradientBrush>
-                            </Border.Background>
+                            Padding="36,32"
+                            Style="{StaticResource WalletCardStyle}"
+                            Visibility="{x:Bind ViewModel.NoWalletVisibility, Mode=OneWay}">
+                            <StackPanel HorizontalAlignment="Center" Spacing="12">
+                                <Border
+                                    Width="56"
+                                    Height="56"
+                                    Background="{ThemeResource WalletSoftAccentBrush}"
+                                    CornerRadius="16">
+                                    <FontIcon
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        FontSize="24"
+                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                        Glyph="&#xE8C7;" />
+                                </Border>
+                                <TextBlock
+                                    HorizontalAlignment="Center"
+                                    FontSize="18"
+                                    FontWeight="SemiBold"
+                                    Text="尚未创建钱包" />
+                                <TextBlock
+                                    MaxWidth="360"
+                                    HorizontalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="创建一个个人或领域钱包，即可开始使用 Solar Network 转账、支票、收款码与账单服务。"
+                                    TextAlignment="Center"
+                                    TextWrapping="Wrap" />
+                                <Button
+                                    Margin="0,4,0,0"
+                                    HorizontalAlignment="Center"
+                                    Click="CreateWallet_OnClick"
+                                    Style="{StaticResource WalletPrimaryButtonStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon FontSize="13" Glyph="&#xE710;" />
+                                        <TextBlock Text="创建第一个钱包" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Active Wallet Content -->
+                        <StackPanel
+                            Grid.Row="1"
+                            Spacing="14"
+                            Visibility="{x:Bind ViewModel.WalletContentVisibility, Mode=OneWay}">
+
+                            <!-- 1. Fluent Aurora Hero Balance Card -->
+                            <Border
+                                Padding="22,18"
+                                Background="{ThemeResource WalletHeroBackgroundBrush}"
+                                BorderBrush="{ThemeResource WalletHeroStrokeBrush}"
+                                BorderThickness="1"
+                                CornerRadius="18">
+                                <StackPanel Spacing="14">
+                                    <!-- Top row: [ ☆ Wallet ⌄ ] + Kind Badge + Spacer + Eye + More (...) -->
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                                            <Button
+                                                Padding="12,6,10,6"
+                                                Background="{ThemeResource WalletHeroPillBackgroundBrush}"
+                                                BorderBrush="{ThemeResource WalletHeroPillStrokeBrush}"
+                                                BorderThickness="1"
+                                                Click="WalletSwitcherPill_OnClick"
+                                                CornerRadius="10"
+                                                Foreground="{ThemeResource WalletHeroForegroundBrush}"
+                                                ToolTipService.ToolTip="切换或管理钱包">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <FontIcon
+                                                        FontSize="14"
+                                                        Foreground="{ThemeResource WalletHeroForegroundBrush}"
+                                                        Glyph="{x:Bind ViewModel.WalletPillGlyph, Mode=OneWay}" />
+                                                    <TextBlock
+                                                        MaxWidth="220"
+                                                        FontSize="13.5"
+                                                        FontWeight="SemiBold"
+                                                        Foreground="{ThemeResource WalletHeroForegroundBrush}"
+                                                        Text="{x:Bind ViewModel.TitleText, Mode=OneWay}"
+                                                        TextTrimming="CharacterEllipsis" />
+                                                    <FontIcon
+                                                        FontSize="10.5"
+                                                        Foreground="{ThemeResource WalletHeroMutedForegroundBrush}"
+                                                        Glyph="&#xE70D;" />
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Border
+                                                Padding="9,4"
+                                                VerticalAlignment="Center"
+                                                Background="{ThemeResource WalletHeroPillBackgroundBrush}"
+                                                CornerRadius="8"
+                                                Visibility="{x:Bind ViewModel.WalletKindVisibility, Mode=OneWay}">
+                                                <TextBlock
+                                                    FontSize="11.5"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{ThemeResource WalletHeroMutedForegroundBrush}"
+                                                    Text="{x:Bind ViewModel.WalletKindText, Mode=OneWay}" />
+                                            </Border>
+                                        </StackPanel>
+
+                                        <StackPanel
+                                            Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            Orientation="Horizontal"
+                                            Spacing="6">
+                                            <Button
+                                                Command="{x:Bind ViewModel.ToggleBalanceVisibilityCommand}"
+                                                Style="{StaticResource WalletHeroIconButtonStyle}"
+                                                ToolTipService.ToolTip="{x:Bind ViewModel.BalanceEyeToolTip, Mode=OneWay}">
+                                                <FontIcon
+                                                    FontSize="15"
+                                                    Foreground="{ThemeResource WalletHeroForegroundBrush}"
+                                                    Glyph="{x:Bind ViewModel.BalanceEyeGlyph, Mode=OneWay}" />
+                                            </Button>
+
+                                            <Button
+                                                Style="{StaticResource WalletHeroIconButtonStyle}"
+                                                ToolTipService.ToolTip="更多钱包操作">
+                                                <FontIcon
+                                                    FontSize="15"
+                                                    Foreground="{ThemeResource WalletHeroForegroundBrush}"
+                                                    Glyph="&#xE712;" />
+                                                <Button.Flyout>
+                                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                        <MenuFlyoutItem
+                                                            Command="{x:Bind ViewModel.ToggleFullAmountCommand}"
+                                                            Text="{x:Bind ViewModel.ExpandAmountMenuText, Mode=OneWay}"
+                                                            Visibility="{x:Bind ViewModel.ExpandAmountMenuVisibility, Mode=OneWay}">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xE740;" />
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
+                                                        <MenuFlyoutItem
+                                                            Command="{x:Bind ViewModel.SetDefaultCommand}"
+                                                            Text="设为默认"
+                                                            Visibility="{x:Bind ViewModel.SetDefaultVisibility, Mode=OneWay}">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xE734;" />
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
+                                                        <MenuFlyoutItem
+                                                            Click="ReceiveQr_OnClick"
+                                                            Text="收款二维码与收款请求">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xED14;" />
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
+                                                        <MenuFlyoutItem
+                                                            Click="LookupFund_OnClick"
+                                                            Text="查找 / 领取支票">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xE8C7;" />
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
+                                                        <MenuFlyoutSeparator />
+                                                        <MenuFlyoutItem
+                                                            Click="CopyWalletId_OnClick"
+                                                            Text="复制内部 ID">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xE8D7;" />
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
+                                                        <MenuFlyoutItem
+                                                            Click="CopyPublicId_OnClick"
+                                                            Text="复制钱包 ID"
+                                                            Visibility="{x:Bind ViewModel.CopyPublicIdVisibility, Mode=OneWay}">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xE8C8;" />
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
+                                                        <MenuFlyoutItem
+                                                            Command="{x:Bind ViewModel.TogglePublicIdCommand}"
+                                                            Text="{x:Bind ViewModel.PublicIdButtonText, Mode=OneWay}">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xE943;" />
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
+                                                        <MenuFlyoutSeparator />
+                                                        <MenuFlyoutItem
+                                                            Click="CreateWallet_OnClick"
+                                                            Text="创建新钱包">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xE710;" />
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
+                                                    </MenuFlyout>
+                                                </Button.Flyout>
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- Balance + Currency Selector -->
+                                    <StackPanel Spacing="4">
+                                        <TextBlock
+                                            FontSize="12"
+                                            Foreground="{ThemeResource WalletHeroMutedForegroundBrush}"
+                                            Text="可用余额" />
+                                        <StackPanel Orientation="Horizontal" Spacing="12">
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FontSize="38"
+                                                FontWeight="Bold"
+                                                Foreground="{ThemeResource WalletHeroForegroundBrush}"
+                                                Text="{x:Bind ViewModel.BalanceText, Mode=OneWay}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <Button
+                                                x:Name="CurrencyChipButton"
+                                                VerticalAlignment="Center"
+                                                Padding="12,6,10,6"
+                                                Background="{ThemeResource WalletHeroPillBackgroundBrush}"
+                                                BorderBrush="{ThemeResource WalletHeroPillStrokeBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Foreground="{ThemeResource WalletHeroForegroundBrush}"
+                                                ToolTipService.ToolTip="切换币种">
+                                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                                    <FontIcon
+                                                        FontSize="13.5"
+                                                        Foreground="{ThemeResource WalletHeroForegroundBrush}"
+                                                        Glyph="{x:Bind ViewModel.CurrencyGlyph, Mode=OneWay}" />
+                                                    <TextBlock
+                                                        FontSize="13.5"
+                                                        FontWeight="SemiBold"
+                                                        Foreground="{ThemeResource WalletHeroForegroundBrush}"
+                                                        Text="{x:Bind ViewModel.CurrencyText, Mode=OneWay}" />
+                                                    <FontIcon
+                                                        FontSize="10.5"
+                                                        Foreground="{ThemeResource WalletHeroMutedForegroundBrush}"
+                                                        Glyph="&#xE70D;" />
+                                                </StackPanel>
+                                                <Button.Flyout>
+                                                    <MenuFlyout x:Name="CurrencyFlyout" Opening="CurrencyFlyout_OnOpening" Placement="BottomEdgeAlignedLeft" />
+                                                </Button.Flyout>
+                                            </Button>
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <!-- Footer row: Total summary + Public ID & Held Badges -->
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel
+                                            VerticalAlignment="Center"
+                                            Orientation="Horizontal"
+                                            Spacing="8"
+                                            Visibility="{x:Bind ViewModel.WalletFooterChipsVisibility, Mode=OneWay}">
+                                            <Button
+                                                Padding="10,4"
+                                                Background="{ThemeResource WalletHeroPillBackgroundBrush}"
+                                                BorderBrush="{ThemeResource WalletHeroPillStrokeBrush}"
+                                                BorderThickness="1"
+                                                Click="CopyPublicId_OnClick"
+                                                CornerRadius="8"
+                                                ToolTipService.ToolTip="点击复制公开钱包 ID"
+                                                Visibility="{x:Bind ViewModel.PublicIdPillVisibility, Mode=OneWay}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon
+                                                        FontSize="11"
+                                                        Foreground="{ThemeResource WalletHeroMutedForegroundBrush}"
+                                                        Glyph="&#xE943;" />
+                                                    <TextBlock
+                                                        FontFamily="Consolas"
+                                                        FontSize="11.5"
+                                                        FontWeight="SemiBold"
+                                                        Foreground="{ThemeResource WalletHeroForegroundBrush}"
+                                                        Text="{x:Bind ViewModel.PublicIdText, Mode=OneWay}" />
+                                                    <FontIcon
+                                                        FontSize="11"
+                                                        Foreground="{ThemeResource WalletHeroMutedForegroundBrush}"
+                                                        Glyph="&#xE8C8;" />
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Border
+                                                Padding="10,4"
+                                                Background="{ThemeResource WalletHeldPillBackgroundBrush}"
+                                                CornerRadius="8"
+                                                Visibility="{x:Bind ViewModel.HeldBadgeVisibility, Mode=OneWay}">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <FontIcon
+                                                        FontSize="11"
+                                                        Foreground="{ThemeResource WalletHeldPillForegroundBrush}"
+                                                        Glyph="&#xE72E;" />
+                                                    <TextBlock
+                                                        FontSize="11.5"
+                                                        FontWeight="SemiBold"
+                                                        Foreground="{ThemeResource WalletHeldPillForegroundBrush}"
+                                                        Text="{x:Bind ViewModel.HeldBadgeText, Mode=OneWay}" />
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            FontSize="11.5"
+                                            Foreground="{ThemeResource WalletHeroMutedForegroundBrush}"
+                                            Visibility="{x:Bind ViewModel.TotalSummaryVisibility, Mode=OneWay}">
+                                            <Run Text="账户总额 " />
+                                            <Run FontWeight="SemiBold" Text="{x:Bind ViewModel.TotalBalanceText, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 2. 30-Day Income & Expense Fluent Metric Cards -->
                             <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <Grid ColumnSpacing="12">
+                                <Grid ColumnSpacing="12" Visibility="{x:Bind ViewModel.StatsCardsVisibility, Mode=OneWay}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="2">
-                                        <TextBlock
-                                            Foreground="White"
-                                            FontSize="18"
-                                            FontWeight="SemiBold"
-                                            Text="{x:Bind ViewModel.TitleText, Mode=OneWay}" />
-                                        <TextBlock
-                                            Foreground="#D9FFFFFF"
-                                            FontSize="12"
-                                            Text="{x:Bind ViewModel.WalletKindText, Mode=OneWay}" />
-                                    </StackPanel>
-                                    <ComboBox
-                                        x:Name="PocketSelector"
-                                        Grid.Column="1"
-                                        MinWidth="150"
-                                        DisplayMemberPath="DisplayName"
-                                        ItemsSource="{x:Bind ViewModel.Pockets, Mode=OneWay}"
-                                        SelectedItem="{x:Bind ViewModel.SelectedPocket, Mode=OneWay}"
-                                        SelectionChanged="PocketSelector_OnSelectionChanged" />
+
+                                    <!-- Income -->
+                                    <Border Padding="16,13" Style="{StaticResource WalletCardStyle}">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border
+                                                Width="38"
+                                                Height="38"
+                                                Background="{ThemeResource WalletIncomeBadgeBrush}"
+                                                CornerRadius="10">
+                                                <FontIcon
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="15"
+                                                    Foreground="{ThemeResource WalletIncomeForegroundBrush}"
+                                                    Glyph="&#xE74B;" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                <Grid ColumnSpacing="6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Style="{StaticResource WalletMetadataTextStyle}" Text="周期收入" />
+                                                    <TextBlock
+                                                        Grid.Column="1"
+                                                        HorizontalAlignment="Right"
+                                                        Style="{StaticResource WalletMetadataTextStyle}"
+                                                        Text="{x:Bind ViewModel.StatsPeriodText, Mode=OneWay}" />
+                                                </Grid>
+                                                <TextBlock
+                                                    FontSize="15.5"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{ThemeResource WalletIncomeForegroundBrush}"
+                                                    Text="{x:Bind ViewModel.IncomeText, Mode=OneWay}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Expense -->
+                                    <Border Grid.Column="1" Padding="16,13" Style="{StaticResource WalletCardStyle}">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border
+                                                Width="38"
+                                                Height="38"
+                                                Background="{ThemeResource WalletExpenseBadgeBrush}"
+                                                CornerRadius="10">
+                                                <FontIcon
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="15"
+                                                    Foreground="{ThemeResource WalletExpenseForegroundBrush}"
+                                                    Glyph="&#xE74A;" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                <Grid ColumnSpacing="6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Style="{StaticResource WalletMetadataTextStyle}" Text="周期支出" />
+                                                    <TextBlock
+                                                        Grid.Column="1"
+                                                        HorizontalAlignment="Right"
+                                                        Style="{StaticResource WalletMetadataTextStyle}"
+                                                        Text="{x:Bind ViewModel.StatsCountText, Mode=OneWay}" />
+                                                </Grid>
+                                                <TextBlock
+                                                    FontSize="15.5"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{ThemeResource WalletExpenseForegroundBrush}"
+                                                    Text="{x:Bind ViewModel.OutgoingText, Mode=OneWay}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
                                 </Grid>
 
-                                <StackPanel
-                                    Grid.Row="1"
-                                    VerticalAlignment="Center"
-                                    Spacing="3">
-                                    <TextBlock
-                                        Foreground="#D9FFFFFF"
-                                        FontSize="13"
-                                        Text="可用余额" />
-                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <TextBlock
-                                            Foreground="White"
-                                            FontSize="38"
-                                            FontWeight="SemiBold"
-                                            Text="{x:Bind ViewModel.BalanceText, Mode=OneWay}"
-                                            TextTrimming="CharacterEllipsis" />
-                                        <TextBlock
-                                            VerticalAlignment="Bottom"
-                                            Margin="0,0,0,7"
-                                            Foreground="#D9FFFFFF"
+                                <Border
+                                    Padding="16,11"
+                                    Style="{StaticResource WalletCardStyle}"
+                                    Visibility="{x:Bind ViewModel.StatsErrorVisibility, Mode=OneWay}">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon
+                                            VerticalAlignment="Center"
                                             FontSize="15"
-                                            Text="{x:Bind ViewModel.CurrencyText, Mode=OneWay}" />
-                                    </StackPanel>
-                                </StackPanel>
+                                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                            Glyph="&#xE783;" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            FontSize="13"
+                                            Text="无法加载近 30 天收支统计" />
+                                        <Button
+                                            Grid.Column="2"
+                                            Command="{x:Bind ViewModel.RetryStatsCommand}"
+                                            Content="重试"
+                                            Style="{StaticResource WalletCompactButtonStyle}" />
+                                    </Grid>
+                                </Border>
+                            </Grid>
 
-                                <Grid Grid.Row="2" ColumnSpacing="12" RowSpacing="8">
+                            <!-- 3. Fluent 4-Tile Quick Actions Bar -->
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button
+                                    Click="Transfer_OnClick"
+                                    Style="{StaticResource WalletActionTileButtonStyle}"
+                                    ToolTipService.ToolTip="向账号或钱包 ID 发起转账">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border
+                                            Width="36"
+                                            Height="36"
+                                            Background="{ThemeResource WalletActionTransferBadgeBrush}"
+                                            CornerRadius="10">
+                                            <FontIcon
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontSize="16"
+                                                Foreground="{ThemeResource WalletActionTransferIconBrush}"
+                                                Glyph="&#xE8AD;" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="转账" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="ActionHintTransfer" Style="{StaticResource WalletMetadataTextStyle}" Text="账号 / ID" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="1"
+                                    Click="ReceiveQr_OnClick"
+                                    Style="{StaticResource WalletActionTileButtonStyle}"
+                                    ToolTipService.ToolTip="展示收款二维码或创建定额收款请求">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border
+                                            Width="36"
+                                            Height="36"
+                                            Background="{ThemeResource WalletActionQrBadgeBrush}"
+                                            CornerRadius="10">
+                                            <FontIcon
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontSize="16"
+                                                Foreground="{ThemeResource WalletActionQrIconBrush}"
+                                                Glyph="&#xED14;" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="收款码" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="ActionHintQr" Style="{StaticResource WalletMetadataTextStyle}" Text="定额收款" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="2"
+                                    Click="CreateFund_OnClick"
+                                    Style="{StaticResource WalletActionTileButtonStyle}"
+                                    ToolTipService.ToolTip="创建分发支票或发起群组募捐">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border
+                                            Width="36"
+                                            Height="36"
+                                            Background="{ThemeResource WalletActionFundBadgeBrush}"
+                                            CornerRadius="10">
+                                            <FontIcon
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontSize="16"
+                                                Foreground="{ThemeResource WalletActionFundIconBrush}"
+                                                Glyph="&#xE8C7;" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="创建支票" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="ActionHintFund" Style="{StaticResource WalletMetadataTextStyle}" Text="分发 / 筹款" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="3"
+                                    Click="Exchange_OnClick"
+                                    Style="{StaticResource WalletActionTileButtonStyle}"
+                                    ToolTipService.ToolTip="按实时比例兑换不同钱包币种">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border
+                                            Width="36"
+                                            Height="36"
+                                            Background="{ThemeResource WalletActionExchangeBadgeBrush}"
+                                            CornerRadius="10">
+                                            <FontIcon
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontSize="16"
+                                                Foreground="{ThemeResource WalletActionExchangeIconBrush}"
+                                                Glyph="&#xE8AB;" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock FontSize="13.5" FontWeight="SemiBold" Text="兑换" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="ActionHintExchange" Style="{StaticResource WalletMetadataTextStyle}" Text="币种互转" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+                            </Grid>
+
+                            <!-- 4. Unified SelectorBar Navigation Card (matches PostsPage & SphereExplorePage) -->
+                            <Border Padding="8,4" CornerRadius="12" Style="{StaticResource WalletCardStyle}">
+                                <Grid ColumnSpacing="10" RowSpacing="6">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
@@ -276,321 +885,832 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Border
-                                        x:Name="WalletPublicId"
-                                        Padding="9,5"
-                                        HorizontalAlignment="Left"
-                                        Background="#20FFFFFF"
-                                        CornerRadius="8"
-                                        Visibility="{x:Bind ViewModel.WalletMetaVisibility, Mode=OneWay}">
-                                        <StackPanel Orientation="Horizontal" Spacing="7">
-                                            <FontIcon
-                                                Foreground="#D9FFFFFF"
-                                                FontSize="11"
-                                                Glyph="&#xE943;" />
-                                            <TextBlock
-                                                Foreground="#E6FFFFFF"
-                                                FontFamily="Consolas"
-                                                FontSize="11"
-                                                Text="{x:Bind ViewModel.WalletMetaText, Mode=OneWay}" />
+
+                                    <SelectorBar
+                                        x:Name="MainTabSelectorBar"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.Name="钱包板块"
+                                        SelectionChanged="MainTabSelectorBar_OnSelectionChanged">
+                                        <SelectorBarItem x:Name="TabTransactionsItem" Text="交易记录" Tag="0" />
+                                        <SelectorBarItem x:Name="TabFundsItem" Text="我的支票" Tag="1" />
+                                        <SelectorBarItem x:Name="TabOrdersItem" Text="订单与账单" Tag="2" />
+                                    </SelectorBar>
+
+                                    <!-- Context toolbar on right -->
+                                    <Grid x:Name="ContextFilterHost" Grid.Column="1" VerticalAlignment="Center">
+                                        <!-- Tab 0 filter pills -->
+                                        <Border
+                                            Padding="3"
+                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            CornerRadius="8"
+                                            Visibility="{x:Bind ViewModel.TransactionsTabVisibility, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                                <Button
+                                                    x:Name="FilterAllButton"
+                                                    MinHeight="28"
+                                                    Padding="11,3"
+                                                    BorderThickness="0"
+                                                    Click="TransactionFilter_OnClick"
+                                                    Content="全部"
+                                                    CornerRadius="6"
+                                                    FontSize="12.5"
+                                                    Tag="0" />
+                                                <Button
+                                                    x:Name="FilterIncomeButton"
+                                                    MinHeight="28"
+                                                    Padding="11,3"
+                                                    BorderThickness="0"
+                                                    Click="TransactionFilter_OnClick"
+                                                    Content="收入"
+                                                    CornerRadius="6"
+                                                    FontSize="12.5"
+                                                    Tag="1" />
+                                                <Button
+                                                    x:Name="FilterOutgoingButton"
+                                                    MinHeight="28"
+                                                    Padding="11,3"
+                                                    BorderThickness="0"
+                                                    Click="TransactionFilter_OnClick"
+                                                    Content="支出"
+                                                    CornerRadius="6"
+                                                    FontSize="12.5"
+                                                    Tag="2" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Tab 1 quick buttons -->
+                                        <StackPanel
+                                            Orientation="Horizontal"
+                                            Spacing="6"
+                                            Visibility="{x:Bind ViewModel.FundsTabVisibility, Mode=OneWay}">
+                                            <Button
+                                                Click="LookupFund_OnClick"
+                                                Style="{StaticResource WalletCompactButtonStyle}">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <FontIcon FontSize="12" Glyph="&#xE721;" />
+                                                    <TextBlock FontSize="12.5" Text="查找支票" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button
+                                                Click="CreateFund_OnClick"
+                                                Style="{StaticResource WalletCompactButtonStyle}">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <FontIcon FontSize="12" Glyph="&#xE710;" />
+                                                    <TextBlock FontSize="12.5" Text="创建支票" />
+                                                </StackPanel>
+                                            </Button>
                                         </StackPanel>
-                                    </Border>
-                                    <StackPanel
-                                        x:Name="WalletTotals"
-                                        Grid.Column="1"
-                                        Orientation="Horizontal"
-                                        Spacing="14">
-                                        <TextBlock Foreground="#D9FFFFFF" FontSize="11" Text="总额" />
-                                        <TextBlock Foreground="White" FontSize="11" Text="{x:Bind ViewModel.TotalBalanceText, Mode=OneWay}" />
-                                        <TextBlock Foreground="#D9FFFFFF" FontSize="11" Text="冻结" />
-                                        <TextBlock Foreground="White" FontSize="11" Text="{x:Bind ViewModel.HeldBalanceText, Mode=OneWay}" />
-                                    </StackPanel>
+
+                                        <!-- Tab 2 mode pills -->
+                                        <Border
+                                            Padding="3"
+                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            CornerRadius="8"
+                                            Visibility="{x:Bind ViewModel.OrdersTabVisibility, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                                <Button
+                                                    x:Name="OrdersModeOrdersButton"
+                                                    MinHeight="28"
+                                                    Padding="12,3"
+                                                    BorderThickness="0"
+                                                    Click="OrdersMode_OnClick"
+                                                    Content="订单"
+                                                    CornerRadius="6"
+                                                    FontSize="12.5"
+                                                    Tag="0" />
+                                                <Button
+                                                    x:Name="OrdersModeInvoicesButton"
+                                                    MinHeight="28"
+                                                    Padding="12,3"
+                                                    BorderThickness="0"
+                                                    Click="OrdersMode_OnClick"
+                                                    Content="账单"
+                                                    CornerRadius="6"
+                                                    FontSize="12.5"
+                                                    Tag="1" />
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
                                 </Grid>
-                            </Grid>
-                        </Border>
-
-                        <StackPanel x:Name="StatsPanel" Spacing="12">
-                            <Border Padding="18" Style="{StaticResource WalletCardStyle}">
-                                <StackPanel Spacing="12">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock FontSize="16" FontWeight="SemiBold" Text="收支统计" />
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            Opacity="0.55"
-                                            FontSize="11"
-                                            Text="{x:Bind ViewModel.StatsPeriodText, Mode=OneWay}" />
-                                    </Grid>
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Spacing="4">
-                                            <TextBlock Opacity="0.58" FontSize="11" Text="收入" />
-                                            <TextBlock
-                                                Foreground="#FF108955"
-                                                FontSize="17"
-                                                FontWeight="SemiBold"
-                                                Text="{x:Bind ViewModel.IncomeText, Mode=OneWay}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Spacing="4">
-                                            <TextBlock Opacity="0.58" FontSize="11" Text="支出" />
-                                            <TextBlock
-                                                Foreground="#FFDC4A4A"
-                                                FontSize="17"
-                                                FontWeight="SemiBold"
-                                                Text="{x:Bind ViewModel.OutgoingText, Mode=OneWay}" />
-                                        </StackPanel>
-                                    </Grid>
-                                    <TextBlock
-                                        Opacity="0.55"
-                                        FontSize="11"
-                                        Text="{x:Bind ViewModel.StatsCountText, Mode=OneWay}" />
-                                </StackPanel>
                             </Border>
 
-                            <Border Padding="18" Style="{StaticResource WalletCardStyle}">
-                                <StackPanel Spacing="11">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock FontSize="15" FontWeight="SemiBold" Text="钱包管理" />
-                                        <ProgressRing
-                                            Grid.Column="1"
-                                            Width="18"
-                                            Height="18"
-                                            IsActive="{x:Bind ViewModel.IsMutating, Mode=OneWay}" />
-                                    </Grid>
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button
-                                            HorizontalAlignment="Stretch"
-                                            Command="{x:Bind ViewModel.SetDefaultCommand}"
-                                            Content="设为主钱包"
-                                            Visibility="{x:Bind ViewModel.SetDefaultVisibility, Mode=OneWay}" />
-                                        <Button
-                                            Grid.Column="1"
-                                            HorizontalAlignment="Stretch"
-                                            Command="{x:Bind ViewModel.TogglePublicIdCommand}"
-                                            Content="{x:Bind ViewModel.PublicIdButtonText, Mode=OneWay}" />
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </Grid>
-
-                    <Grid ColumnSpacing="10" RowSpacing="8">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Button Click="Transfer_OnClick">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon FontSize="14" Glyph="&#xE724;" />
-                                <TextBlock Text="转账" />
-                            </StackPanel>
-                        </Button>
-                        <Button Grid.Column="1" Click="CreateWallet_OnClick">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon FontSize="14" Glyph="&#xE710;" />
-                                <TextBlock Text="新建钱包" />
-                            </StackPanel>
-                        </Button>
-                        <TextBlock
-                            x:Name="TransferHint"
-                            Grid.Column="2"
-                            HorizontalAlignment="Right"
-                            VerticalAlignment="Center"
-                            Opacity="0.58"
-                            FontSize="12"
-                            Text="转账需要 6 位钱包 PIN" />
-                    </Grid>
-
-                    <Border
-                        MinHeight="300"
-                        Style="{StaticResource WalletCardStyle}">
-                        <Grid Padding="20,18,20,12" RowSpacing="14">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <Grid ColumnSpacing="12" RowSpacing="12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel x:Name="TransactionHeading" Spacing="2">
-                                    <TextBlock FontSize="18" FontWeight="SemiBold" Text="交易记录" />
-                                    <TextBlock Opacity="0.58" FontSize="12" Text="选择一笔交易可查看详情并处理待确认款项" TextWrapping="Wrap" />
-                                </StackPanel>
-                                <StackPanel
-                                    x:Name="TransactionFilters"
-                                    Grid.Column="1"
-                                    VerticalAlignment="Center"
-                                    Orientation="Horizontal"
-                                    Spacing="6">
-                                    <ToggleButton
-                                        x:Name="AllFilterButton"
-                                        IsChecked="True"
-                                        Click="TransactionFilter_OnClick"
-                                        Content="全部"
-                                        Tag="0" />
-                                    <ToggleButton
-                                        x:Name="IncomeFilterButton"
-                                        Click="TransactionFilter_OnClick"
-                                        Content="收入"
-                                        Tag="1" />
-                                    <ToggleButton
-                                        x:Name="OutgoingFilterButton"
-                                        Click="TransactionFilter_OnClick"
-                                        Content="支出"
-                                        Tag="2" />
-                                </StackPanel>
-                            </Grid>
-
-                            <Grid Grid.Row="1">
+                            <!-- 5A. Tab 0: 交易记录 (Transactions) -->
+                            <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.TransactionsTabVisibility, Mode=OneWay}">
                                 <ListView
-                                    MaxHeight="620"
-                                    MinHeight="220"
+                                    Background="Transparent"
                                     IsItemClickEnabled="True"
                                     ItemClick="Transactions_OnItemClick"
-                                    ItemContainerStyle="{StaticResource WalletTransactionItemStyle}"
+                                    ItemContainerStyle="{StaticResource WalletListItemStyle}"
                                     ItemsSource="{x:Bind ViewModel.Transactions, Mode=OneWay}"
                                     SelectionMode="None">
+                                    <ListView.ItemContainerTransitions>
+                                        <TransitionCollection />
+                                    </ListView.ItemContainerTransitions>
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="vm:WalletTransactionItemViewModel">
-                                            <Border
-                                                Padding="12,10"
-                                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                CornerRadius="10">
-                                                <Grid ColumnSpacing="12">
+                                            <StackPanel Spacing="6">
+                                                <!-- Day Group Header -->
+                                                <Grid
+                                                    Padding="4,6,4,2"
+                                                    Visibility="{x:Bind DayHeaderVisibility}">
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="42" />
-                                                        <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
-                                                    <Border
-                                                        Width="38"
-                                                        Height="38"
-                                                        Background="{x:Bind IconBackground}"
-                                                        CornerRadius="11">
-                                                        <FontIcon
-                                                            HorizontalAlignment="Center"
-                                                            VerticalAlignment="Center"
-                                                            Foreground="{x:Bind IconForeground}"
-                                                            FontSize="16"
-                                                            Glyph="{x:Bind IconGlyph}" />
-                                                    </Border>
-                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                                                        <TextBlock
-                                                            FontWeight="SemiBold"
-                                                            Text="{x:Bind Title}"
-                                                            TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock
-                                                            Opacity="0.58"
-                                                            FontSize="11"
-                                                            Text="{x:Bind SubtitleText}"
-                                                            TextTrimming="CharacterEllipsis" />
-                                                        <StackPanel Orientation="Horizontal" Spacing="7">
-                                                            <TextBlock Opacity="0.58" FontSize="11" Text="{x:Bind DirectionText}" />
-                                                            <TextBlock Opacity="0.35" FontSize="11" Text="·" />
-                                                            <TextBlock Opacity="0.58" FontSize="11" Text="{x:Bind StatusText}" />
-                                                            <TextBlock Opacity="0.35" FontSize="11" Text="·" />
-                                                            <TextBlock Opacity="0.58" FontSize="11" Text="{x:Bind LifecycleText}" />
-                                                        </StackPanel>
-                                                    </StackPanel>
-                                                    <StackPanel
-                                                        Grid.Column="2"
-                                                        MinWidth="126"
-                                                        HorizontalAlignment="Right"
+                                                    <TextBlock
                                                         VerticalAlignment="Center"
-                                                        Spacing="3">
-                                                        <TextBlock
-                                                            HorizontalAlignment="Right"
-                                                            Foreground="{x:Bind AmountForeground}"
-                                                            FontSize="15"
-                                                            FontWeight="SemiBold"
-                                                            Text="{x:Bind AmountText}" />
-                                                        <TextBlock
-                                                            HorizontalAlignment="Right"
-                                                            Opacity="0.55"
-                                                            FontSize="11"
-                                                            Text="{x:Bind TimeText}" />
+                                                        FontWeight="SemiBold"
+                                                        Style="{StaticResource WalletMetadataTextStyle}"
+                                                        Text="{x:Bind DayHeaderDateText}" />
+                                                    <StackPanel
+                                                        Grid.Column="1"
+                                                        HorizontalAlignment="Right"
+                                                        Orientation="Horizontal"
+                                                        Spacing="6">
+                                                        <Border
+                                                            Padding="8,2"
+                                                            Background="{x:Bind DayNetInBackground}"
+                                                            CornerRadius="6"
+                                                            Visibility="{x:Bind DayNetInVisibility}">
+                                                            <TextBlock
+                                                                FontSize="11"
+                                                                FontWeight="SemiBold"
+                                                                Foreground="{x:Bind DayNetInForeground}"
+                                                                Text="{x:Bind DayNetInText}" />
+                                                        </Border>
+                                                        <Border
+                                                            Padding="8,2"
+                                                            Background="{x:Bind DayNetOutBackground}"
+                                                            CornerRadius="6"
+                                                            Visibility="{x:Bind DayNetOutVisibility}">
+                                                            <TextBlock
+                                                                FontSize="11"
+                                                                FontWeight="SemiBold"
+                                                                Foreground="{x:Bind DayNetOutForeground}"
+                                                                Text="{x:Bind DayNetOutText}" />
+                                                        </Border>
                                                     </StackPanel>
                                                 </Grid>
+
+                                                <!-- Transaction Fluent Card -->
+                                                <Border
+                                                    Padding="14,12"
+                                                    CornerRadius="12"
+                                                    Style="{StaticResource WalletCardStyle}">
+                                                    <Grid ColumnSpacing="12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="38" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border
+                                                            Width="38"
+                                                            Height="38"
+                                                            Background="{x:Bind IconBackground}"
+                                                            CornerRadius="10">
+                                                            <FontIcon
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="15"
+                                                                Foreground="{x:Bind IconForeground}"
+                                                                Glyph="{x:Bind IconGlyph}" />
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                            <TextBlock
+                                                                FontSize="14"
+                                                                FontWeight="SemiBold"
+                                                                Text="{x:Bind Title}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock
+                                                                Style="{StaticResource WalletMetadataTextStyle}"
+                                                                Text="{x:Bind SubtitleText}" />
+                                                        </StackPanel>
+                                                        <StackPanel
+                                                            Grid.Column="2"
+                                                            HorizontalAlignment="Right"
+                                                            VerticalAlignment="Center"
+                                                            Spacing="4">
+                                                            <TextBlock
+                                                                HorizontalAlignment="Right"
+                                                                FontSize="14.5"
+                                                                FontWeight="SemiBold"
+                                                                Foreground="{x:Bind AmountForeground}"
+                                                                Text="{x:Bind AmountText}" />
+                                                            <Border
+                                                                Padding="8,2"
+                                                                HorizontalAlignment="Right"
+                                                                Background="{x:Bind StatusBackground}"
+                                                                CornerRadius="6"
+                                                                Visibility="{x:Bind StatusBadgeVisibility}">
+                                                                <TextBlock
+                                                                    FontSize="10.5"
+                                                                    FontWeight="SemiBold"
+                                                                    Foreground="{x:Bind StatusForeground}"
+                                                                    Text="{x:Bind StatusText}" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                    <ListView.Footer>
+                                        <StackPanel
+                                            Padding="8,6,8,4"
+                                            HorizontalAlignment="Center"
+                                            Orientation="Horizontal"
+                                            Spacing="8"
+                                            Visibility="{x:Bind ViewModel.LoadMoreVisibility, Mode=OneWay}">
+                                            <Button
+                                                Command="{x:Bind ViewModel.LoadMoreCommand}"
+                                                Content="加载更多记录"
+                                                Style="{StaticResource WalletToolbarButtonStyle}" />
+                                            <ProgressRing
+                                                Width="18"
+                                                Height="18"
+                                                IsActive="{x:Bind ViewModel.IsLoadingMore, Mode=OneWay}"
+                                                Visibility="{x:Bind ViewModel.IsLoadingMore, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </ListView.Footer>
+                                </ListView>
+
+                                <!-- Empty Transactions -->
+                                <Border
+                                    Padding="28,26"
+                                    Style="{StaticResource WalletCardStyle}"
+                                    Visibility="{x:Bind ViewModel.TransactionsEmptyVisibility, Mode=OneWay}">
+                                    <StackPanel HorizontalAlignment="Center" Spacing="10">
+                                        <Border
+                                            Width="48"
+                                            Height="48"
+                                            Background="{ThemeResource WalletSoftAccentBrush}"
+                                            CornerRadius="14">
+                                            <FontIcon
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontSize="20"
+                                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                Glyph="&#xE9D9;" />
+                                        </Border>
+                                        <TextBlock
+                                            HorizontalAlignment="Center"
+                                            FontSize="15"
+                                            FontWeight="SemiBold"
+                                            Text="暂无交易记录" />
+                                        <TextBlock
+                                            HorizontalAlignment="Center"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="转账、付款和支票发放记录会显示在这里。"
+                                            TextAlignment="Center" />
+                                        <Button
+                                            Margin="0,2,0,0"
+                                            HorizontalAlignment="Center"
+                                            Click="Transfer_OnClick"
+                                            Style="{StaticResource WalletToolbarButtonStyle}">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontSize="12" Glyph="&#xE8AD;" />
+                                                <TextBlock Text="发起第一笔转账" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- 5B. Tab 1: 我的支票 (My Cheques / Funds) -->
+                            <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.FundsTabVisibility, Mode=OneWay}">
+                                <ProgressRing
+                                    Width="24"
+                                    Height="24"
+                                    HorizontalAlignment="Center"
+                                    IsActive="{x:Bind ViewModel.IsLoadingFunds, Mode=OneWay}"
+                                    Visibility="{x:Bind ViewModel.IsLoadingFunds, Mode=OneWay}" />
+
+                                <ListView
+                                    Background="Transparent"
+                                    IsItemClickEnabled="True"
+                                    ItemClick="Funds_OnItemClick"
+                                    ItemContainerStyle="{StaticResource WalletListItemStyle}"
+                                    ItemsSource="{x:Bind ViewModel.Funds, Mode=OneWay}"
+                                    SelectionMode="None">
+                                    <ListView.ItemContainerTransitions>
+                                        <TransitionCollection />
+                                    </ListView.ItemContainerTransitions>
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:WalletFundItemViewModel">
+                                            <Border
+                                                Padding="16,14"
+                                                CornerRadius="12"
+                                                Style="{StaticResource WalletCardStyle}">
+                                                <StackPanel Spacing="10">
+                                                    <Grid ColumnSpacing="12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="38" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border
+                                                            Width="38"
+                                                            Height="38"
+                                                            Background="{ThemeResource WalletActionFundBadgeBrush}"
+                                                            CornerRadius="10">
+                                                            <FontIcon
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="16"
+                                                                Foreground="{ThemeResource WalletActionFundIconBrush}"
+                                                                Glyph="&#xE8C7;" />
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                            <TextBlock
+                                                                FontSize="15"
+                                                                FontWeight="SemiBold"
+                                                                Text="{x:Bind TitleText}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock
+                                                                Style="{StaticResource WalletMetadataTextStyle}"
+                                                                Text="{x:Bind CreatedTimeText}" />
+                                                        </StackPanel>
+                                                        <Border
+                                                            Grid.Column="2"
+                                                            Padding="9,3"
+                                                            VerticalAlignment="Center"
+                                                            Background="{x:Bind StatusBackground}"
+                                                            CornerRadius="6">
+                                                            <TextBlock
+                                                                FontSize="11"
+                                                                FontWeight="SemiBold"
+                                                                Foreground="{x:Bind StatusForeground}"
+                                                                Text="{x:Bind StatusText}" />
+                                                        </Border>
+                                                    </Grid>
+
+                                                    <Border
+                                                        Padding="12,10"
+                                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10">
+                                                        <StackPanel Spacing="6">
+                                                            <TextBlock
+                                                                FontSize="12.5"
+                                                                FontWeight="SemiBold"
+                                                                Text="{x:Bind ProgressSummaryText}"
+                                                                TextWrapping="Wrap" />
+                                                            <ProgressBar
+                                                                Height="6"
+                                                                Maximum="100"
+                                                                Value="{x:Bind ProgressPercent}"
+                                                                Visibility="{x:Bind ProgressBarVisibility}" />
+                                                            <TextBlock
+                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                                Text="{x:Bind ParticipantsSummaryText}"
+                                                                TextWrapping="Wrap" />
+                                                            <TextBlock
+                                                                FontSize="12"
+                                                                Text="{x:Bind MessageText}"
+                                                                TextWrapping="Wrap"
+                                                                Visibility="{x:Bind MessageVisibility}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </StackPanel>
                                             </Border>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                     <ListView.Footer>
                                         <StackPanel
-                                            Padding="8,10,8,4"
+                                            Padding="8,6,8,4"
                                             HorizontalAlignment="Center"
                                             Orientation="Horizontal"
                                             Spacing="8"
-                                            Visibility="{x:Bind ViewModel.LoadMoreVisibility, Mode=OneWay}">
-                                            <Button Command="{x:Bind ViewModel.LoadMoreCommand}" Content="加载更多记录" />
+                                            Visibility="{x:Bind ViewModel.LoadMoreFundsVisibility, Mode=OneWay}">
+                                            <Button
+                                                Command="{x:Bind ViewModel.LoadMoreFundsCommand}"
+                                                Content="加载更多支票"
+                                                Style="{StaticResource WalletToolbarButtonStyle}" />
                                             <ProgressRing
-                                                Width="19"
-                                                Height="19"
-                                                IsActive="{x:Bind ViewModel.IsLoadingMore, Mode=OneWay}" />
+                                                Width="18"
+                                                Height="18"
+                                                IsActive="{x:Bind ViewModel.IsLoadingMoreFunds, Mode=OneWay}"
+                                                Visibility="{x:Bind ViewModel.IsLoadingMoreFunds, Mode=OneWay}" />
                                         </StackPanel>
                                     </ListView.Footer>
                                 </ListView>
 
-                                <StackPanel
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    Spacing="8"
-                                    Visibility="{x:Bind ViewModel.EmptyVisibility, Mode=OneWay}">
-                                    <Border
-                                        Width="52"
-                                        Height="52"
-                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                        CornerRadius="16">
-                                        <FontIcon
+                                <!-- Empty Funds -->
+                                <Border
+                                    Padding="28,26"
+                                    Style="{StaticResource WalletCardStyle}"
+                                    Visibility="{x:Bind ViewModel.FundsEmptyVisibility, Mode=OneWay}">
+                                    <StackPanel HorizontalAlignment="Center" Spacing="10">
+                                        <Border
+                                            Width="48"
+                                            Height="48"
+                                            Background="{ThemeResource WalletActionFundBadgeBrush}"
+                                            CornerRadius="14">
+                                            <FontIcon
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontSize="20"
+                                                Foreground="{ThemeResource WalletActionFundIconBrush}"
+                                                Glyph="&#xE8C7;" />
+                                        </Border>
+                                        <TextBlock
                                             HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            Opacity="0.5"
-                                            FontSize="22"
-                                            Glyph="&#xE9D9;" />
-                                    </Border>
-                                    <TextBlock HorizontalAlignment="Center" FontWeight="SemiBold" Text="暂无交易记录" />
-                                    <TextBlock
-                                        HorizontalAlignment="Center"
-                                        Opacity="0.55"
-                                        FontSize="12"
-                                        Text="新的资金变化会显示在这里" />
-                                </StackPanel>
-                            </Grid>
-                        </Grid>
-                    </Border>
+                                            FontSize="15"
+                                            FontWeight="SemiBold"
+                                            Text="尚未创建任何支票" />
+                                        <TextBlock
+                                            HorizontalAlignment="Center"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="创建您的第一张支票，或输入支票 ID 领取他人支票。"
+                                            TextAlignment="Center" />
+                                        <StackPanel
+                                            Margin="0,2,0,0"
+                                            HorizontalAlignment="Center"
+                                            Orientation="Horizontal"
+                                            Spacing="8">
+                                            <Button
+                                                Click="CreateFund_OnClick"
+                                                Content="创建支票"
+                                                Style="{StaticResource WalletPrimaryButtonStyle}" />
+                                            <Button
+                                                Click="LookupFund_OnClick"
+                                                Content="领取支票"
+                                                Style="{StaticResource WalletToolbarButtonStyle}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
 
-                    <TextBlock
-                        HorizontalAlignment="Right"
-                        Opacity="0.55"
-                        FontSize="11"
-                        Text="{x:Bind ViewModel.StatusText, Mode=OneWay}" />
-                </StackPanel>
-                </Grid>
+                            <!-- 5C. Tab 2: 订单与账单 (Orders & Invoices) -->
+                            <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.OrdersTabVisibility, Mode=OneWay}">
+                                <!-- Purchase Orders Sub-list -->
+                                <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.PurchaseOrdersVisibility, Mode=OneWay}">
+                                    <ProgressRing
+                                        Width="24"
+                                        Height="24"
+                                        HorizontalAlignment="Center"
+                                        IsActive="{x:Bind ViewModel.IsLoadingOrders, Mode=OneWay}"
+                                        Visibility="{x:Bind ViewModel.IsLoadingOrders, Mode=OneWay}" />
+
+                                    <ListView
+                                        Background="Transparent"
+                                        IsItemClickEnabled="True"
+                                        ItemClick="Orders_OnItemClick"
+                                        ItemContainerStyle="{StaticResource WalletListItemStyle}"
+                                        ItemsSource="{x:Bind ViewModel.Orders, Mode=OneWay}"
+                                        SelectionMode="None">
+                                        <ListView.ItemContainerTransitions>
+                                            <TransitionCollection />
+                                        </ListView.ItemContainerTransitions>
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:WalletOrderItemViewModel">
+                                                <Border
+                                                    Padding="14,12"
+                                                    CornerRadius="12"
+                                                    Style="{StaticResource WalletCardStyle}">
+                                                    <Grid ColumnSpacing="12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="38" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border
+                                                            Width="38"
+                                                            Height="38"
+                                                            Background="{ThemeResource WalletActionTransferBadgeBrush}"
+                                                            CornerRadius="10">
+                                                            <FontIcon
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="15"
+                                                                Foreground="{ThemeResource WalletActionTransferIconBrush}"
+                                                                Glyph="&#xE7BF;" />
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                            <TextBlock
+                                                                FontSize="14"
+                                                                FontWeight="SemiBold"
+                                                                Text="{x:Bind Title}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock
+                                                                Style="{StaticResource WalletMetadataTextStyle}"
+                                                                Text="{x:Bind SubtitleText}" />
+                                                        </StackPanel>
+                                                        <StackPanel
+                                                            Grid.Column="2"
+                                                            HorizontalAlignment="Right"
+                                                            VerticalAlignment="Center"
+                                                            Spacing="4">
+                                                            <TextBlock
+                                                                HorizontalAlignment="Right"
+                                                                FontSize="14.5"
+                                                                FontWeight="SemiBold"
+                                                                Text="{x:Bind AmountText}" />
+                                                            <Border
+                                                                Padding="8,2"
+                                                                HorizontalAlignment="Right"
+                                                                Background="{x:Bind StatusBackground}"
+                                                                CornerRadius="6">
+                                                                <TextBlock
+                                                                    FontSize="10.5"
+                                                                    FontWeight="SemiBold"
+                                                                    Foreground="{x:Bind StatusForeground}"
+                                                                    Text="{x:Bind StatusText}" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                        <ListView.Footer>
+                                            <StackPanel
+                                                Padding="8,6,8,4"
+                                                HorizontalAlignment="Center"
+                                                Orientation="Horizontal"
+                                                Spacing="8"
+                                                Visibility="{x:Bind ViewModel.LoadMoreOrdersVisibility, Mode=OneWay}">
+                                                <Button
+                                                    Command="{x:Bind ViewModel.LoadMoreOrdersCommand}"
+                                                    Content="加载更多订单"
+                                                    Style="{StaticResource WalletToolbarButtonStyle}" />
+                                                <ProgressRing
+                                                    Width="18"
+                                                    Height="18"
+                                                    IsActive="{x:Bind ViewModel.IsLoadingMoreOrders, Mode=OneWay}"
+                                                    Visibility="{x:Bind ViewModel.IsLoadingMoreOrders, Mode=OneWay}" />
+                                            </StackPanel>
+                                        </ListView.Footer>
+                                    </ListView>
+
+                                    <Border
+                                        Padding="28,26"
+                                        Style="{StaticResource WalletCardStyle}"
+                                        Visibility="{x:Bind ViewModel.OrdersEmptyVisibility, Mode=OneWay}">
+                                        <StackPanel HorizontalAlignment="Center" Spacing="8">
+                                            <Border
+                                                Width="48"
+                                                Height="48"
+                                                Background="{ThemeResource WalletSoftAccentBrush}"
+                                                CornerRadius="14">
+                                                <FontIcon
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="20"
+                                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                    Glyph="&#xE7BF;" />
+                                            </Border>
+                                            <TextBlock
+                                                HorizontalAlignment="Center"
+                                                FontSize="15"
+                                                FontWeight="SemiBold"
+                                                Text="暂无订单记录" />
+                                            <TextBlock
+                                                HorizontalAlignment="Center"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="应用内购买与钱包支付订单会显示在这里。" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- Invoices Sub-list -->
+                                <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.InvoicesVisibility, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Button
+                                            x:Name="InvoiceFilterAllButton"
+                                            MinHeight="30"
+                                            Padding="12,4"
+                                            BorderThickness="1"
+                                            Click="InvoiceFilter_OnClick"
+                                            Content="全部"
+                                            CornerRadius="8"
+                                            FontSize="12.5"
+                                            Tag="" />
+                                        <Button
+                                            x:Name="InvoiceFilterOpenButton"
+                                            MinHeight="30"
+                                            Padding="12,4"
+                                            BorderThickness="1"
+                                            Click="InvoiceFilter_OnClick"
+                                            Content="待支付"
+                                            CornerRadius="8"
+                                            FontSize="12.5"
+                                            Tag="open" />
+                                        <Button
+                                            x:Name="InvoiceFilterPaidButton"
+                                            MinHeight="30"
+                                            Padding="12,4"
+                                            BorderThickness="1"
+                                            Click="InvoiceFilter_OnClick"
+                                            Content="已支付"
+                                            CornerRadius="8"
+                                            FontSize="12.5"
+                                            Tag="paid" />
+                                        <Button
+                                            x:Name="InvoiceFilterVoidButton"
+                                            MinHeight="30"
+                                            Padding="12,4"
+                                            BorderThickness="1"
+                                            Click="InvoiceFilter_OnClick"
+                                            Content="已作废"
+                                            CornerRadius="8"
+                                            FontSize="12.5"
+                                            Tag="void" />
+                                        <Button
+                                            x:Name="InvoiceFilterRefundedButton"
+                                            MinHeight="30"
+                                            Padding="12,4"
+                                            BorderThickness="1"
+                                            Click="InvoiceFilter_OnClick"
+                                            Content="已退款"
+                                            CornerRadius="8"
+                                            FontSize="12.5"
+                                            Tag="refunded" />
+                                    </StackPanel>
+
+                                    <ProgressRing
+                                        Width="24"
+                                        Height="24"
+                                        HorizontalAlignment="Center"
+                                        IsActive="{x:Bind ViewModel.IsLoadingInvoices, Mode=OneWay}"
+                                        Visibility="{x:Bind ViewModel.IsLoadingInvoices, Mode=OneWay}" />
+
+                                    <ListView
+                                        Background="Transparent"
+                                        IsItemClickEnabled="True"
+                                        ItemClick="Invoices_OnItemClick"
+                                        ItemContainerStyle="{StaticResource WalletListItemStyle}"
+                                        ItemsSource="{x:Bind ViewModel.Invoices, Mode=OneWay}"
+                                        SelectionMode="None">
+                                        <ListView.ItemContainerTransitions>
+                                            <TransitionCollection />
+                                        </ListView.ItemContainerTransitions>
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:WalletInvoiceItemViewModel">
+                                                <Border
+                                                    Padding="14,12"
+                                                    CornerRadius="12"
+                                                    Style="{StaticResource WalletCardStyle}">
+                                                    <Grid ColumnSpacing="12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="38" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border
+                                                            Width="38"
+                                                            Height="38"
+                                                            Background="{ThemeResource WalletActionFundBadgeBrush}"
+                                                            CornerRadius="10">
+                                                            <FontIcon
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="15"
+                                                                Foreground="{ThemeResource WalletActionFundIconBrush}"
+                                                                Glyph="{x:Bind IconGlyph}" />
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                            <TextBlock
+                                                                FontSize="14"
+                                                                FontWeight="SemiBold"
+                                                                Text="{x:Bind Title}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock
+                                                                Style="{StaticResource WalletMetadataTextStyle}"
+                                                                Text="{x:Bind SubtitleText}" />
+                                                        </StackPanel>
+                                                        <StackPanel
+                                                            Grid.Column="2"
+                                                            HorizontalAlignment="Right"
+                                                            VerticalAlignment="Center"
+                                                            Spacing="4">
+                                                            <TextBlock
+                                                                HorizontalAlignment="Right"
+                                                                FontSize="14.5"
+                                                                FontWeight="SemiBold"
+                                                                Text="{x:Bind AmountText}" />
+                                                            <Border
+                                                                Padding="8,2"
+                                                                HorizontalAlignment="Right"
+                                                                Background="{x:Bind StatusBackground}"
+                                                                CornerRadius="6">
+                                                                <TextBlock
+                                                                    FontSize="10.5"
+                                                                    FontWeight="SemiBold"
+                                                                    Foreground="{x:Bind StatusForeground}"
+                                                                    Text="{x:Bind StatusText}" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                        <ListView.Footer>
+                                            <StackPanel
+                                                Padding="8,6,8,4"
+                                                HorizontalAlignment="Center"
+                                                Orientation="Horizontal"
+                                                Spacing="8"
+                                                Visibility="{x:Bind ViewModel.LoadMoreInvoicesVisibility, Mode=OneWay}">
+                                                <Button
+                                                    Command="{x:Bind ViewModel.LoadMoreInvoicesCommand}"
+                                                    Content="加载更多账单"
+                                                    Style="{StaticResource WalletToolbarButtonStyle}" />
+                                                <ProgressRing
+                                                    Width="18"
+                                                    Height="18"
+                                                    IsActive="{x:Bind ViewModel.IsLoadingMoreInvoices, Mode=OneWay}"
+                                                    Visibility="{x:Bind ViewModel.IsLoadingMoreInvoices, Mode=OneWay}" />
+                                            </StackPanel>
+                                        </ListView.Footer>
+                                    </ListView>
+
+                                    <Border
+                                        Padding="28,26"
+                                        Style="{StaticResource WalletCardStyle}"
+                                        Visibility="{x:Bind ViewModel.InvoicesEmptyVisibility, Mode=OneWay}">
+                                        <StackPanel HorizontalAlignment="Center" Spacing="8">
+                                            <Border
+                                                Width="48"
+                                                Height="48"
+                                                Background="{ThemeResource WalletSoftAccentBrush}"
+                                                CornerRadius="14">
+                                                <FontIcon
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="20"
+                                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                    Glyph="&#xE9F9;" />
+                                            </Border>
+                                            <TextBlock
+                                                HorizontalAlignment="Center"
+                                                FontSize="15"
+                                                FontWeight="SemiBold"
+                                                Text="暂无账单记录" />
+                                            <TextBlock
+                                                HorizontalAlignment="Center"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="授权应用签发的待结账单会显示在这里。" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+
+                <!-- Right / Wide-Screen Fluent Detail Inspector Card -->
+                <Border
+                    x:Name="WideDetailHost"
+                    Grid.Column="1"
+                    Padding="20,18"
+                    CornerRadius="16"
+                    Style="{StaticResource WalletCardStyle}"
+                    Visibility="Collapsed">
+                    <Grid RowSpacing="14">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid
+                            Padding="0,0,0,10"
+                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            BorderThickness="0,0,0,1"
+                            ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                VerticalAlignment="Center"
+                                FontSize="15"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Glyph="&#xE946;" />
+                            <TextBlock
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                FontSize="15"
+                                FontWeight="SemiBold"
+                                Text="详情检视" />
+                        </Grid>
+
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <ContentControl
+                                x:Name="WideDetailPresenter"
+                                Padding="0,0,2,4"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
             </Grid>
-        </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

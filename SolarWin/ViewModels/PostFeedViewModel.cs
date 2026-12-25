@@ -23,6 +23,8 @@ public partial class PostFeedViewModel : ObservableObject
     private readonly DysonFileImageLoader _imageLoader;
     private readonly AuthSessionGate _session;
     private readonly IAuthService _auth;
+    private readonly IPostTranslationService _translator;
+    private readonly IStickerResolverService _stickerResolver;
     private long _version;
     private sealed record SavedWindow(long Version, Guid? Account, PostFeedWindow Window);
     private static readonly ConditionalWeakTable<PostFeedNavArgs, SavedWindow> History = new();
@@ -41,13 +43,17 @@ public partial class PostFeedViewModel : ObservableObject
         IToastService toast,
         DysonFileImageLoader imageLoader,
         AuthSessionGate session,
-        IAuthService auth)
+        IAuthService auth,
+        IPostTranslationService translator,
+        IStickerResolverService stickerResolver)
     {
         _api = api;
         _toast = toast;
         _imageLoader = imageLoader;
         _session = session;
         _auth = auth;
+        _translator = translator;
+        _stickerResolver = stickerResolver;
     }
 
     public RangeObservableCollection<PostItemViewModel> Items { get; } = [];
@@ -157,12 +163,14 @@ public partial class PostFeedViewModel : ObservableObject
         {
             _window = saved.Window;
             Items.ReplaceAll(_window.Rows);
+            RefreshAiAvailability();
             _offset = _window.Offset;
             _hasMore = _window.HasMore;
             IsSubscribed = _window.Subscribed;
             SubscribeButtonText = IsSubscribed ? "已订阅" : "订阅";
             StatusText = Items.Count > 0 ? $"{Items.Count} 条" : string.Empty;
             NotifyFeedState();
+            _ = PostStickerHydrator.HydrateAsync(_stickerResolver, _window.Rows, SessionToken);
             return;
         }
         _window = new();
@@ -257,6 +265,7 @@ public partial class PostFeedViewModel : ObservableObject
             ct.ThrowIfCancellationRequested();
             _session.ThrowIfChanged(_version);
             CommitPage(list.Count, more, initial: true);
+            _ = PostStickerHydrator.HydrateAsync(_stickerResolver, _window.Rows, ct);
         }
         catch (Exception) when (ct.IsCancellationRequested) { }
         catch (OperationCanceledException)
@@ -286,6 +295,20 @@ public partial class PostFeedViewModel : ObservableObject
             }
         }
     }
+
+    public void RefreshAiAvailability()
+    {
+        var configured = _translator.IsConfigured;
+        for (var i = 0; i < Items.Count; i++)
+        {
+            Items[i].RefreshAiAvailability(configured);
+        }
+    }
+
+    public Task ToggleTranslateAsync(PostItemViewModel? item, bool forceRefresh = false)
+        => item is null
+            ? Task.CompletedTask
+            : item.TranslateOrToggleAsync(_translator, forceRefresh, SessionToken);
 
     public async Task ToggleLikeAsync(PostItemViewModel? item)
     {
@@ -413,10 +436,12 @@ public partial class PostFeedViewModel : ObservableObject
                 priority: WorkPriority.Normal,
                 cancellationToken: ct).ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
-            await Items.AppendWindowAsync(MaterializeFeedItems(prepared), MaxFeedItems, ct);
+            var added = MaterializeFeedItems(prepared).ToList();
+            await Items.AppendWindowAsync(added, MaxFeedItems, ct);
             ct.ThrowIfCancellationRequested();
             _session.ThrowIfChanged(_version);
             CommitPage(_offset + list.Count, more, initial: false);
+            _ = PostStickerHydrator.HydrateAsync(_stickerResolver, added, ct);
         }
         catch (Exception) when (ct.IsCancellationRequested) { }
         catch (OperationCanceledException)

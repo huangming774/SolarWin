@@ -7,6 +7,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:controls="using:SolarWin.Controls"
+    xmlns:models="using:SolarWin.Models"
     xmlns:vm="using:SolarWin.ViewModels"
     xmlns:svc="using:SolarWin.Services"
     mc:Ignorable="d">
@@ -46,6 +47,24 @@
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="CornerRadius" Value="6" />
+            </Style>
+            <Style x:Key="ComposerFeatureTileButtonStyle" TargetType="Button">
+                <Setter Property="MinWidth" Value="88" />
+                <Setter Property="Height" Value="84" />
+                <Setter Property="Padding" Value="10,8" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="12" />
+            </Style>
+            <Style x:Key="ComposerTabHeaderButtonStyle" TargetType="Button">
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="VerticalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="Padding" Value="8,8,8,0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="8" />
             </Style>
             <Style x:Key="ChatDetailMetadataStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -183,19 +202,29 @@
                                         </Border>
                                     </Grid>
                                 </Border>
-                                <Border
-                                    Padding="8,5"
+                                <Button
+                                    Padding="10,6"
+                                    HorizontalAlignment="Left"
                                     Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                    CornerRadius="6"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    Click="AttachmentFile_OnClick"
+                                    CornerRadius="8"
+                                    Tag="{x:Bind}"
                                     x:Name="FileChip" x:Load="{x:Bind IsFile}">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE8A5;" />
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <FontIcon FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8A5;" />
                                         <TextBlock
+                                            MaxWidth="220"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Text="{x:Bind Name}"
                                             TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind SizeText}" />
                                     </StackPanel>
-                                </Border>
+                                </Button>
                             </StackPanel>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -262,8 +291,195 @@
                 </StackPanel>
             </DataTemplate>
 
+            <DataTemplate x:Key="RichBody" x:DataType="vm:MessageItemViewModel">
+                <StackPanel Spacing="6">
+                    <Border
+                        Padding="10,8"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Visibility="{x:Bind ForwardedPreviewVisibility}">
+                        <StackPanel Spacing="4">
+                            <TextBlock
+                                FontSize="11"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Text="转发的消息" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    FontSize="12"
+                                    FontWeight="SemiBold"
+                                    Text="{x:Bind ForwardedSenderName}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    FontSize="11"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="{x:Bind ForwardedTimeText}" />
+                            </Grid>
+                            <TextBlock
+                                FontSize="13"
+                                IsTextSelectionEnabled="True"
+                                MaxLines="10"
+                                Text="{x:Bind ForwardedContent}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="WrapWholeWords" />
+                        </StackPanel>
+                    </Border>
+
+                    <ContentPresenter x:Name="TextBodySlot" x:Load="{x:Bind HasText, Mode=OneWay}" Content="{x:Bind}" ContentTemplate="{StaticResource TextBody}" />
+                    <ContentPresenter x:Name="StickerStripSlot" x:Load="{x:Bind HasStickers, Mode=OneWay}" Content="{x:Bind}" ContentTemplate="{StaticResource StickerStrip}" />
+
+                    <!-- Inline Voice Message Player Card -->
+                    <Border
+                        MinWidth="210"
+                        MaxWidth="320"
+                        Padding="10,8"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Visibility="{x:Bind VoicePlayerVisibility}">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button
+                                Width="34"
+                                Height="34"
+                                Padding="0"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                BorderThickness="0"
+                                Click="VoiceMessagePlay_OnClick"
+                                CornerRadius="17"
+                                Tag="{x:Bind}">
+                                <FontIcon
+                                    FontSize="13"
+                                    Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                    Glyph="{x:Bind VoicePlayGlyph, Mode=OneWay}" />
+                            </Button>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock
+                                    FontSize="13"
+                                    FontWeight="SemiBold"
+                                    Text="{x:Bind VoiceStatusLabel, Mode=OneWay}" />
+                                <TextBlock
+                                    FontSize="11"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="点击播放 / 停止" />
+                            </StackPanel>
+                            <TextBlock
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                FontFamily="Consolas"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="{x:Bind VoiceDurationText}"
+                                Visibility="{x:Bind VoiceDurationVisibility}" />
+                        </Grid>
+                    </Border>
+
+                    <ContentPresenter x:Name="AttachmentListSlot" x:Load="{x:Bind HasAttachments, Mode=OneWay}" Content="{x:Bind}" ContentTemplate="{StaticResource AttachmentList}" />
+
+                    <!-- Rich Feature Embed Cards (Survey / 支票 / 位置 / 日程 / 作品状态) -->
+                    <ItemsControl
+                        ItemsSource="{x:Bind Embeds}"
+                        Visibility="{x:Bind EmbedsVisibility}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MessageEmbedCardViewModel">
+                                <Border
+                                    MinWidth="248"
+                                    MaxWidth="340"
+                                    Margin="0,2"
+                                    Padding="12,10"
+                                    Background="{x:Bind CardBackground}"
+                                    BorderBrush="{x:Bind CardBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="12">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border
+                                            Width="48"
+                                            Height="64"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            CornerRadius="8"
+                                            Visibility="{x:Bind ArtworkVisibility}">
+                                            <controls:FastWin2DImage
+                                                Width="48"
+                                                Height="64"
+                                                CornerRadius="8"
+                                                DecodeWidth="128"
+                                                EnableFadeIn="True"
+                                                ShowPlaceholder="True"
+                                                Source="{x:Bind ArtworkUrl}"
+                                                Stretch="UniformToFill" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontSize="12" Foreground="{x:Bind AccentForeground}" Glyph="{x:Bind Glyph}" />
+                                                <TextBlock
+                                                    FontSize="11.5"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{x:Bind AccentForeground}"
+                                                    Text="{x:Bind BadgeText}" />
+                                            </StackPanel>
+                                            <TextBlock
+                                                FontSize="14"
+                                                FontWeight="SemiBold"
+                                                MaxLines="2"
+                                                Text="{x:Bind Title}"
+                                                TextTrimming="CharacterEllipsis"
+                                                TextWrapping="WrapWholeWords" />
+                                            <TextBlock
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                MaxLines="2"
+                                                Text="{x:Bind Subtitle}"
+                                                TextTrimming="CharacterEllipsis"
+                                                TextWrapping="WrapWholeWords"
+                                                Visibility="{x:Bind SubtitleVisibility}" />
+                                            <TextBlock
+                                                FontSize="11.5"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                MaxLines="3"
+                                                Text="{x:Bind ExtraLine}"
+                                                TextTrimming="CharacterEllipsis"
+                                                TextWrapping="WrapWholeWords"
+                                                Visibility="{x:Bind ExtraLineVisibility}" />
+                                        </StackPanel>
+                                        <Button
+                                            Grid.Column="2"
+                                            MinHeight="28"
+                                            Padding="10,4"
+                                            VerticalAlignment="Center"
+                                            Click="MessageEmbedCard_OnClick"
+                                            Content="{x:Bind ActionText}"
+                                            CornerRadius="8"
+                                            FontSize="12"
+                                            Tag="{x:Bind}"
+                                            Visibility="{x:Bind ActionVisibility}" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </DataTemplate>
+
             <controls:MessageBodyTemplateSelector x:Key="BodySelector" Text="{StaticResource TextBody}"
-                Media="{StaticResource MediaBody}" Sticker="{StaticResource StickerBody}" Forward="{StaticResource ForwardBody}" />
+                Media="{StaticResource MediaBody}" Sticker="{StaticResource StickerBody}" Forward="{StaticResource ForwardBody}"
+                Rich="{StaticResource RichBody}" />
 
             <!-- Split row templates for dedicated ListView recycle pools (Mine vs Other × Text / SingleImage / Rich) -->
             <DataTemplate x:Key="MineTextTemplate" x:DataType="vm:MessageItemViewModel">
@@ -1455,66 +1671,6 @@
                 </Grid>
             </Border>
 
-            <!-- Pending attachment chip (collapsed when empty) -->
-            <Border
-                Padding="10,6"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="10"
-                x:Name="PendingImage" x:Load="{x:Bind ViewModel.HasPendingImage, Mode=OneWay}">
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <FontIcon VerticalAlignment="Center" FontSize="14" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE723;" />
-                    <TextBlock
-                        Grid.Column="1"
-                        VerticalAlignment="Center"
-                        Text="{x:Bind ViewModel.PendingImageName, Mode=OneWay}"
-                        TextTrimming="CharacterEllipsis" />
-                    <Button
-                        Grid.Column="2"
-                        MinHeight="26"
-                        Padding="8,2"
-                        Command="{x:Bind ViewModel.ClearPendingImageCommand}"
-                        Content="移除"
-                        CornerRadius="6" />
-                </Grid>
-            </Border>
-
-            <!-- Active recording banner -->
-            <Border
-                Padding="10,6"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource SystemFillColorCriticalBrush}"
-                BorderThickness="1"
-                CornerRadius="10"
-                x:Name="RecordingIndicator" x:Load="{x:Bind ViewModel.IsRecording, Mode=OneWay}">
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <FontIcon VerticalAlignment="Center" FontSize="14" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Glyph="&#xE720;" />
-                    <TextBlock
-                        Grid.Column="1"
-                        VerticalAlignment="Center"
-                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                        Text="{x:Bind ViewModel.RecordingElapsedText, Mode=OneWay}" />
-                    <Button
-                        Grid.Column="2"
-                        MinHeight="26"
-                        Padding="10,2"
-                        Command="{x:Bind ViewModel.CancelVoiceRecordCommand}"
-                        Content="取消录音"
-                        CornerRadius="6" />
-                </Grid>
-            </Border>
-
             <ProgressBar
                 Maximum="1"
                 Minimum="0"
@@ -1530,7 +1686,7 @@
             </StackPanel>
         </StackPanel>
 
-        <!-- Composer bar -->
+        <!-- Solian v3 style Composer + DM Peer Status Pill + 3-Tab Expandable Drawer -->
         <Border
             Grid.Row="3"
             Grid.ColumnSpan="2"
@@ -1538,11 +1694,54 @@
             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1"
-            CornerRadius="14">
+            CornerRadius="18">
             <StackPanel Spacing="0">
-                <!-- Reply banner -->
+                <!-- 1. Direct Message Peer Status Pill Banner (e.g. "[🟠] 对方上学。") -->
+                <Border
+                    Margin="12,10,12,2"
+                    Padding="14,7"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="16"
+                    Visibility="{x:Bind ViewModel.PeerStatusBannerVisibility, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Ellipse
+                            Width="12"
+                            Height="12"
+                            VerticalAlignment="Center"
+                            Fill="{x:Bind ViewModel.PeerStatusDotBrush, Mode=OneWay}" />
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            FontSize="13"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                            Text="{x:Bind ViewModel.PeerStatusBannerText, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 2. Typing Activity Line ("••• ラムです 正在输入…") -->
+                <StackPanel
+                    Margin="16,6,16,0"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    Visibility="{x:Bind ViewModel.TypingStatusVisibility, Mode=OneWay}">
+                    <FontIcon
+                        VerticalAlignment="Center"
+                        FontSize="13"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Glyph="&#xE712;" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontSize="12.5"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind ViewModel.TypingStatusText, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <!-- 3. Reply Quote Banner -->
                 <Grid
-                    Padding="12,8,12,4"
+                    Padding="12,8,12,2"
                     ColumnSpacing="8"
                     x:Name="ReplyBar" x:Load="{x:Bind ViewModel.HasReplyTarget, Mode=OneWay}">
                     <Grid.ColumnDefinitions>
@@ -1571,84 +1770,894 @@
                     </Button>
                 </Grid>
 
-                <Grid Padding="8" ColumnSpacing="6">
+                <!-- 4. Pending Rich Feature Embed Chips (Survey / 支票 / 位置 / 日程 / 作品状态) -->
+                <ScrollViewer
+                    Margin="12,6,12,0"
+                    HorizontalScrollBarVisibility="Auto"
+                    HorizontalScrollMode="Enabled"
+                    VerticalScrollBarVisibility="Disabled"
+                    VerticalScrollMode="Disabled"
+                    Visibility="{x:Bind ViewModel.PendingEmbedsVisibility, Mode=OneWay}">
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.PendingEmbeds, Mode=OneWay}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="8" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="models:ChatComposeEmbed">
+                                <Border
+                                    Padding="10,6"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="10">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon
+                                            VerticalAlignment="Center"
+                                            FontSize="13"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            Glyph="{x:Bind Glyph}" />
+                                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <TextBlock
+                                                    FontSize="11"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                    Text="{x:Bind KindBadge}" />
+                                                <TextBlock
+                                                    MaxWidth="180"
+                                                    FontSize="12.5"
+                                                    FontWeight="SemiBold"
+                                                    Text="{x:Bind DisplayTitle}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <TextBlock
+                                                MaxWidth="220"
+                                                FontSize="11"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind DisplaySubtitle}"
+                                                TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <Button
+                                            Width="24"
+                                            Height="24"
+                                            Padding="0"
+                                            VerticalAlignment="Center"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Click="RemovePendingEmbed_OnClick"
+                                            CornerRadius="6"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="移除卡片">
+                                            <FontIcon FontSize="10" Glyph="&#xE711;" />
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!-- 5. Pending Attachments Horizontal Strip -->
+                <ScrollViewer
+                    Margin="12,6,12,0"
+                    HorizontalScrollBarVisibility="Auto"
+                    HorizontalScrollMode="Enabled"
+                    VerticalScrollBarVisibility="Disabled"
+                    VerticalScrollMode="Disabled"
+                    Visibility="{x:Bind ViewModel.PendingAttachmentsVisibility, Mode=OneWay}">
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.PendingAttachments, Mode=OneWay}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="8" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="models:ChatPendingAttachmentItem">
+                                <Border
+                                    Padding="10,5"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="10">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon
+                                            VerticalAlignment="Center"
+                                            FontSize="13"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            Glyph="{x:Bind Glyph}" />
+                                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock
+                                                MaxWidth="180"
+                                                FontSize="12.5"
+                                                Text="{x:Bind Name}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                FontSize="11"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind DisplaySubtitle}" />
+                                        </StackPanel>
+                                        <Button
+                                            Width="24"
+                                            Height="24"
+                                            Padding="0"
+                                            VerticalAlignment="Center"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Click="RemovePendingAttachment_OnClick"
+                                            CornerRadius="6"
+                                            Tag="{x:Bind}"
+                                            ToolTipService.ToolTip="移除附件">
+                                            <FontIcon FontSize="10" Glyph="&#xE711;" />
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!-- 6. Main Composer Input Row -->
+                <Grid Padding="10,8" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+
+                    <!-- Left + / X / Back Button -->
                     <Button
-                        VerticalAlignment="Bottom"
-                        AutomationProperties.Name="发送图片或视频"
-                        Click="PickImage_OnClick"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="{x:Bind ViewModel.ComposerToggleTooltip, Mode=OneWay}"
+                        Command="{x:Bind ViewModel.ToggleComposerDrawerCommand}"
                         IsEnabled="{x:Bind ViewModel.IsComposerEnabled, Mode=OneWay}"
                         Style="{StaticResource ComposerIconButtonStyle}"
-                        ToolTipService.ToolTip="发送图片或视频">
-                        <FontIcon FontSize="16" Glyph="&#xE723;" />
+                        ToolTipService.ToolTip="{x:Bind ViewModel.ComposerToggleTooltip, Mode=OneWay}">
+                        <FontIcon FontSize="16" Glyph="{x:Bind ViewModel.ComposerToggleGlyph, Mode=OneWay}" />
                     </Button>
-                    <Button
+
+                    <!-- Text Input Box -->
+                    <TextBox
+                        x:Name="DraftBox"
                         Grid.Column="1"
-                        VerticalAlignment="Bottom"
-                        AutomationProperties.Name="表情包和贴图"
-                        Command="{x:Bind ViewModel.ToggleStickerPanelCommand}"
-                        IsEnabled="{x:Bind ViewModel.IsComposerEnabled, Mode=OneWay}"
-                        Style="{StaticResource ComposerIconButtonStyle}"
-                        ToolTipService.ToolTip="表情包 / 贴图">
-                        <FontIcon FontSize="16" Glyph="&#xE76E;" />
-                    </Button>
+                        MinHeight="38"
+                        MaxHeight="132"
+                        VerticalAlignment="Center"
+                        AcceptsReturn="True"
+                        CornerRadius="12"
+                        IsEnabled="{x:Bind ViewModel.IsDraftEnabled, Mode=OneWay}"
+                        PlaceholderText="{x:Bind ViewModel.ComposerPlaceholderText, Mode=OneWay}"
+                        PreviewKeyDown="DraftBox_OnPreviewKeyDown"
+                        ScrollViewer.VerticalScrollBarVisibility="Auto"
+                        Text="{x:Bind ViewModel.Draft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind ViewModel.TextComposeInputVisibility, Mode=OneWay}" />
+
+                    <!-- Inline Voice Recording Bar (shown when Voice is selected from 功能) -->
+                    <Border
+                        Grid.Column="1"
+                        Grid.ColumnSpan="3"
+                        MinHeight="38"
+                        Padding="12,4"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Visibility="{x:Bind ViewModel.VoiceComposeBarVisibility, Mode=OneWay}">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                VerticalAlignment="Center"
+                                FontSize="15"
+                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                Glyph="&#xE720;" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                                <TextBlock
+                                    FontSize="13"
+                                    FontWeight="SemiBold"
+                                    Text="语音消息" />
+                                <TextBlock
+                                    FontFamily="Consolas"
+                                    FontSize="13"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="{x:Bind ViewModel.RecordingElapsedText, Mode=OneWay}" />
+                            </StackPanel>
+                            <Button
+                                Grid.Column="2"
+                                MinHeight="30"
+                                Padding="10,3"
+                                Command="{x:Bind ViewModel.CancelVoiceRecordCommand}"
+                                Content="取消录音"
+                                CornerRadius="8"
+                                Visibility="{x:Bind ViewModel.RecordingVisibility, Mode=OneWay}" />
+                            <Button
+                                Grid.Column="3"
+                                MinHeight="30"
+                                Padding="14,4"
+                                Command="{x:Bind ViewModel.ToggleVoiceRecordCommand}"
+                                Content="{x:Bind ViewModel.RecordButtonText, Mode=OneWay}"
+                                CornerRadius="8"
+                                Style="{StaticResource AccentButtonStyle}" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Slash Bot Command Shortcut -->
                     <Button
                         Grid.Column="2"
-                        MinHeight="38"
-                        Padding="10,6"
-                        VerticalAlignment="Bottom"
-                        AutomationProperties.Name="{x:Bind ViewModel.RecordButtonText, Mode=OneWay}"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Command="{x:Bind ViewModel.ToggleVoiceRecordCommand}"
-                        CornerRadius="10"
-                        ToolTipService.ToolTip="{x:Bind ViewModel.RecordButtonText, Mode=OneWay}">
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <FontIcon FontSize="15" Glyph="&#xE720;" />
-                            <TextBlock FontSize="12.5" Text="{x:Bind ViewModel.RecordButtonText, Mode=OneWay}" />
-                        </StackPanel>
-                    </Button>
-                    <Button
-                        Grid.Column="3"
-                        VerticalAlignment="Bottom"
+                        VerticalAlignment="Center"
                         AutomationProperties.Name="机器人命令"
                         Command="{x:Bind ViewModel.ToggleBotPanelCommand}"
                         IsEnabled="{x:Bind ViewModel.IsComposerEnabled, Mode=OneWay}"
                         Style="{StaticResource ComposerIconButtonStyle}"
-                        ToolTipService.ToolTip="机器人命令面板（也可用 / 触发）">
-                        <FontIcon FontSize="16" Glyph="&#xE943;" />
+                        ToolTipService.ToolTip="机器人命令面板（也可用 / 触发）"
+                        Visibility="{x:Bind ViewModel.TextComposeInputVisibility, Mode=OneWay}">
+                        <FontIcon FontSize="15" Glyph="&#xE943;" Opacity="0.78" />
                     </Button>
-                    <TextBox
-                        x:Name="DraftBox"
-                        Grid.Column="4"
-                        MinHeight="38"
-                        MaxHeight="132"
-                        AcceptsReturn="True"
-                        CornerRadius="10"
-                        IsEnabled="{x:Bind ViewModel.IsDraftEnabled, Mode=OneWay}"
-                        PlaceholderText="输入消息…（Enter 发送，Shift + Enter 换行，/ 命令，@ 提及）"
-                        PreviewKeyDown="DraftBox_OnPreviewKeyDown"
-                        ScrollViewer.VerticalScrollBarVisibility="Auto"
-                        Text="{x:Bind ViewModel.Draft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                        TextWrapping="Wrap" />
+
+                    <!-- Paper-plane Send Button -->
                     <Button
-                        Grid.Column="5"
-                        MinWidth="76"
-                        MinHeight="38"
-                        VerticalAlignment="Bottom"
+                        Grid.Column="3"
+                        Width="40"
+                        Height="38"
+                        Padding="0"
+                        VerticalAlignment="Center"
                         AllowFocusOnInteraction="False"
+                        AutomationProperties.Name="发送"
+                        Background="Transparent"
+                        BorderThickness="0"
                         Command="{x:Bind ViewModel.SendCommand}"
-                        Content="发送"
                         CornerRadius="10"
-                        Style="{StaticResource AccentButtonStyle}" />
+                        ToolTipService.ToolTip="发送消息 (Enter)"
+                        Visibility="{x:Bind ViewModel.TextComposeInputVisibility, Mode=OneWay}">
+                        <FontIcon
+                            FontSize="17"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                            Glyph="&#xE724;" />
+                    </Button>
                 </Grid>
+
+                <!-- 7. Expandable 3-Tab Bottom Drawer (功能 | 附件 | 贴图) -->
+                <Border
+                    Height="296"
+                    Margin="8,0,8,8"
+                    Background="{ThemeResource LayerFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="16"
+                    Visibility="{x:Bind ViewModel.ComposerDrawerVisibility, Mode=OneWay}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Top 3-Tab Bar: 功能 | 附件 | 贴图 -->
+                        <Border
+                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            BorderThickness="0,0,0,1">
+                            <Grid Height="42">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button
+                                    Command="{x:Bind ViewModel.SelectFeaturesTabCommand}"
+                                    Style="{StaticResource ComposerTabHeaderButtonStyle}">
+                                    <Grid VerticalAlignment="Stretch">
+                                        <TextBlock
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            FontSize="14"
+                                            FontWeight="SemiBold"
+                                            Opacity="{x:Bind ViewModel.FeaturesTabOpacity, Mode=OneWay}"
+                                            Text="功能" />
+                                        <Border
+                                            Width="32"
+                                            Height="3"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Bottom"
+                                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                            CornerRadius="1.5"
+                                            Visibility="{x:Bind ViewModel.FeaturesTabIndicatorVisibility, Mode=OneWay}" />
+                                    </Grid>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="1"
+                                    Command="{x:Bind ViewModel.SelectAttachmentsTabCommand}"
+                                    Style="{StaticResource ComposerTabHeaderButtonStyle}">
+                                    <Grid VerticalAlignment="Stretch">
+                                        <TextBlock
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            FontSize="14"
+                                            FontWeight="SemiBold"
+                                            Opacity="{x:Bind ViewModel.AttachmentsTabOpacity, Mode=OneWay}"
+                                            Text="{x:Bind ViewModel.AttachmentsTabHeaderText, Mode=OneWay}" />
+                                        <Border
+                                            Width="32"
+                                            Height="3"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Bottom"
+                                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                            CornerRadius="1.5"
+                                            Visibility="{x:Bind ViewModel.AttachmentsTabIndicatorVisibility, Mode=OneWay}" />
+                                    </Grid>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="2"
+                                    Command="{x:Bind ViewModel.SelectStickersTabCommand}"
+                                    Style="{StaticResource ComposerTabHeaderButtonStyle}">
+                                    <Grid VerticalAlignment="Stretch">
+                                        <TextBlock
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            FontSize="14"
+                                            FontWeight="SemiBold"
+                                            Opacity="{x:Bind ViewModel.StickersTabOpacity, Mode=OneWay}"
+                                            Text="贴图" />
+                                        <Border
+                                            Width="32"
+                                            Height="3"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Bottom"
+                                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                            CornerRadius="1.5"
+                                            Visibility="{x:Bind ViewModel.StickersTabIndicatorVisibility, Mode=OneWay}" />
+                                    </Grid>
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <!-- Tab 0: 功能 (Survey, Voice, 支票, 位置, 日程, 作品状态) -->
+                        <Grid
+                            Grid.Row="1"
+                            Padding="20,18"
+                            Visibility="{x:Bind ViewModel.FeaturesTabVisibility, Mode=OneWay}">
+                            <Grid HorizontalAlignment="Stretch" VerticalAlignment="Center" ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button
+                                    Click="ComposeSurvey_OnClick"
+                                    Style="{StaticResource ComposerFeatureTileButtonStyle}"
+                                    ToolTipService.ToolTip="发送问卷调查 / 投票">
+                                    <StackPanel HorizontalAlignment="Center" Spacing="10">
+                                        <FontIcon FontSize="22" Glyph="&#xE9D9;" />
+                                        <TextBlock HorizontalAlignment="Center" FontSize="13" Text="Survey" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="1"
+                                    Command="{x:Bind ViewModel.EnterVoiceComposeModeCommand}"
+                                    Style="{StaticResource ComposerFeatureTileButtonStyle}"
+                                    ToolTipService.ToolTip="录制并发送语音消息">
+                                    <StackPanel HorizontalAlignment="Center" Spacing="10">
+                                        <FontIcon FontSize="22" Glyph="&#xE720;" />
+                                        <TextBlock HorizontalAlignment="Center" FontSize="13" Text="Voice" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="2"
+                                    Click="ComposeFund_OnClick"
+                                    Style="{StaticResource ComposerFeatureTileButtonStyle}"
+                                    ToolTipService.ToolTip="创建或发送支票">
+                                    <StackPanel HorizontalAlignment="Center" Spacing="10">
+                                        <FontIcon FontSize="22" Glyph="&#xE8AB;" />
+                                        <TextBlock HorizontalAlignment="Center" FontSize="13" Text="支票" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="3"
+                                    Click="ComposeLocation_OnClick"
+                                    Style="{StaticResource ComposerFeatureTileButtonStyle}"
+                                    ToolTipService.ToolTip="分享地理位置"
+                                    Visibility="{x:Bind ViewModel.LocationFeatureVisibility, Mode=OneWay}">
+                                    <StackPanel HorizontalAlignment="Center" Spacing="10">
+                                        <FontIcon FontSize="22" Glyph="&#xE707;" />
+                                        <TextBlock HorizontalAlignment="Center" FontSize="13" Text="位置" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="4"
+                                    Click="ComposeCalendarEvent_OnClick"
+                                    Style="{StaticResource ComposerFeatureTileButtonStyle}"
+                                    ToolTipService.ToolTip="分享或创建日程">
+                                    <StackPanel HorizontalAlignment="Center" Spacing="10">
+                                        <FontIcon FontSize="22" Glyph="&#xE787;" />
+                                        <TextBlock HorizontalAlignment="Center" FontSize="13" Text="日程" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="5"
+                                    Click="ComposeWorkStatus_OnClick"
+                                    Style="{StaticResource ComposerFeatureTileButtonStyle}"
+                                    ToolTipService.ToolTip="分享 Pulsar 作品状态（在看/评分/进度）">
+                                    <StackPanel HorizontalAlignment="Center" Spacing="10">
+                                        <FontIcon FontSize="22" Glyph="&#xE9D5;" />
+                                        <TextBlock HorizontalAlignment="Center" FontSize="13" Text="作品状态" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Grid>
+
+                        <!-- Tab 1: 附件 (4 Upload Actions + 最近上传 | 已索引文件 | 手动输入) -->
+                        <Grid
+                            Grid.Row="1"
+                            Visibility="{x:Bind ViewModel.AttachmentsTabVisibility, Mode=OneWay}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <!-- Top 4 Quick Upload Actions -->
+                            <Grid Padding="14,10,14,8" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button
+                                    HorizontalAlignment="Stretch"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Click="PickPhoto_OnClick"
+                                    CornerRadius="10"
+                                    Padding="10,8">
+                                    <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="7">
+                                        <FontIcon FontSize="15" Glyph="&#xEB9F;" />
+                                        <TextBlock FontSize="13" Text="添加照片" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Stretch"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Click="PickVideo_OnClick"
+                                    CornerRadius="10"
+                                    Padding="10,8">
+                                    <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="7">
+                                        <FontIcon FontSize="15" Glyph="&#xE714;" />
+                                        <TextBlock FontSize="13" Text="添加视频" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="2"
+                                    HorizontalAlignment="Stretch"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Click="PickAudio_OnClick"
+                                    CornerRadius="10"
+                                    Padding="10,8">
+                                    <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="7">
+                                        <FontIcon FontSize="15" Glyph="&#xE720;" />
+                                        <TextBlock FontSize="13" Text="添加音频" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button
+                                    Grid.Column="3"
+                                    HorizontalAlignment="Stretch"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Click="PickGeneralFile_OnClick"
+                                    CornerRadius="10"
+                                    Padding="10,8">
+                                    <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="7">
+                                        <FontIcon FontSize="15" Glyph="&#xE898;" />
+                                        <TextBlock FontSize="13" Text="上传文件" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+
+                            <!-- 3 Sub-Tabs: 最近上传 | 已索引文件 | 手动输入 -->
+                            <Border
+                                Grid.Row="1"
+                                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                BorderThickness="0,0,0,1">
+                                <Grid Height="36">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Button
+                                        Command="{x:Bind ViewModel.SelectRecentUploadsSubTabCommand}"
+                                        Style="{StaticResource ComposerTabHeaderButtonStyle}">
+                                        <Grid VerticalAlignment="Stretch">
+                                            <TextBlock
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontSize="13"
+                                                FontWeight="SemiBold"
+                                                Opacity="{x:Bind ViewModel.RecentUploadsSubTabOpacity, Mode=OneWay}"
+                                                Text="最近上传" />
+                                            <Border
+                                                Width="44"
+                                                Height="2.5"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Bottom"
+                                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                CornerRadius="1.5"
+                                                Visibility="{x:Bind ViewModel.RecentUploadsSubTabVisibility, Mode=OneWay}" />
+                                        </Grid>
+                                    </Button>
+
+                                    <Button
+                                        Grid.Column="1"
+                                        Command="{x:Bind ViewModel.SelectIndexedFilesSubTabCommand}"
+                                        Style="{StaticResource ComposerTabHeaderButtonStyle}">
+                                        <Grid VerticalAlignment="Stretch">
+                                            <TextBlock
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontSize="13"
+                                                FontWeight="SemiBold"
+                                                Opacity="{x:Bind ViewModel.IndexedFilesSubTabOpacity, Mode=OneWay}"
+                                                Text="已索引文件" />
+                                            <Border
+                                                Width="54"
+                                                Height="2.5"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Bottom"
+                                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                CornerRadius="1.5"
+                                                Visibility="{x:Bind ViewModel.IndexedFilesSubTabVisibility, Mode=OneWay}" />
+                                        </Grid>
+                                    </Button>
+
+                                    <Button
+                                        Grid.Column="2"
+                                        Command="{x:Bind ViewModel.SelectManualFileSubTabCommand}"
+                                        Style="{StaticResource ComposerTabHeaderButtonStyle}">
+                                        <Grid VerticalAlignment="Stretch">
+                                            <TextBlock
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontSize="13"
+                                                FontWeight="SemiBold"
+                                                Opacity="{x:Bind ViewModel.ManualFileSubTabOpacity, Mode=OneWay}"
+                                                Text="手动输入" />
+                                            <Border
+                                                Width="44"
+                                                Height="2.5"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Bottom"
+                                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                CornerRadius="1.5"
+                                                Visibility="{x:Bind ViewModel.ManualFileSubTabVisibility, Mode=OneWay}" />
+                                        </Grid>
+                                    </Button>
+                                </Grid>
+                            </Border>
+
+                            <!-- Sub-Tab 0 Body: 最近上传 -->
+                            <Grid
+                                Grid.Row="2"
+                                Padding="12,6"
+                                Visibility="{x:Bind ViewModel.RecentUploadsSubTabVisibility, Mode=OneWay}">
+                                <GridView
+                                    IsItemClickEnabled="True"
+                                    ItemClick="CloudPickerFile_OnItemClick"
+                                    ItemsSource="{x:Bind ViewModel.RecentUploadFiles, Mode=OneWay}"
+                                    SelectionMode="None">
+                                    <GridView.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:CloudDrivePickerFileItem">
+                                            <Border
+                                                Width="168"
+                                                Height="54"
+                                                Margin="3"
+                                                Padding="8,6"
+                                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                ToolTipService.ToolTip="{x:Bind Name}">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="38" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border
+                                                        Width="38"
+                                                        Height="38"
+                                                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                                        CornerRadius="6">
+                                                        <Grid>
+                                                            <FontIcon
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="16"
+                                                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                                Glyph="{x:Bind Glyph}"
+                                                                Visibility="{x:Bind IconVisibility}" />
+                                                            <controls:FastWin2DImage
+                                                                Width="38"
+                                                                Height="38"
+                                                                CornerRadius="6"
+                                                                DecodeWidth="96"
+                                                                EnableFadeIn="False"
+                                                                ShowPlaceholder="False"
+                                                                Source="{x:Bind ThumbnailSource}"
+                                                                Stretch="UniformToFill"
+                                                                Visibility="{x:Bind ImageThumbVisibility}" />
+                                                        </Grid>
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                        <TextBlock
+                                                            FontSize="12"
+                                                            FontWeight="SemiBold"
+                                                            MaxLines="1"
+                                                            Text="{x:Bind Name}"
+                                                            TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock
+                                                            FontSize="11"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Text="{x:Bind Subtitle}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </GridView.ItemTemplate>
+                                </GridView>
+                                <TextBlock
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource ChatDetailMetadataStyle}"
+                                    Text="{x:Bind ViewModel.RecentUploadsStatusText, Mode=OneWay}" />
+                                <Button
+                                    Width="28"
+                                    Height="28"
+                                    Padding="0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Top"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Command="{x:Bind ViewModel.LoadRecentUploadsCommand}"
+                                    ToolTipService.ToolTip="刷新最近上传">
+                                    <FontIcon FontSize="12" Glyph="&#xE72C;" />
+                                </Button>
+                            </Grid>
+
+                            <!-- Sub-Tab 1 Body: 已索引文件 -->
+                            <Grid
+                                Grid.Row="2"
+                                Padding="12,6"
+                                RowSpacing="4"
+                                Visibility="{x:Bind ViewModel.IndexedFilesSubTabVisibility, Mode=OneWay}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button
+                                        MinHeight="26"
+                                        Padding="8,2"
+                                        Command="{x:Bind ViewModel.NavigateIndexedUpCommand}"
+                                        CornerRadius="6"
+                                        Visibility="{x:Bind ViewModel.IndexedUpButtonVisibility, Mode=OneWay}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon FontSize="11" Glyph="&#xE72B;" />
+                                            <TextBlock FontSize="11.5" Text="上级" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource ChatDetailMetadataStyle}"
+                                        Text="{x:Bind ViewModel.IndexedFolderPathText, Mode=OneWay}" />
+                                    <Button
+                                        Grid.Column="2"
+                                        Width="26"
+                                        Height="26"
+                                        Padding="0"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Command="{x:Bind ViewModel.RefreshIndexedFilesCommand}"
+                                        ToolTipService.ToolTip="刷新目录">
+                                        <FontIcon FontSize="12" Glyph="&#xE72C;" />
+                                    </Button>
+                                </Grid>
+                                <Grid Grid.Row="1">
+                                    <GridView
+                                        IsItemClickEnabled="True"
+                                        ItemClick="CloudPickerFile_OnItemClick"
+                                        ItemsSource="{x:Bind ViewModel.IndexedDriveFiles, Mode=OneWay}"
+                                        SelectionMode="None">
+                                        <GridView.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:CloudDrivePickerFileItem">
+                                                <Border
+                                                    Width="168"
+                                                    Height="50"
+                                                    Margin="3"
+                                                    Padding="8,5"
+                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="10"
+                                                    ToolTipService.ToolTip="{x:Bind Name}">
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="34" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border
+                                                            Width="34"
+                                                            Height="34"
+                                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                                            CornerRadius="6">
+                                                            <Grid>
+                                                                <FontIcon
+                                                                    HorizontalAlignment="Center"
+                                                                    VerticalAlignment="Center"
+                                                                    FontSize="15"
+                                                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                                    Glyph="{x:Bind Glyph}"
+                                                                    Visibility="{x:Bind IconVisibility}" />
+                                                                <controls:FastWin2DImage
+                                                                    Width="34"
+                                                                    Height="34"
+                                                                    CornerRadius="6"
+                                                                    DecodeWidth="96"
+                                                                    EnableFadeIn="False"
+                                                                    ShowPlaceholder="False"
+                                                                    Source="{x:Bind ThumbnailSource}"
+                                                                    Stretch="UniformToFill"
+                                                                    Visibility="{x:Bind ImageThumbVisibility}" />
+                                                            </Grid>
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                            <TextBlock
+                                                                FontSize="12"
+                                                                FontWeight="SemiBold"
+                                                                MaxLines="1"
+                                                                Text="{x:Bind Name}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock
+                                                                FontSize="11"
+                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                Text="{x:Bind Subtitle}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </GridView.ItemTemplate>
+                                    </GridView>
+                                    <TextBlock
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource ChatDetailMetadataStyle}"
+                                        Text="{x:Bind ViewModel.IndexedFilesStatusText, Mode=OneWay}" />
+                                </Grid>
+                            </Grid>
+
+                            <!-- Sub-Tab 2 Body: 手动输入 -->
+                            <StackPanel
+                                Grid.Row="2"
+                                MaxWidth="520"
+                                Padding="16,18"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Center"
+                                Spacing="10"
+                                Visibility="{x:Bind ViewModel.ManualFileSubTabVisibility, Mode=OneWay}">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox
+                                        PlaceholderText="输入 DysonFS 文件 ID 或 https://.../drive/files/{id} 链接"
+                                        Text="{x:Bind ViewModel.ManualFileIdInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    <Button
+                                        Grid.Column="1"
+                                        Command="{x:Bind ViewModel.AddManualCloudFileCommand}"
+                                        Content="关联文件"
+                                        CornerRadius="8"
+                                        Style="{StaticResource AccentButtonStyle}" />
+                                </Grid>
+                                <TextBlock
+                                    Style="{StaticResource ChatDetailMetadataStyle}"
+                                    Text="{x:Bind ViewModel.ManualFileStatusText, Mode=OneWay}"
+                                    TextWrapping="WrapWholeWords" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Tab 2: 贴图 (Embedded Sticker Pack Picker & Grid) -->
+                        <Grid
+                            Grid.Row="1"
+                            Padding="12,8"
+                            RowSpacing="6"
+                            Visibility="{x:Bind ViewModel.StickersTabVisibility, Mode=OneWay}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="240" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox
+                                    HorizontalAlignment="Stretch"
+                                    DisplayMemberPath="Title"
+                                    ItemsSource="{x:Bind ViewModel.StickerPacks, Mode=OneWay}"
+                                    PlaceholderText="选择贴纸包…"
+                                    SelectedIndex="{x:Bind ViewModel.SelectedStickerPackIndex, Mode=TwoWay}" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource ChatDetailMetadataStyle}"
+                                    Text="{x:Bind ViewModel.StickerPanelStatus, Mode=OneWay}" />
+                            </Grid>
+                            <GridView
+                                Grid.Row="1"
+                                IsItemClickEnabled="True"
+                                ItemClick="StickerGrid_OnItemClick"
+                                ItemsSource="{x:Bind ViewModel.StickerGrid, Mode=OneWay}"
+                                SelectionMode="None">
+                                <GridView.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <ItemsWrapGrid CacheLength="1.5" Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </GridView.ItemsPanel>
+                                <GridView.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:StickerPickItem">
+                                        <Border
+                                            Width="68"
+                                            Height="68"
+                                            Margin="3"
+                                            Padding="4"
+                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            CornerRadius="8"
+                                            ToolTipService.ToolTip="{x:Bind Title}">
+                                            <controls:FastWin2DImage
+                                                Width="60"
+                                                Height="60"
+                                                DecodeWidth="256"
+                                                EnableFadeIn="False"
+                                                ShowPlaceholder="True"
+                                                Source="{x:Bind ImageFileId}"
+                                                Stretch="Uniform" />
+                                        </Border>
+                                    </DataTemplate>
+                                </GridView.ItemTemplate>
+                            </GridView>
+                        </Grid>
+                    </Grid>
+                </Border>
             </StackPanel>
         </Border>
     </Grid>

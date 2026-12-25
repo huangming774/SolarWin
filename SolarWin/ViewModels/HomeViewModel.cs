@@ -18,6 +18,7 @@ public partial class HomeViewModel : ObservableObject
     private readonly IAuthService _authService;
     private readonly AuthSessionGate _authSession;
     private readonly IToastService _toast;
+    private readonly IStickerResolverService _stickerResolver;
     private readonly ChatViewModel _chat;
     private readonly HashSet<int> _loadedSections = [];
     private readonly NavigationRefresh _overviewRefresh = new(TimeSpan.FromMinutes(5));
@@ -36,7 +37,8 @@ public partial class HomeViewModel : ObservableObject
         ChatViewModel chat,
         WeatherViewModel weather,
         DysonFileImageLoader imageLoader,
-        IChatDataCache chatCache)
+        IChatDataCache chatCache,
+        IStickerResolverService stickerResolver)
     {
         _api = api;
         _authService = authService;
@@ -46,6 +48,7 @@ public partial class HomeViewModel : ObservableObject
         Weather = weather;
         _dashboardImageLoader = imageLoader;
         _chatCache = chatCache;
+        _stickerResolver = stickerResolver;
     }
 
     /// <summary>Page navigates to UserProfilePage.</summary>

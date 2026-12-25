@@ -20,6 +20,7 @@ public partial class MessageItemViewModel : ObservableObject
     private static readonly ObservableCollection<MessageContentBlockViewModel> EmptyContentBlocks = [];
     private static readonly ObservableCollection<MessageStickerViewModel> EmptyStickers = [];
     private static readonly ObservableCollection<MessageAttachmentViewModel> EmptyAttachments = [];
+    private static readonly ObservableCollection<MessageEmbedCardViewModel> EmptyEmbeds = [];
 
     private static readonly string[] MetaStickerKeys = ["sticker_id", "sticker_image_id", "image_id"];
     private static readonly string[] MetaSingleFileKeys =
@@ -32,6 +33,7 @@ public partial class MessageItemViewModel : ObservableObject
     private ObservableCollection<MessageContentBlockViewModel>? _contentBlocks;
     private ObservableCollection<MessageStickerViewModel>? _stickers;
     private ObservableCollection<MessageAttachmentViewModel>? _attachments;
+    private ObservableCollection<MessageEmbedCardViewModel>? _embeds;
 
     private static readonly Brush MineBubbleBrush = new LinearGradientBrush
     {
@@ -134,6 +136,45 @@ public partial class MessageItemViewModel : ObservableObject
             TryAddFromMeta(message.Meta, isImageType);
         }
 
+        // Rich embeds (Survey, 支票, 位置, 日程, 作品状态)
+        var parsedEmbeds = ChatComposerRules.ExtractMessageEmbeds(message);
+        if (parsedEmbeds.Count > 0)
+        {
+            _embeds = new ObservableCollection<MessageEmbedCardViewModel>();
+            for (var i = 0; i < parsedEmbeds.Count; i++)
+            {
+                _embeds.Add(new MessageEmbedCardViewModel(parsedEmbeds[i]));
+            }
+
+            HasEmbeds = true;
+        }
+
+        // Voice message detection (POST /messages/voice or meta.voice_url)
+        var isExplicitVoiceType = string.Equals(message.Type, "voice", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(message.Type, "audio", StringComparison.OrdinalIgnoreCase);
+        var metaVoiceUrl = TryExtractVoiceUrlFromMeta(message.Meta);
+        if (isExplicitVoiceType || !string.IsNullOrWhiteSpace(metaVoiceUrl))
+        {
+            VoiceMediaUrl = metaVoiceUrl
+                ?? ResolveFirstAudioAttachmentUrl(message.Attachments)
+                ?? (_attachments is { Count: > 0 } ? _attachments[0].Url : null);
+            IsVoiceMessage = true;
+            VoiceDurationText = FormatVoiceDurationFromMeta(message.Meta);
+
+            // Avoid rendering both the dedicated voice player card and a duplicate generic file chip.
+            if (isExplicitVoiceType
+                && _attachments is { Count: 1 }
+                && !_attachments[0].IsImage
+                && !_attachments[0].IsVideo)
+            {
+                _attachments = null;
+            }
+        }
+        else
+        {
+            VoiceDurationText = string.Empty;
+        }
+
         HasAttachments = _attachments is { Count: > 0 };
         AttachmentsOpacity = HasAttachments ? 1.0 : 0.0;
         var hasImages = false;
@@ -171,7 +212,7 @@ public partial class MessageItemViewModel : ObservableObject
                 ?? replied.Sender?.Account?.Name
                 ?? "消息";
             var body = string.IsNullOrWhiteSpace(replied.Content)
-                ? (replied.Attachments is { Count: > 0 } ? "[附件]" : "[消息]")
+                ? BuildMessageSummaryFallback(replied)
                 : replied.Content!.Trim().Replace('\n', ' ');
             if (body.Length > 80)
             {
@@ -808,6 +849,38 @@ public partial class MessageItemViewModel : ObservableObject
 
     public ObservableCollection<MessageAttachmentViewModel> Attachments => _attachments ?? EmptyAttachments;
 
+    public ObservableCollection<MessageEmbedCardViewModel> Embeds => _embeds ?? EmptyEmbeds;
+
+    public bool HasEmbeds { get; }
+
+    public Visibility EmbedsVisibility => HasEmbeds ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool IsVoiceMessage { get; }
+
+    public Visibility VoicePlayerVisibility => IsVoiceMessage ? Visibility.Visible : Visibility.Collapsed;
+
+    public string? VoiceMediaUrl { get; }
+
+    public string VoiceDurationText { get; }
+
+    public Visibility VoiceDurationVisibility =>
+        string.IsNullOrWhiteSpace(VoiceDurationText) ? Visibility.Collapsed : Visibility.Visible;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VoicePlayGlyph))]
+    [NotifyPropertyChangedFor(nameof(VoiceStatusLabel))]
+    public partial bool IsPlayingVoice { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VoicePlayGlyph))]
+    [NotifyPropertyChangedFor(nameof(VoiceStatusLabel))]
+    public partial bool IsLoadingVoice { get; set; }
+
+    public string VoicePlayGlyph => IsPlayingVoice ? "\uE71A" : "\uE768";
+
+    public string VoiceStatusLabel =>
+        IsLoadingVoice ? "语音加载中…" : (IsPlayingVoice ? "正在播放语音…" : "语音消息");
+
     public bool HasAttachments { get; }
 
     public double AttachmentsOpacity { get; }
@@ -822,13 +895,15 @@ public partial class MessageItemViewModel : ObservableObject
 
     public string? SingleImageSourceKey => SingleImageAttachment?.ImageSourceKey;
 
-    /// <summary>Immutable template archetype: plain text / code / link only (no media, stickers, or forward).</summary>
+    /// <summary>Immutable template archetype: plain text / code / link only (no media, stickers, embeds, voice, or forward).</summary>
     public bool IsPlainTextMessage =>
-        !HasForwardedPreview && !HasAttachments && !HasStickers && StickerPlaceholders.Count == 0;
+        !HasForwardedPreview && !HasAttachments && !HasStickers && StickerPlaceholders.Count == 0
+        && !HasEmbeds && !IsVoiceMessage;
 
-    /// <summary>Immutable template archetype: single image (optional plain-text caption), no code/link/forward/stickers.</summary>
+    /// <summary>Immutable template archetype: single image (optional plain-text caption), no code/link/forward/stickers/embeds/voice.</summary>
     public bool IsSingleImageMessage =>
-        !HasForwardedPreview && !HasStickers && StickerPlaceholders.Count == 0 && !HasCode && !HasLinkPreview && SingleImageAttachment is not null;
+        !HasForwardedPreview && !HasStickers && StickerPlaceholders.Count == 0 && !HasCode && !HasLinkPreview
+        && !HasEmbeds && !IsVoiceMessage && SingleImageAttachment is not null;
 
     /// <summary>True once the avatar came from the authenticated loader; skips redundant re-sets.</summary>
     public bool AvatarAuthenticated { get; private set; }
@@ -974,13 +1049,7 @@ public partial class MessageItemViewModel : ObservableObject
             }
             else
             {
-                body = message.Type?.ToLowerInvariant() switch
-                {
-                    "sticker" => "[贴纸]",
-                    "audio" or "voice" => "[语音消息]",
-                    "video" => "[视频]",
-                    _ => "[消息]",
-                };
+                body = BuildMessageSummaryFallback(message);
             }
         }
         else if (attachmentCount > 0)
@@ -992,6 +1061,110 @@ public partial class MessageItemViewModel : ObservableObject
         return body.Length > maxLength ? body[..maxLength] + "…" : body;
     }
 
+    private static string BuildMessageSummaryFallback(SnChatMessage message)
+    {
+        if (message.Attachments is { Count: > 0 })
+        {
+            var hasImage = message.Attachments.Any(CloudFileUrlHelper.IsLikelyImage);
+            return hasImage ? $"[图片 ×{message.Attachments.Count}]" : $"[附件 ×{message.Attachments.Count}]";
+        }
+
+        var embeds = ChatComposerRules.ExtractMessageEmbeds(message);
+        if (embeds.Count > 0)
+        {
+            var first = embeds[0];
+            return $"[{first.BadgeText ?? "卡片"}] {first.Title}";
+        }
+
+        return message.Type?.ToLowerInvariant() switch
+        {
+            "sticker" => "[贴纸]",
+            "audio" or "voice" => "[语音消息]",
+            "video" => "[视频]",
+            _ => "[消息]",
+        };
+    }
+
+    private static string? TryExtractVoiceUrlFromMeta(Dictionary<string, System.Text.Json.JsonElement>? meta)
+    {
+        if (meta is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        if (meta.TryGetValue("voice_url", out var urlEl) && urlEl.ValueKind == System.Text.Json.JsonValueKind.String)
+        {
+            var raw = urlEl.GetString();
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                return CloudFileUrlHelper.Normalize(raw);
+            }
+        }
+
+        if (meta.TryGetValue("audio_id", out var audioEl) && audioEl.ValueKind == System.Text.Json.JsonValueKind.String)
+        {
+            var id = audioEl.GetString();
+            if (!string.IsNullOrWhiteSpace(id))
+            {
+                return CloudFileUrlHelper.DriveFileUrl(id);
+            }
+        }
+
+        return null;
+    }
+
+    private static string? ResolveFirstAudioAttachmentUrl(List<SnCloudFile>? attachments)
+    {
+        if (attachments is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        foreach (var att in attachments)
+        {
+            if (att.MimeType?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return CloudFileUrlHelper.Resolve(att);
+            }
+
+            var ext = Path.GetExtension(att.Name ?? string.Empty).ToLowerInvariant();
+            if (ext is ".wav" or ".mp3" or ".m4a" or ".ogg" or ".opus" or ".aac" or ".flac")
+            {
+                return CloudFileUrlHelper.Resolve(att);
+            }
+        }
+
+        return null;
+    }
+
+    private static string FormatVoiceDurationFromMeta(Dictionary<string, System.Text.Json.JsonElement>? meta)
+    {
+        if (meta is not { Count: > 0 })
+        {
+            return string.Empty;
+        }
+
+        double totalSeconds = 0;
+        if (meta.TryGetValue("duration_ms", out var msEl) && msEl.TryGetDouble(out var ms) && ms > 0)
+        {
+            totalSeconds = ms / 1000.0;
+        }
+        else if (meta.TryGetValue("duration", out var secEl) && secEl.TryGetDouble(out var sec) && sec > 0)
+        {
+            totalSeconds = sec > 600 ? sec / 1000.0 : sec;
+        }
+
+        if (totalSeconds <= 0)
+        {
+            return string.Empty;
+        }
+
+        var span = TimeSpan.FromSeconds(Math.Max(1, Math.Round(totalSeconds)));
+        return span.TotalHours >= 1
+            ? span.ToString(@"h\:mm\:ss")
+            : span.ToString(@"m\:ss");
+    }
+
     private static string FormatTime(DateTimeOffset? time)
     {
         if (time is null)
@@ -1001,6 +1174,83 @@ public partial class MessageItemViewModel : ObservableObject
 
         return time.Value.ToLocalTime().ToString("HH:mm");
     }
+}
+
+/// <summary>Structured rich embed card (Survey / 支票 / 位置 / 日程 / 作品状态) inside a chat bubble.</summary>
+public sealed class MessageEmbedCardViewModel
+{
+    private static readonly Brush FundAccentBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 245, 158, 11));
+    private static readonly Brush FundBgBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(32, 245, 158, 11));
+    private static readonly Brush FundBorderBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(96, 245, 158, 11));
+
+    private static readonly Brush SurveyAccentBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 59, 130, 246));
+    private static readonly Brush SurveyBgBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(28, 59, 130, 246));
+    private static readonly Brush SurveyBorderBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(84, 59, 130, 246));
+
+    private static readonly Brush LocationAccentBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 16, 185, 129));
+    private static readonly Brush LocationBgBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(28, 16, 185, 129));
+    private static readonly Brush LocationBorderBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(84, 16, 185, 129));
+
+    private static readonly Brush CalendarAccentBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 139, 92, 246));
+    private static readonly Brush CalendarBgBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(28, 139, 92, 246));
+    private static readonly Brush CalendarBorderBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(84, 139, 92, 246));
+
+    private static readonly Brush WorkStatusAccentBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 236, 72, 153));
+    private static readonly Brush WorkStatusBgBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(28, 236, 72, 153));
+    private static readonly Brush WorkStatusBorderBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(84, 236, 72, 153));
+
+    public MessageEmbedCardViewModel(ChatMessageEmbedInfo info)
+    {
+        Info = info;
+        ArtworkUrl = CloudFileUrlHelper.Normalize(info.ArtworkUrl);
+
+        (Glyph, AccentForeground, CardBackground, CardBorder, ActionText, IsInteractive) = info.Type switch
+        {
+            "fund" => ("\uE8AB", FundAccentBrush, FundBgBrush, FundBorderBrush, "查看 / 领取", info.EntityId.HasValue),
+            "survey" => ("\uE9D9", SurveyAccentBrush, SurveyBgBrush, SurveyBorderBrush, "参与问卷", info.EntityId.HasValue),
+            "location" => ("\uE707", LocationAccentBrush, LocationBgBrush, LocationBorderBrush, "打开地图", !string.IsNullOrWhiteSpace(info.MapUrl)),
+            "calendar_event" => ("\uE787", CalendarAccentBrush, CalendarBgBrush, CalendarBorderBrush, "查看日程", info.EntityId.HasValue),
+            "work_status" => ("\uE9D5", WorkStatusAccentBrush, WorkStatusBgBrush, WorkStatusBorderBrush, "查看详情", true),
+            _ => ("\uE723", SurveyAccentBrush, SurveyBgBrush, SurveyBorderBrush, "查看", false),
+        };
+    }
+
+    public ChatMessageEmbedInfo Info { get; }
+
+    public string Type => Info.Type;
+
+    public string Title => Info.Title;
+
+    public string Subtitle => Info.Subtitle ?? string.Empty;
+
+    public Visibility SubtitleVisibility =>
+        string.IsNullOrWhiteSpace(Info.Subtitle) ? Visibility.Collapsed : Visibility.Visible;
+
+    public string BadgeText => Info.BadgeText ?? "卡片";
+
+    public string ExtraLine => Info.ExtraLine ?? string.Empty;
+
+    public Visibility ExtraLineVisibility =>
+        string.IsNullOrWhiteSpace(Info.ExtraLine) ? Visibility.Collapsed : Visibility.Visible;
+
+    public string? ArtworkUrl { get; }
+
+    public Visibility ArtworkVisibility =>
+        string.IsNullOrWhiteSpace(ArtworkUrl) ? Visibility.Collapsed : Visibility.Visible;
+
+    public string Glyph { get; }
+
+    public Brush AccentForeground { get; }
+
+    public Brush CardBackground { get; }
+
+    public Brush CardBorder { get; }
+
+    public string ActionText { get; }
+
+    public bool IsInteractive { get; }
+
+    public Visibility ActionVisibility => IsInteractive ? Visibility.Visible : Visibility.Collapsed;
 }
 
 /// <summary>A plain-text or fenced-code section within one message body.</summary>
@@ -1033,10 +1283,18 @@ public sealed class MessageContentBlockViewModel
 public partial class MessageStickerViewModel : ObservableObject
 {
     public MessageStickerViewModel(string placeholder, string? fileId, bool large)
+        : this(placeholder, fileId, large ? 160.0 : 72.0, null)
+    {
+    }
+
+    public MessageStickerViewModel(string placeholder, string? fileId, double maxSide, string? title = null)
     {
         Placeholder = placeholder;
         FileId = fileId;
-        MaxSide = large ? 160.0 : 72.0;
+        MaxSide = maxSide;
+        Title = string.IsNullOrWhiteSpace(title)
+            ? Services.StickerLookupCache.ExtractDefaultTitle(placeholder)
+            : title!;
     }
 
     public string Placeholder { get; }
@@ -1044,6 +1302,10 @@ public partial class MessageStickerViewModel : ObservableObject
     /// <summary>DysonFS file id / URL for <c>FastWin2DImage.Source</c>.</summary>
     [ObservableProperty]
     public partial string? FileId { get; set; }
+
+    /// <summary>Human-readable sticker name or slug for tooltip / accessibility.</summary>
+    [ObservableProperty]
+    public partial string Title { get; set; } = string.Empty;
 
     /// <summary>Max layout side — large for sticker-only bubbles, smaller for inline emotes.</summary>
     public double MaxSide { get; }

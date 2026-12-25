@@ -148,6 +148,7 @@ public partial class HomeViewModel
                     _featuredIndex = 0;
                     ShowFeaturedPost();
                     FeaturedStatus = posts.Count == 0 ? "暂无精选帖子" : string.Empty;
+                    _ = PostStickerHydrator.HydrateAsync(_stickerResolver, items, token);
                 }, () => FeaturedStatus = "精选帖子暂不可用，点击右上角重试"),
                 LoadCardAsync(Weather.RefreshIfStaleAsync, () => { }, canUseLocalData: true));
             if (anyLoaded && !token.IsCancellationRequested && session == _authSession.Version)

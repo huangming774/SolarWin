@@ -27,5 +27,14 @@ public static class IntroContent
                 new IntroSlide("ViewAll", "首页布局重构", "分区卡片的计数和空状态更稳定，加载中不再闪现「暂无数据」；成长详情面板可以展开和收起。"),
                 new IntroSlide("SolidStar", "版本 2.0.7", "本次更新就到这里，之后每次升级都会在这里介绍新功能。"),
             ]),
+        new IntroDeck(
+            IntroDeck.WhatsNewId("2.0.8"),
+            "2.0.8 更新了什么",
+            [
+                new IntroSlide("Shop", "原版钱包能力补齐", "钱包页还原原版设计与全套功能：支持创建/领取/募捐支票、币种兑换、订单与账单支付、收款二维码及余额显隐切换。"),
+                new IntroSlide("Pictures", "帖子多图画廊与翻译", "帖子与评论多图预览现已支持左右按钮及键盘方向键连续翻页；新增贴纸解析渲染与帖子一键 AI 翻译。"),
+                new IntroSlide("Send", "聊天互动与提醒分级", "聊天支持丰富的复合卡片与附件发送、按房间通知提醒分级，并可在 AI 对话中按需授权读取本地聊天上下文。"),
+                new IntroSlide("SolidStar", "版本 2.0.8", "本次更新就到这里，之后每次升级都会在这里介绍新功能。"),
+            ]),
     ]);
 }

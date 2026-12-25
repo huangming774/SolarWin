@@ -39,7 +39,12 @@ public sealed partial class PostFeedPage : Page
         if (e.Parameter is PostFeedNavArgs args)
         {
             ViewModel.Initialize(args);
+            ViewModel.RefreshAiAvailability();
             _viewport.Restore(ViewModel.Anchor);
+        }
+        else
+        {
+            ViewModel.RefreshAiAvailability();
         }
     }
 
@@ -120,6 +125,22 @@ public sealed partial class PostFeedPage : Page
         }
     }
 
+    private async void TranslatePost_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            await ViewModel.ToggleTranslateAsync(item, forceRefresh: false).ConfigureAwait(true);
+        }
+    }
+
+    private async void RetranslatePost_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel item })
+        {
+            await ViewModel.ToggleTranslateAsync(item, forceRefresh: true).ConfigureAwait(true);
+        }
+    }
+
     private async void PostImage_OnClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: PostItemViewModel item })
@@ -127,18 +148,18 @@ public sealed partial class PostFeedPage : Page
             return;
         }
 
-        var thumbUrl = item.FirstImageUrl;
-        var fullUrl = item.FullImageUrls.Count > 0 ? item.FullImageUrls[0] : thumbUrl;
-        if (string.IsNullOrWhiteSpace(thumbUrl) && string.IsNullOrWhiteSpace(fullUrl))
+        var gallery = item.GalleryImages.Count > 0
+            ? item.GalleryImages
+            : ImagePreviewLayout.BuildGalleryItems(item.ImageUrls, item.FullImageUrls);
+        if (gallery.Count == 0)
         {
             return;
         }
 
-        await ImagePreviewHelper.ShowAsync(
+        await ImagePreviewHelper.ShowGalleryAsync(
             XamlRoot,
-            imageUrl: fullUrl ?? thumbUrl,
-            title: "图片预览",
-            fullResUrl: fullUrl,
+            gallery,
+            initialIndex: 0,
             imageLoader: _imageLoader).ConfigureAwait(true);
     }
 
@@ -146,11 +167,13 @@ public sealed partial class PostFeedPage : Page
     {
         if (sender is FrameworkElement { Tag: PostImagePreviewItem tile })
         {
-            await ImagePreviewHelper.ShowAsync(
+            var gallery = tile.GalleryImages.Count > 0
+                ? tile.GalleryImages
+                : [new ImagePreviewGalleryItem(tile.ThumbnailUrl, tile.FullUrl)];
+            await ImagePreviewHelper.ShowGalleryAsync(
                 XamlRoot,
-                imageUrl: tile.ThumbnailUrl,
-                title: tile.PreviewTitle,
-                fullResUrl: tile.FullUrl,
+                gallery,
+                initialIndex: tile.Index,
                 imageLoader: _imageLoader).ConfigureAwait(true);
         }
     }
