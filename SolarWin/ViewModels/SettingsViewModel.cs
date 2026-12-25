@@ -185,7 +185,7 @@ public partial class SettingsViewModel : ObservableObject
     ];
 
     [ObservableProperty]
-    public partial string VersionText { get; set; } = "2.0.7";
+    public partial string VersionText { get; set; } = "2.0.8";
 
     [ObservableProperty]
     public partial string ThemeLabel { get; set; } = "跟随系统";

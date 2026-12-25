@@ -577,7 +577,17 @@
                                                     <controls:FastWin2DImage Height="220" Source="{x:Bind ViewModel.FeaturedPost.FirstImageUrl, Mode=OneWay}" Visibility="{x:Bind ViewModel.FeaturedPost.ImagesVisibility, Mode=OneWay}" DecodeWidth="960" Stretch="UniformToFill" CornerRadius="18,18,0,0" />
                                                     <StackPanel Padding="16" Spacing="7">
                                                         <TextBlock Text="{x:Bind ViewModel.FeaturedPost.Title, Mode=OneWay}" Visibility="{x:Bind ViewModel.FeaturedPost.TitleVisibility, Mode=OneWay}" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Text="{x:Bind ViewModel.FeaturedPost.ContentText, Mode=OneWay}" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" Opacity="0.8" />
+                                                        <TextBlock Text="{x:Bind ViewModel.FeaturedPost.ContentText, Mode=OneWay}" Visibility="{x:Bind ViewModel.FeaturedPost.ContentVisibility, Mode=OneWay}" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" Opacity="0.8" />
+                                                        <ItemsRepeater HorizontalAlignment="Left" ItemsSource="{x:Bind ViewModel.FeaturedPost.Stickers, Mode=OneWay}" Visibility="{x:Bind ViewModel.FeaturedPost.StickersVisibility, Mode=OneWay}">
+                                                            <ItemsRepeater.Layout>
+                                                                <UniformGridLayout ItemsStretch="None" MinColumnSpacing="6" MinRowSpacing="6" Orientation="Horizontal" />
+                                                            </ItemsRepeater.Layout>
+                                                            <ItemsRepeater.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:MessageStickerViewModel">
+                                                                    <controls:FastWin2DImage Width="56" Height="56" CornerRadius="6" DecodeWidth="256" EnableFadeIn="True" ShowPlaceholder="True" Source="{x:Bind FileId, Mode=OneWay}" Stretch="Uniform" ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
+                                                                </DataTemplate>
+                                                            </ItemsRepeater.ItemTemplate>
+                                                        </ItemsRepeater>
                                                     </StackPanel>
                                                 </StackPanel>
                                             </Border>

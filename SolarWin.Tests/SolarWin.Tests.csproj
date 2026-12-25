@@ -51,11 +51,14 @@
     <Compile Include="..\SolarWin\Helpers\TrustedMediaOrigin.cs" Link="Helpers\TrustedMediaOrigin.cs" />
     <Compile Include="..\SolarWin\Helpers\HttpClientTransportDefaults.cs" Link="Helpers\HttpClientTransportDefaults.cs" />
     <Compile Include="..\SolarWin\Helpers\ViewModelRaceOwnership.cs" Link="Helpers\ViewModelRaceOwnership.cs" />
+    <Compile Include="..\SolarWin\Helpers\WalletFormatting.cs" Link="Helpers\WalletFormatting.cs" />
     <Compile Include="..\SolarWin\Helpers\NavigationRefresh.cs" Link="Helpers\NavigationRefresh.cs" />
     <Compile Include="..\SolarWin\Helpers\RangeObservableCollection.cs" Link="Helpers\RangeObservableCollection.cs" />
     <Compile Include="..\SolarWin\Helpers\CodeHighlighting.cs" Link="Helpers\CodeHighlighting.cs" />
     <Compile Include="..\SolarWin\Helpers\MessageTextScanner.cs" Link="Helpers\MessageTextScanner.cs" />
     <Compile Include="..\SolarWin\Helpers\MessagePrepPipeline.cs" Link="Helpers\MessagePrepPipeline.cs" />
+    <Compile Include="..\SolarWin\Helpers\ChatComposerRules.cs" Link="Helpers\ChatComposerRules.cs" />
+    <Compile Include="..\SolarWin\Helpers\PostTranslationRules.cs" Link="Helpers\PostTranslationRules.cs" />
     <Compile Include="..\SolarWin\Helpers\PostPrepPipeline.cs" Link="Helpers\PostPrepPipeline.cs" />
     <Compile Include="..\SolarWin\Helpers\BoundedPriorityWorkQueue.cs" Link="Helpers\BoundedPriorityWorkQueue.cs" />
     <Compile Include="..\SolarWin\Helpers\ImageDecodePolicy.cs" Link="Helpers\ImageDecodePolicy.cs" />
@@ -94,6 +97,8 @@
     <Compile Include="..\SolarWin\Services\AiToolOrchestrator.cs" Link="Services\AiToolOrchestrator.cs" />
     <Compile Include="..\SolarWin\Services\AiChatService.cs" Link="Services\AiChatService.cs" />
     <Compile Include="..\SolarWin\Services\AiLocalChatTools.cs" Link="Services\AiLocalChatTools.cs" />
+    <Compile Include="..\SolarWin\Services\IPostTranslationService.cs" Link="Services\IPostTranslationService.cs" />
+    <Compile Include="..\SolarWin\Services\PostTranslationService.cs" Link="Services\PostTranslationService.cs" />
     <Compile Include="..\SolarWin\Helpers\DeviceInfoHelper.cs" Link="Helpers\DeviceInfoHelper.cs" />
     <Compile Include="..\SolarWin\Helpers\AsyncConcurrencyHelper.cs" Link="Helpers\AsyncConcurrencyHelper.cs" />
     <Compile Include="..\SolarWin\Services\LuckinJson.cs" Link="Services\LuckinJson.cs" />
@@ -191,6 +196,7 @@
     <Compile Include="..\SolarWin\Models\**\*.cs" LinkBase="Models" />
     <Compile Include="..\SolarWin\Services\SolarApiClient.cs" Link="Services\SolarApiClient.cs" />
     <Compile Include="..\SolarWin\Services\ISolarApiClient.cs" Link="Services\ISolarApiClient.cs" />
+    <Compile Include="..\SolarWin\Services\StickerResolverService.cs" Link="Services\StickerResolverService.cs" />
     <Compile Include="..\SolarWin\Services\ITokenStorage.cs" Link="Services\ITokenStorage.cs" />
     <Compile Include="..\SolarWin\Services\AuthSessionGate.cs" Link="Services\AuthSessionGate.cs" />
     <Compile Include="..\SolarWin\Services\MediaSession.cs" Link="Services\MediaSession.cs" />

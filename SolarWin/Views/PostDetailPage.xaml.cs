@@ -54,6 +54,8 @@ public sealed partial class PostDetailPage : Page
         {
             ViewModel.Initialize(item);
         }
+
+        ViewModel.RefreshAiAvailability();
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -130,11 +132,33 @@ public sealed partial class PostDetailPage : Page
             return;
         }
 
-        await ImagePreviewHelper.ShowAsync(
+        var gallery = ImagePreviewLayout.BuildGalleryItems(ViewModel.ImageUrls, ViewModel.ImageUrls);
+        if (gallery.Count == 0)
+        {
+            await ImagePreviewHelper.ShowAsync(
+                XamlRoot,
+                imageUrl: url,
+                title: "图片预览",
+                fullResUrl: url,
+                imageLoader: _imageLoader).ConfigureAwait(true);
+            return;
+        }
+
+        var clickedIndex = 0;
+        for (var i = 0; i < gallery.Count; i++)
+        {
+            if (string.Equals(gallery[i].FullUrl, url.Trim(), StringComparison.Ordinal)
+                || string.Equals(gallery[i].SeedUrl, url.Trim(), StringComparison.Ordinal))
+            {
+                clickedIndex = i;
+                break;
+            }
+        }
+
+        await ImagePreviewHelper.ShowGalleryAsync(
             XamlRoot,
-            imageUrl: url,
-            title: "图片预览",
-            fullResUrl: url,
+            gallery,
+            initialIndex: clickedIndex,
             imageLoader: _imageLoader).ConfigureAwait(true);
     }
 
@@ -145,18 +169,35 @@ public sealed partial class PostDetailPage : Page
             return;
         }
 
-        var thumb = reply.FirstImageUrl;
-        var full = reply.FullImageUrls.Count > 0 ? reply.FullImageUrls[0] : thumb;
-        if (string.IsNullOrWhiteSpace(full) && string.IsNullOrWhiteSpace(thumb))
+        var gallery = reply.GalleryImages.Count > 0
+            ? reply.GalleryImages
+            : ImagePreviewLayout.BuildGalleryItems(reply.ImageUrls, reply.FullImageUrls);
+        if (gallery.Count == 0)
         {
             return;
         }
 
-        await ImagePreviewHelper.ShowAsync(
+        await ImagePreviewHelper.ShowGalleryAsync(
             XamlRoot,
-            imageUrl: full ?? thumb,
-            title: "图片预览",
-            fullResUrl: full,
+            gallery,
+            initialIndex: 0,
+            imageLoader: _imageLoader).ConfigureAwait(true);
+    }
+
+    private async void ReplyImageTile_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: PostImagePreviewItem tile })
+        {
+            return;
+        }
+
+        var gallery = tile.GalleryImages.Count > 0
+            ? tile.GalleryImages
+            : [new ImagePreviewGalleryItem(tile.ThumbnailUrl, tile.FullUrl)];
+        await ImagePreviewHelper.ShowGalleryAsync(
+            XamlRoot,
+            gallery,
+            initialIndex: tile.Index,
             imageLoader: _imageLoader).ConfigureAwait(true);
     }
 
@@ -262,6 +303,22 @@ public sealed partial class PostDetailPage : Page
         if (sender is FrameworkElement { Tag: PostItemViewModel item })
         {
             OpenReplyAuthor(item);
+        }
+    }
+
+    private async void TranslateReply_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel reply })
+        {
+            await ViewModel.ToggleReplyTranslateAsync(reply, forceRefresh: false).ConfigureAwait(true);
+        }
+    }
+
+    private async void RetranslateReply_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PostItemViewModel reply })
+        {
+            await ViewModel.ToggleReplyTranslateAsync(reply, forceRefresh: true).ConfigureAwait(true);
         }
     }
 

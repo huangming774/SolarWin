@@ -101,6 +101,18 @@ internal sealed class ListImagePrefetch
                         Warm(image.ThumbnailUrl, 480, ref budget);
                         if (budget <= 0) break;
                     }
+                if (post.HasStickers)
+                    foreach (var sticker in post.Stickers)
+                    {
+                        Warm(sticker.FileId, ImageDecodePolicy.ResolveDecodeWidth(256, sticker.MaxSide, scale), ref budget);
+                        if (budget <= 0) break;
+                    }
+                if (post.HasForwardedStickers)
+                    foreach (var sticker in post.ForwardedStickers)
+                    {
+                        Warm(sticker.FileId, ImageDecodePolicy.ResolveDecodeWidth(256, sticker.MaxSide, scale), ref budget);
+                        if (budget <= 0) break;
+                    }
                 Warm(post.AvatarUrl, 96, ref budget);
             }
             else if (item is MessageItemViewModel message)

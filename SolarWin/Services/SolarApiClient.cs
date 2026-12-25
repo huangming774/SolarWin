@@ -1246,6 +1246,47 @@ public sealed class SolarApiClient : ISolarApiClient
         }
     }
 
+    public async Task<List<SnCloudFile>> GetIndexedDriveFilesAsync(
+        string? folderId = null,
+        int offset = 0,
+        int take = 40,
+        CancellationToken cancellationToken = default)
+    {
+        take = take <= 0 ? 40 : take;
+        offset = Math.Max(0, offset);
+        var query = $"offset={offset}&take={take}&order=name&orderDesc=false&recycled=false";
+        var primary = string.IsNullOrWhiteSpace(folderId)
+            ? $"/drive/files/root/children?{query}"
+            : $"/drive/files/{Uri.EscapeDataString(folderId.Trim())}/children?{query}";
+        try
+        {
+            return await GetFileListFlexibleAsync(primary, cancellationToken).ConfigureAwait(false);
+        }
+        catch (SolarApiException)
+        {
+            var fallback = string.IsNullOrWhiteSpace(folderId)
+                ? $"/api/files/root/children?{query}"
+                : $"/api/files/{Uri.EscapeDataString(folderId!.Trim())}/children?{query}";
+            return await GetFileListFlexibleAsync(fallback, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public async Task<SnCloudFile> GetCloudFileInfoAsync(
+        string fileId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
+        var escaped = Uri.EscapeDataString(fileId.Trim());
+        try
+        {
+            return await GetAsync<SnCloudFile>($"/drive/files/{escaped}", cancellationToken).ConfigureAwait(false);
+        }
+        catch (SolarApiException)
+        {
+            return await GetAsync<SnCloudFile>($"/api/files/{escaped}", cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     public async Task<SnCloudFile> CreateFolderAsync(string name, string? parentId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -1715,6 +1756,9 @@ public sealed class SolarApiClient : ISolarApiClient
         return await GetListAsync<SnWallet>("/stargate/wallets/all", cancellationToken).ConfigureAwait(false);
     }
 
+    public Task<SnWallet> GetWalletByIdAsync(Guid walletId, CancellationToken cancellationToken = default)
+        => GetAsync<SnWallet>($"/stargate/wallets/{walletId:D}", cancellationToken);
+
     public Task<SnWallet> CreateWalletAsync(
         CreateWalletRequest request,
         CancellationToken cancellationToken = default)
@@ -1734,6 +1778,9 @@ public sealed class SolarApiClient : ISolarApiClient
             $"/stargate/wallets/{walletId:D}/public-id/{(enabled ? "enable" : "disable")}",
             cancellationToken);
 
+    public Task<WalletPinStatusResponse> GetWalletPinStatusAsync(CancellationToken cancellationToken = default)
+        => GetAsync<WalletPinStatusResponse>("/stargate/accounts/me/pin-status", cancellationToken);
+
     public Task<SnWalletStats> GetWalletStatsAsync(
         Guid walletId,
         string currency,
@@ -1745,6 +1792,39 @@ public sealed class SolarApiClient : ISolarApiClient
         var path = $"/stargate/wallets/stats?period={period}&wallets={walletId:D}&currencies={Uri.EscapeDataString(currency.Trim())}";
         return GetAsync<SnWalletStats>(path, cancellationToken);
     }
+
+    public async Task<List<SnWalletExchangeOption>> GetWalletExchangeOptionsAsync(
+        CancellationToken cancellationToken = default)
+        => await GetListAsync<SnWalletExchangeOption>("/stargate/wallets/exchange", cancellationToken).ConfigureAwait(false);
+
+    public Task<SnWalletExchangeResponse> ExchangeWalletCurrencyAsync(
+        WalletExchangeRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return PostAsync<WalletExchangeRequest, SnWalletExchangeResponse>(
+            "/stargate/wallets/exchange",
+            request,
+            cancellationToken);
+    }
+
+    public Task<WalletTransferRequestData> CreateWalletTransferRequestAsync(
+        CreateWalletTransferRequestBody request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return PostAsync<CreateWalletTransferRequestBody, WalletTransferRequestData>(
+            "/stargate/wallets/transfer/requests",
+            request,
+            cancellationToken);
+    }
+
+    public Task<WalletTransferRequestData> GetWalletTransferRequestAsync(
+        Guid requestId,
+        CancellationToken cancellationToken = default)
+        => GetAsync<WalletTransferRequestData>(
+            $"/stargate/wallets/transfer/requests/{requestId:D}",
+            cancellationToken);
 
     public async Task<List<SnWalletTransaction>> GetTransactionsAsync(
         Guid walletId,
@@ -1801,6 +1881,138 @@ public sealed class SolarApiClient : ISolarApiClient
         => PostAsync<SnWalletTransaction>(
             $"/stargate/wallets/transactions/{transactionId:D}/reject",
             cancellationToken);
+
+    public async Task<List<SnWalletFund>> GetWalletFundsAsync(
+        int offset = 0,
+        int take = 20,
+        CancellationToken cancellationToken = default)
+    {
+        take = take <= 0 ? 20 : take;
+        offset = Math.Max(0, offset);
+        return await GetListAsync<SnWalletFund>(
+            $"/stargate/wallets/funds?offset={offset}&take={take}",
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<SnWalletFund> GetWalletFundAsync(Guid fundId, CancellationToken cancellationToken = default)
+        => GetAsync<SnWalletFund>($"/stargate/wallets/funds/{fundId:D}", cancellationToken);
+
+    public async Task<SnWalletFund> CreateWalletFundAsync(
+        CreateWalletFundRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var version = _session.Version;
+        using var response = await SendCoreAsync(
+                HttpMethod.Post,
+                "/stargate/wallets/funds",
+                CreateJsonContentFactory(request),
+                allowRefresh: true,
+                cancellationToken,
+                requestHeaders: [new KeyValuePair<string, string>("X-Noop", "true")])
+            .ConfigureAwait(false);
+        await EnsureSuccessAsync(response).ConfigureAwait(false);
+        var result = await ReadResponseAsync<SnWalletFund>(response, cancellationToken).ConfigureAwait(false);
+        _session.ThrowIfChanged(version);
+        return result;
+    }
+
+    public Task<SnWalletOrder> CreateWalletFundOrderAsync(Guid fundId, CancellationToken cancellationToken = default)
+        => PostAsync<SnWalletOrder>($"/stargate/wallets/funds/{fundId:D}/order", cancellationToken);
+
+    public Task ReceiveWalletFundAsync(Guid fundId, CancellationToken cancellationToken = default)
+        => PostAsync($"/stargate/wallets/funds/{fundId:D}/receive", cancellationToken);
+
+    public Task<SnWalletTransaction> ContributeWalletFundAsync(
+        Guid fundId,
+        decimal amount,
+        CancellationToken cancellationToken = default)
+        => PostAsync<WalletFundContributeRequest, SnWalletTransaction>(
+            $"/stargate/wallets/funds/{fundId:D}/contribute",
+            new WalletFundContributeRequest { Amount = amount },
+            cancellationToken);
+
+    public async Task<List<SnWalletFundRecipient>> GetWalletFundContributorsAsync(
+        Guid fundId,
+        CancellationToken cancellationToken = default)
+        => await GetListAsync<SnWalletFundRecipient>(
+            $"/stargate/wallets/funds/{fundId:D}/contributors",
+            cancellationToken).ConfigureAwait(false);
+
+    public async Task<List<SnWalletFundRecipient>> GetWalletFundRecipientsAsync(
+        int offset = 0,
+        int take = 20,
+        CancellationToken cancellationToken = default)
+    {
+        take = take <= 0 ? 20 : take;
+        offset = Math.Max(0, offset);
+        return await GetListAsync<SnWalletFundRecipient>(
+            $"/stargate/wallets/funds/recipients?offset={offset}&take={take}",
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task DeleteWalletFundAsync(Guid fundId, CancellationToken cancellationToken = default)
+        => DeleteAsync($"/stargate/wallets/funds/{fundId:D}", cancellationToken);
+
+    public async Task<List<SnWalletOrder>> GetMyWalletOrdersAsync(
+        int offset = 0,
+        int take = 20,
+        string? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        take = take <= 0 ? 20 : take;
+        offset = Math.Max(0, offset);
+        var path = $"/stargate/orders/mine?offset={offset}&take={take}";
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            path += $"&status={Uri.EscapeDataString(status.Trim())}";
+        }
+
+        return await GetListAsync<SnWalletOrder>(path, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<SnWalletOrder> GetMyWalletOrderAsync(Guid orderId, CancellationToken cancellationToken = default)
+        => GetAsync<SnWalletOrder>($"/stargate/orders/mine/{orderId:D}", cancellationToken);
+
+    public Task<SnWalletOrder> PayWalletOrderAsync(
+        Guid orderId,
+        PayWalletOrderRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return PostAsync<PayWalletOrderRequest, SnWalletOrder>(
+            $"/stargate/orders/{orderId:D}/pay",
+            request,
+            cancellationToken);
+    }
+
+    public async Task<List<SnWalletInvoice>> GetMyWalletInvoicesAsync(
+        int offset = 0,
+        int take = 20,
+        string? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        take = take <= 0 ? 20 : take;
+        offset = Math.Max(0, offset);
+        var path = $"/stargate/invoices/mine?offset={offset}&take={take}";
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            path += $"&status={Uri.EscapeDataString(status.Trim())}";
+        }
+
+        return await GetListAsync<SnWalletInvoice>(path, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<SnWalletInvoice> GetMyWalletInvoiceAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+        => GetAsync<SnWalletInvoice>($"/stargate/invoices/mine/{invoiceId:D}", cancellationToken);
+
+    public Task<SnWalletInvoice> PayMyWalletInvoiceAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+        => PostAsync<SnWalletInvoice>($"/stargate/invoices/mine/{invoiceId:D}/pay", cancellationToken);
+
+    public Task ClaimWalletFundAsync(
+        Guid fundId,
+        CancellationToken cancellationToken = default)
+        => PostAsync($"/stargate/wallets/funds/{fundId:D}/receive", cancellationToken);
 
     public Task<SnStellarSubscriptionGroup> GetStellarSubscriptionGroupAsync(
         CancellationToken cancellationToken = default)
@@ -2509,16 +2721,10 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public async Task<SnSticker?> LookupStickerAsync(string identifier, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(identifier))
+        var key = MessageTextScanner.NormalizeStickerIdentifier(identifier);
+        if (string.IsNullOrWhiteSpace(key))
         {
             return null;
-        }
-
-        // Solian stores stickers as :prefix+slug: — lookup path wants the inner identifier.
-        var key = identifier.Trim();
-        if (key.StartsWith(':') && key.EndsWith(':') && key.Length > 2)
-        {
-            key = key[1..^1];
         }
 
         try
@@ -2538,9 +2744,11 @@ public sealed class SolarApiClient : ISolarApiClient
         IEnumerable<string> placeholders,
         CancellationToken cancellationToken = default)
     {
+        // Sphere POST /sphere/stickers/lookup/batch expects normalized "prefix+slug" identifiers
+        // WITHOUT surrounding ':' colons (sending ":prefix+slug:" returns sticker: null).
         var list = placeholders
-            .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Select(p => p.Trim())
+            .Select(MessageTextScanner.NormalizeStickerIdentifier)
+            .Where(static p => p.Length > 0 && p.Contains('+'))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         if (list.Count == 0)
@@ -2550,22 +2758,55 @@ public sealed class SolarApiClient : ISolarApiClient
 
         try
         {
-            return await PostListAsync<BatchStickerLookupRequest, SnStickerBatchLookupItem>(
+            var batch = await PostListAsync<BatchStickerLookupRequest, SnStickerBatchLookupItem>(
                     "/sphere/stickers/lookup/batch",
                     new BatchStickerLookupRequest { Placeholders = list },
                     cancellationToken)
                 .ConfigureAwait(false);
+
+            var resolvedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var results = new List<SnStickerBatchLookupItem>(list.Count);
+            foreach (var item in batch)
+            {
+                var normalized = MessageTextScanner.NormalizeStickerIdentifier(item.Placeholder);
+                if (item.Sticker is not null)
+                {
+                    if (normalized.Length > 0)
+                    {
+                        resolvedKeys.Add(normalized);
+                    }
+
+                    results.Add(item);
+                }
+            }
+
+            // Fall back to single lookup only for keys missing or null in batch response.
+            foreach (var key in list)
+            {
+                if (resolvedKeys.Contains(key))
+                {
+                    continue;
+                }
+
+                var sticker = await LookupStickerAsync(key, cancellationToken).ConfigureAwait(false);
+                if (sticker is not null)
+                {
+                    results.Add(new SnStickerBatchLookupItem { Placeholder = key, Sticker = sticker });
+                }
+            }
+
+            return results;
         }
         catch (SolarApiException)
         {
             // Fall back to single lookups when batch is unavailable.
             var results = new List<SnStickerBatchLookupItem>();
-            foreach (var ph in list)
+            foreach (var key in list)
             {
-                var sticker = await LookupStickerAsync(ph, cancellationToken).ConfigureAwait(false);
+                var sticker = await LookupStickerAsync(key, cancellationToken).ConfigureAwait(false);
                 if (sticker is not null)
                 {
-                    results.Add(new SnStickerBatchLookupItem { Placeholder = ph, Sticker = sticker });
+                    results.Add(new SnStickerBatchLookupItem { Placeholder = key, Sticker = sticker });
                 }
             }
 
@@ -2967,6 +3208,55 @@ public sealed class SolarApiClient : ISolarApiClient
 
     public Task DeleteCalendarEventAsync(Guid eventId, CancellationToken cancellationToken = default)
         => DeleteAsync($"/passport/accounts/me/calendar/events/{eventId:D}", cancellationToken);
+
+    public async Task<SnUserCalendarEvent?> GetCalendarEventByIdAsync(
+        Guid eventId,
+        CancellationToken cancellationToken = default)
+    {
+        if (eventId == Guid.Empty)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await GetAsync<SnUserCalendarEvent>(
+                $"/passport/accounts/unknown/calendar/events/{eventId:D}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (SolarApiException)
+        {
+            try
+            {
+                return await GetAsync<SnUserCalendarEvent>(
+                    $"/passport/accounts/me/calendar/events/{eventId:D}",
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (SolarApiException)
+            {
+                return null;
+            }
+        }
+    }
+
+    public async Task<List<PulsarCollection>> GetPulsarCollectionsAsync(
+        int offset = 0,
+        int take = 50,
+        CancellationToken cancellationToken = default)
+    {
+        take = take <= 0 ? 50 : take;
+        offset = Math.Max(0, offset);
+        try
+        {
+            return await GetListAsync<PulsarCollection>(
+                $"/pulsar/collections?offset={offset}&take={take}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound)
+        {
+            return [];
+        }
+    }
 
     public async Task<List<SnTicket>> GetMyTicketsAsync(CancellationToken cancellationToken = default, int offset = 0, int take = 20)
     {
@@ -4098,7 +4388,8 @@ public sealed class SolarApiClient : ISolarApiClient
         Func<HttpContent>? contentFactory,
         bool allowRefresh,
         CancellationToken cancellationToken,
-        long? expectedSession = null)
+        long? expectedSession = null,
+        IReadOnlyList<KeyValuePair<string, string>>? requestHeaders = null)
     {
         var sessionVersion = expectedSession ?? _session.Version;
         Exception? lastException = null;
@@ -4114,6 +4405,13 @@ public sealed class SolarApiClient : ISolarApiClient
 
             var client = _httpClientFactory.CreateClient(HttpClientName);
             using var request = HttpClientTransportDefaults.CreateRequest(client, method, NormalizePath(relativePath));
+            if (requestHeaders is not null)
+            {
+                foreach (var header in requestHeaders)
+                {
+                    request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                }
+            }
             if (contentFactory is not null)
             {
                 request.Content = contentFactory();

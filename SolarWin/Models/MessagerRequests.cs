@@ -153,6 +153,9 @@ public sealed class OnlineMembersResponse
     [JsonPropertyName("online_count")]
     public int OnlineCount { get; set; }
 
+    [JsonPropertyName("direct_message_status")]
+    public SnAccountStatus? DirectMessageStatus { get; set; }
+
     [JsonPropertyName("online_user_names")]
     public List<string>? OnlineUserNames { get; set; }
 

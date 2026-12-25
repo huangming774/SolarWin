@@ -85,13 +85,30 @@ public partial class ChatDetailViewModel
     [RelayCommand(CanExecute = nameof(CanSend), AllowConcurrentExecutions = true)]
     private Task SendAsync()
     {
-        if (!CanSend || RoomId == Guid.Empty || RejectPlaintextSendWhenEncrypted(mlsSupported: true))
+        if (!CanSend || RoomId == Guid.Empty)
+            return Task.CompletedTask;
+
+        var hasEmbeds = PendingEmbeds.Count > 0;
+        if (RejectPlaintextSendWhenEncrypted(mlsSupported: !hasEmbeds))
             return Task.CompletedTask;
 
         var text = Draft.Trim();
-        var file = PendingImageFileId;
-        if (text.Length == 0 && string.IsNullOrWhiteSpace(file)) return Task.CompletedTask;
-        var message = CreateLocalEcho(text, file, PendingImageName, PendingAttachmentMimeType, ReplyTarget, RoomId);
+        var attachmentsSnapshot = PendingAttachments.ToList();
+        if (attachmentsSnapshot.Count == 0 && !string.IsNullOrWhiteSpace(PendingImageFileId))
+        {
+            attachmentsSnapshot.Add(new ChatPendingAttachmentItem
+            {
+                FileId = PendingImageFileId!,
+                Name = PendingImageName ?? PendingImageFileId!,
+                MimeType = PendingAttachmentMimeType ?? "application/octet-stream",
+            });
+        }
+
+        var embedsSnapshot = PendingEmbeds.ToList();
+        if (text.Length == 0 && attachmentsSnapshot.Count == 0 && embedsSnapshot.Count == 0)
+            return Task.CompletedTask;
+
+        var message = CreateLocalEcho(text, attachmentsSnapshot, embedsSnapshot, ReplyTarget, RoomId);
         return QueueOutgoingAsync(message, clearComposer: true);
     }
 
@@ -99,7 +116,8 @@ public partial class ChatDetailViewModel
     private Task RetryMessageAsync(MessageItemViewModel? item)
     {
         if (item is not { IsPending: true, IsSendFailed: true } || !Messages.Contains(item)
-            || item.Message.ChatRoomId != RoomId || RejectPlaintextSendWhenEncrypted(mlsSupported: true))
+            || item.Message.ChatRoomId != RoomId
+            || RejectPlaintextSendWhenEncrypted(mlsSupported: !item.HasEmbeds))
             return Task.CompletedTask;
         return QueueOutgoingAsync(item.Message, retry: item);
     }
@@ -174,7 +192,7 @@ public partial class ChatDetailViewModel
             // A late socket acknowledgement may have resolved a retry while it was queued.
             if (!ReferenceEquals(tracker.Find(key, clientId), entry)) return;
             var request = await CreateOutgoingRequestAsync(text, attachments, reply, thread, isThreadRoot,
-                clientId, nonce, token);
+                clientId, nonce, message, token);
             CheckRoom();
             await _api.SendMessageAsync(room.ToString("D"), request, token);
             if (!Current()) return;
@@ -196,6 +214,11 @@ public partial class ChatDetailViewModel
         {
             Draft = string.Empty;
             ClearPendingImage();
+            if (PendingEmbeds.Count > 0)
+            {
+                PendingEmbeds.Clear();
+                NotifyPendingEmbedsChanged();
+            }
         }
         if (retry is null) ReplyTarget = null;
 
@@ -238,18 +261,44 @@ public partial class ChatDetailViewModel
         MessageItemViewModel? repliedTo,
         Guid roomId)
     {
+        List<ChatPendingAttachmentItem> list = string.IsNullOrWhiteSpace(attachmentId)
+            ? []
+            :
+            [
+                new ChatPendingAttachmentItem
+                {
+                    FileId = attachmentId,
+                    Name = attachmentName ?? attachmentId,
+                    MimeType = attachmentMimeType ?? "application/octet-stream",
+                },
+            ];
+        return CreateLocalEcho(text, list, [], repliedTo, roomId);
+    }
+
+    private SnChatMessage CreateLocalEcho(
+        string? text,
+        IReadOnlyList<ChatPendingAttachmentItem> attachments,
+        IReadOnlyList<ChatComposeEmbed> embeds,
+        MessageItemViewModel? repliedTo,
+        Guid roomId)
+    {
         var account = _authService.CurrentAccount;
+        var primaryAttachment = attachments.Count > 0 ? attachments[0] : null;
+        var messageType = primaryAttachment is null
+            ? "text"
+            : primaryAttachment.MimeType.StartsWith("video/", StringComparison.OrdinalIgnoreCase)
+                ? "video"
+                : primaryAttachment.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                    ? "image"
+                    : "text";
+
         return new SnChatMessage
         {
             Id = Guid.Empty,
             ClientMessageId = Guid.NewGuid().ToString("N"),
             Nonce = Guid.NewGuid().ToString("N")[..16],
             ChatRoomId = roomId,
-            Type = string.IsNullOrWhiteSpace(attachmentId)
-                ? "text"
-                : attachmentMimeType?.StartsWith("video/", StringComparison.OrdinalIgnoreCase) == true
-                    ? "video"
-                    : "image",
+            Type = messageType,
             Content = text,
             CreatedAt = DateTimeOffset.Now,
             SenderId = account?.Id ?? Guid.Empty,
@@ -261,20 +310,18 @@ public partial class ChatDetailViewModel
                     Account = account,
                     Nick = account.Nick,
                 },
-            Attachments = string.IsNullOrWhiteSpace(attachmentId)
+            Attachments = attachments.Count == 0
                 ? null
-                :
-                [
-                    new SnCloudFile
-                    {
-                        Id = attachmentId,
-                        Name = attachmentName,
-                        MimeType = attachmentMimeType ?? "application/octet-stream",
-                    },
-                ],
+                : attachments.Select(static a => new SnCloudFile
+                {
+                    Id = a.FileId,
+                    Name = a.Name,
+                    MimeType = a.MimeType,
+                    Size = a.Size,
+                }).ToList(),
+            Meta = SerializePendingEmbedsToMeta(embeds),
             RepliedMessageId = repliedTo?.Message.Id is { } rid && rid != Guid.Empty ? rid : null,
             RepliedMessage = repliedTo?.Message,
         };
-
     }
 }

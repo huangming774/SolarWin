@@ -56,7 +56,9 @@ public partial class PostItemViewModel
             Title != data.Title || TimeText != data.TimeText || ContentText != data.ContentText ||
             ForwardedText != data.ForwardedText || FirstImageAspectRatio != data.FirstImageAspectRatio ||
             VideoSourceKey != data.VideoSourceKey || VideoName != data.VideoName || VideoMimeType != data.VideoMimeType ||
-            !ImageUrls.SequenceEqual(data.ImageUrls) || !FullImageUrls.SequenceEqual(data.FullImageUrls))
+            !ImageUrls.SequenceEqual(data.ImageUrls) || !FullImageUrls.SequenceEqual(data.FullImageUrls) ||
+            !StickerPlaceholders.SequenceEqual(data.StickerPlaceholders, StringComparer.OrdinalIgnoreCase) ||
+            !ForwardedStickerPlaceholders.SequenceEqual(data.ForwardedStickerPlaceholders, StringComparer.OrdinalIgnoreCase))
             return false;
 
         Post = data.Post;

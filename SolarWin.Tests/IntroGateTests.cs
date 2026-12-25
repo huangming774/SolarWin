@@ -187,6 +187,6 @@ public sealed class IntroContentTests
     public void CurrentReleaseHasWhatsNewDeck()
     {
         // 每次发版都要补一份对应版本的介绍；缺失时这个测试会提醒补上。
-        Assert.NotNull(IntroContent.Catalog.Find(IntroDeck.WhatsNewId("2.0.7")));
+        Assert.NotNull(IntroContent.Catalog.Find(IntroDeck.WhatsNewId("2.0.8")));
     }
 }

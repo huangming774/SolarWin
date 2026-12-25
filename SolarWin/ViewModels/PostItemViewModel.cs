@@ -1,8 +1,10 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SolarWin.Helpers;
 using SolarWin.Models;
+using SolarWin.Services;
 
 namespace SolarWin.ViewModels;
 
@@ -19,9 +21,16 @@ public partial class PostItemViewModel : ObservableObject
     /// Custom symbols require a subscription.
     /// </summary>
     public const string DefaultLikeSymbol = "thumb_up";
+    public const int MaxVisibleStickers = 8;
 
     private static readonly List<string> EmptyUrlList = [];
+    private static readonly string[] EmptyPlaceholderList = [];
     private static readonly PostImagePreviewItem[] EmptyPreviewList = [];
+    private static readonly ImagePreviewGalleryItem[] EmptyGalleryList = [];
+    private static readonly ObservableCollection<MessageStickerViewModel> EmptyStickers = [];
+
+    private ObservableCollection<MessageStickerViewModel>? _stickers;
+    private ObservableCollection<MessageStickerViewModel>? _forwardedStickers;
 
     public PostItemViewModel(
         SnPost post,
@@ -34,11 +43,13 @@ public partial class PostItemViewModel : ObservableObject
     internal PostItemViewModel(
         PreparedPostData prepared,
         DysonFileImageLoader? imageLoader = null,
-        bool bindCachedImages = true)
+        bool bindCachedImages = true,
+        bool isReplyItem = false)
     {
         // imageLoader / bindCachedImages retained for call-site compatibility; posts path uses URLs + FastWin2DImage.
         _ = imageLoader;
         _ = bindCachedImages;
+        IsReplyItem = isReplyItem;
         Post = prepared.Post;
         Id = prepared.Post.Id;
         ApplyPrepared(prepared);
@@ -97,14 +108,36 @@ public partial class PostItemViewModel : ObservableObject
             : $"{DisplayHeadline} · {AuthorName}";
 
     public string MediaBadgeText =>
-        HasVideo ? "含视频" : HasImages ? $"{ImageUrls.Count} 图" : string.Empty;
+        HasVideo ? "含视频" : HasImages ? $"{ImageUrls.Count} 图" : HasStickers ? "含贴纸" : string.Empty;
 
     public Visibility MediaBadgeVisibility =>
-        (HasVideo || HasImages) ? Visibility.Visible : Visibility.Collapsed;
+        (HasVideo || HasImages || HasStickers) ? Visibility.Visible : Visibility.Collapsed;
+
+    public IReadOnlyList<string> StickerPlaceholders { get; private set; } = EmptyPlaceholderList;
+
+    public IReadOnlyList<string> ForwardedStickerPlaceholders { get; private set; } = EmptyPlaceholderList;
+
+    public ObservableCollection<MessageStickerViewModel> Stickers => _stickers ?? EmptyStickers;
+
+    public ObservableCollection<MessageStickerViewModel> ForwardedStickers => _forwardedStickers ?? EmptyStickers;
+
+    public bool HasStickers => _stickers is { Count: > 0 };
+
+    public Visibility StickersVisibility => HasStickers ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool IsStickerOnly { get; private set; }
 
     public string ForwardedAuthor { get; private set; } = string.Empty;
 
     public string ForwardedContent { get; private set; } = string.Empty;
+
+    public bool HasForwardedContent => !string.IsNullOrWhiteSpace(ForwardedContent);
+
+    public Visibility ForwardedContentVisibility => HasForwardedContent ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool HasForwardedStickers => _forwardedStickers is { Count: > 0 };
+
+    public Visibility ForwardedStickersVisibility => HasForwardedStickers ? Visibility.Visible : Visibility.Collapsed;
 
     public string? ForwardedText { get; private set; }
 
@@ -171,6 +204,9 @@ public partial class PostItemViewModel : ObservableObject
     /// <summary>Full-resolution attachment URLs for detail / lightbox.</summary>
     public List<string> FullImageUrls { get; private set; } = EmptyUrlList;
 
+    /// <summary>Full ordered gallery list (all images of this post, including +N overflow images).</summary>
+    public IReadOnlyList<ImagePreviewGalleryItem> GalleryImages { get; private set; } = EmptyGalleryList;
+
     /// <summary>Up to 4 preview tiles for multi-image grids in feed cards.</summary>
     public IReadOnlyList<PostImagePreviewItem> PreviewImages { get; private set; } = EmptyPreviewList;
 
@@ -213,6 +249,90 @@ public partial class PostItemViewModel : ObservableObject
 
     /// <summary>Indent for threaded replies (0 = top-level).</summary>
     public int Depth { get; set; }
+
+    /// <summary>True when rendered inside a reply thread list rather than a top-level post card.</summary>
+    public bool IsReplyItem { get; init; }
+
+    private bool _isAiConfigured;
+
+    public bool IsTranslatableEnglish { get; private set; }
+
+    public string TranslationSourceText { get; private set; } = string.Empty;
+
+    public bool ShowTranslateRow => IsTranslatableEnglish && _isAiConfigured;
+
+    public Visibility TranslateRowVisibility => ShowTranslateRow ? Visibility.Visible : Visibility.Collapsed;
+
+    [ObservableProperty]
+    public partial bool IsTranslating { get; set; }
+
+    [ObservableProperty]
+    public partial string TranslatedText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string? TranslationModelName { get; set; }
+
+    [ObservableProperty]
+    public partial string? TranslationError { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsTranslationExpanded { get; set; }
+
+    public bool HasTranslation => !string.IsNullOrWhiteSpace(TranslatedText);
+
+    public bool HasTranslationError => !string.IsNullOrWhiteSpace(TranslationError);
+
+    public bool ShowTranslationPanel =>
+        ShowTranslateRow && IsTranslationExpanded && (IsTranslating || HasTranslation || HasTranslationError);
+
+    public Visibility TranslationPanelVisibility =>
+        ShowTranslationPanel ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility TranslatingRingVisibility =>
+        IsTranslating ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility TranslateIconVisibility =>
+        IsTranslating ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility RetranslateVisibility =>
+        !IsTranslating && HasTranslation && IsTranslationExpanded ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility TranslatedContentVisibility =>
+        (HasTranslation || IsTranslating) ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility TranslationErrorVisibility =>
+        !IsTranslating && HasTranslationError ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool CanClickTranslate => !IsTranslating;
+
+    public string TranslateButtonText
+    {
+        get
+        {
+            if (IsTranslating)
+            {
+                return "翻译中…";
+            }
+
+            if (HasTranslationError && IsTranslationExpanded)
+            {
+                return "重试翻译";
+            }
+
+            if (HasTranslation)
+            {
+                return IsTranslationExpanded ? "收起译文" : "查看译文";
+            }
+
+            return IsReplyItem ? "翻译回复" : "翻译帖子";
+        }
+    }
+
+    public string TranslationHeaderText =>
+        string.IsNullOrWhiteSpace(TranslationModelName) ? "AI 译文" : $"AI 译文 · {TranslationModelName}";
+
+    public string TranslationDisplayBody =>
+        HasTranslation ? TranslatedText : (IsTranslating ? "正在翻译…" : string.Empty);
 
     public Thickness ReplyIndent => new(Math.Min(Depth, 6) * 16, 0, 0, 0);
 
@@ -271,6 +391,158 @@ public partial class PostItemViewModel : ObservableObject
         OnPropertyChanged(nameof(CanInteract));
     }
 
+    partial void OnIsTranslatingChanged(bool value) => NotifyTranslationUi();
+
+    partial void OnTranslatedTextChanged(string value) => NotifyTranslationUi();
+
+    partial void OnTranslationModelNameChanged(string? value)
+        => OnPropertyChanged(nameof(TranslationHeaderText));
+
+    partial void OnTranslationErrorChanged(string? value) => NotifyTranslationUi();
+
+    partial void OnIsTranslationExpandedChanged(bool value) => NotifyTranslationUi();
+
+    private void NotifyTranslationUi()
+    {
+        OnPropertyChanged(nameof(ShowTranslateRow));
+        OnPropertyChanged(nameof(TranslateRowVisibility));
+        OnPropertyChanged(nameof(HasTranslation));
+        OnPropertyChanged(nameof(HasTranslationError));
+        OnPropertyChanged(nameof(ShowTranslationPanel));
+        OnPropertyChanged(nameof(TranslationPanelVisibility));
+        OnPropertyChanged(nameof(TranslatingRingVisibility));
+        OnPropertyChanged(nameof(TranslateIconVisibility));
+        OnPropertyChanged(nameof(RetranslateVisibility));
+        OnPropertyChanged(nameof(TranslatedContentVisibility));
+        OnPropertyChanged(nameof(TranslationErrorVisibility));
+        OnPropertyChanged(nameof(CanClickTranslate));
+        OnPropertyChanged(nameof(TranslateButtonText));
+        OnPropertyChanged(nameof(TranslationHeaderText));
+        OnPropertyChanged(nameof(TranslationDisplayBody));
+    }
+
+    public void RefreshAiAvailability(bool isConfigured)
+    {
+        if (_isAiConfigured == isConfigured)
+        {
+            return;
+        }
+
+        _isAiConfigured = isConfigured;
+        NotifyTranslationUi();
+    }
+
+    public void SyncTranslationState(string? translatedText, string? modelName, bool expanded)
+    {
+        TranslatedText = translatedText ?? string.Empty;
+        TranslationModelName = modelName;
+        TranslationError = null;
+        IsTranslationExpanded = expanded && !string.IsNullOrWhiteSpace(TranslatedText);
+    }
+
+    public async Task TranslateOrToggleAsync(
+        IPostTranslationService translator,
+        bool forceRefresh = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(translator);
+
+        RefreshAiAvailability(translator.IsConfigured);
+        if (IsTranslating || !ShowTranslateRow || string.IsNullOrWhiteSpace(TranslationSourceText))
+        {
+            return;
+        }
+
+        if (!forceRefresh && HasTranslation && !HasTranslationError)
+        {
+            IsTranslationExpanded = !IsTranslationExpanded;
+            return;
+        }
+
+        if (!forceRefresh
+            && translator.TryGetCached(TranslationSourceText, out var cached)
+            && cached.Ok
+            && !string.IsNullOrWhiteSpace(cached.Text))
+        {
+            TranslatedText = cached.Text;
+            TranslationModelName = cached.ModelName;
+            TranslationError = null;
+            IsTranslationExpanded = true;
+            return;
+        }
+
+        var sourceSnapshot = TranslationSourceText;
+        TranslationError = null;
+        if (forceRefresh)
+        {
+            TranslatedText = string.Empty;
+        }
+
+        IsTranslating = true;
+        IsTranslationExpanded = true;
+
+        try
+        {
+            var result = await translator.TranslateAsync(
+                sourceSnapshot,
+                partialText =>
+                {
+                    var dq = App.DispatcherQueue;
+                    if (dq is not null)
+                    {
+                        dq.TryEnqueue(() =>
+                        {
+                            if (IsTranslating && string.Equals(TranslationSourceText, sourceSnapshot, StringComparison.Ordinal))
+                            {
+                                TranslatedText = partialText;
+                            }
+                        });
+                    }
+                    else if (IsTranslating && string.Equals(TranslationSourceText, sourceSnapshot, StringComparison.Ordinal))
+                    {
+                        TranslatedText = partialText;
+                    }
+                },
+                forceRefresh,
+                cancellationToken).ConfigureAwait(true);
+
+            if (!string.Equals(TranslationSourceText, sourceSnapshot, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (result.Ok && !string.IsNullOrWhiteSpace(result.Text))
+            {
+                TranslatedText = result.Text;
+                TranslationModelName = result.ModelName;
+                TranslationError = null;
+                IsTranslationExpanded = true;
+            }
+            else
+            {
+                TranslationError = result.Error ?? "翻译失败";
+                TranslationModelName = result.ModelName ?? TranslationModelName;
+                IsTranslationExpanded = true;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (string.IsNullOrWhiteSpace(TranslatedText))
+            {
+                IsTranslationExpanded = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            TranslationError = ex.Message;
+            IsTranslationExpanded = true;
+        }
+        finally
+        {
+            IsTranslating = false;
+        }
+    }
+
     /// <summary>Sync interaction updates made in detail view back to this feed card.</summary>
     public void SyncInteractionState(
         bool isLiked,
@@ -316,8 +588,19 @@ public partial class PostItemViewModel : ObservableObject
         OnPropertyChanged(nameof(PickerLabel));
         OnPropertyChanged(nameof(MediaBadgeText));
         OnPropertyChanged(nameof(MediaBadgeVisibility));
+        OnPropertyChanged(nameof(StickerPlaceholders));
+        OnPropertyChanged(nameof(Stickers));
+        OnPropertyChanged(nameof(HasStickers));
+        OnPropertyChanged(nameof(StickersVisibility));
+        OnPropertyChanged(nameof(IsStickerOnly));
         OnPropertyChanged(nameof(ForwardedAuthor));
         OnPropertyChanged(nameof(ForwardedContent));
+        OnPropertyChanged(nameof(HasForwardedContent));
+        OnPropertyChanged(nameof(ForwardedContentVisibility));
+        OnPropertyChanged(nameof(ForwardedStickerPlaceholders));
+        OnPropertyChanged(nameof(ForwardedStickers));
+        OnPropertyChanged(nameof(HasForwardedStickers));
+        OnPropertyChanged(nameof(ForwardedStickersVisibility));
         OnPropertyChanged(nameof(ForwardedText));
         OnPropertyChanged(nameof(HasForwarded));
         OnPropertyChanged(nameof(ForwardedVisibility));
@@ -354,6 +637,7 @@ public partial class PostItemViewModel : ObservableObject
         OnPropertyChanged(nameof(BookmarkedVisibility));
         OnPropertyChanged(nameof(Unbookmarked));
         OnPropertyChanged(nameof(UnbookmarkedVisibility));
+        NotifyTranslationUi();
     }
 
     public void ApplyInteractionCounts(SnPost post)
@@ -424,6 +708,9 @@ public partial class PostItemViewModel : ObservableObject
         FullImageUrls = data.FullImageUrls;
         HasImages = data.HasImages;
         FirstImageAspectRatio = data.FirstImageAspectRatio;
+        GalleryImages = data.HasImages
+            ? ImagePreviewLayout.BuildGalleryItems(data.ImageUrls, data.FullImageUrls)
+            : EmptyGalleryList;
         if (data.PreviewTiles.Count > 0)
         {
             var tiles = data.PreviewTiles;
@@ -437,7 +724,8 @@ public partial class PostItemViewModel : ObservableObject
                     tile.ThumbnailUrl,
                     tile.FullUrl,
                     tile.OverflowLabel,
-                    tile.HasOverflow ? Visibility.Visible : Visibility.Collapsed);
+                    tile.HasOverflow ? Visibility.Visible : Visibility.Collapsed,
+                    GalleryImages);
             }
 
             PreviewImages = preview;
@@ -456,6 +744,130 @@ public partial class PostItemViewModel : ObservableObject
         if (data.VideoSourceKey is null)
         {
             VideoThumbnailPath = null;
+        }
+
+        StickerPlaceholders = data.StickerPlaceholders;
+        ForwardedStickerPlaceholders = data.ForwardedStickerPlaceholders;
+        IsStickerOnly = StickerPlaceholders.Count > 0
+            && !HasContent
+            && !HasImages
+            && !HasVideo;
+
+        var primaryStickerSide = IsStickerOnly && StickerPlaceholders.Count <= 1
+            ? (IsReplyItem ? 116.0 : 144.0)
+            : (IsReplyItem ? 64.0 : 76.0);
+        _stickers = BuildStickerSlots(StickerPlaceholders, primaryStickerSide);
+        _forwardedStickers = BuildStickerSlots(ForwardedStickerPlaceholders, maxSide: 56.0);
+
+        var previousSource = TranslationSourceText;
+        IsTranslatableEnglish = data.IsTranslatableEnglish;
+        TranslationSourceText = data.TranslationSourceText;
+        _isAiConfigured = AppSettings.IsAiConfigured;
+        if (previousSource.Length > 0
+            && !string.Equals(previousSource, TranslationSourceText, StringComparison.Ordinal))
+        {
+            TranslatedText = string.Empty;
+            TranslationError = null;
+            IsTranslationExpanded = false;
+        }
+    }
+
+    private static ObservableCollection<MessageStickerViewModel>? BuildStickerSlots(
+        IReadOnlyList<string> placeholders,
+        double maxSide)
+    {
+        if (placeholders.Count == 0)
+        {
+            return null;
+        }
+
+        var count = Math.Min(placeholders.Count, MaxVisibleStickers);
+        var slots = new ObservableCollection<MessageStickerViewModel>();
+        for (var i = 0; i < count; i++)
+        {
+            var ph = placeholders[i];
+            if (StickerLookupCache.TryGet(ph, out var cached))
+            {
+                slots.Add(new MessageStickerViewModel(ph, cached.FileId, maxSide, cached.Title));
+            }
+            else
+            {
+                slots.Add(new MessageStickerViewModel(ph, fileId: null, maxSide));
+            }
+        }
+
+        return slots;
+    }
+
+    internal void CollectUnresolvedStickerPlaceholders(ref List<string>? target)
+    {
+        CollectFromSlots(_stickers, ref target);
+        CollectFromSlots(_forwardedStickers, ref target);
+    }
+
+    internal void ApplyResolvedStickers(IReadOnlyDictionary<string, ResolvedStickerInfo> resolved)
+    {
+        ApplyToSlots(_stickers, resolved);
+        ApplyToSlots(_forwardedStickers, resolved);
+    }
+
+    private static void CollectFromSlots(
+        ObservableCollection<MessageStickerViewModel>? slots,
+        ref List<string>? target)
+    {
+        if (slots is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < slots.Count; i++)
+        {
+            var slot = slots[i];
+            if (!string.IsNullOrWhiteSpace(slot.FileId))
+            {
+                continue;
+            }
+
+            if (StickerLookupCache.TryGet(slot.Placeholder, out var cached))
+            {
+                slot.FileId = cached.FileId;
+                slot.Title = cached.Title;
+                continue;
+            }
+
+            target ??= [];
+            target.Add(slot.Placeholder);
+        }
+    }
+
+    private static void ApplyToSlots(
+        ObservableCollection<MessageStickerViewModel>? slots,
+        IReadOnlyDictionary<string, ResolvedStickerInfo> resolved)
+    {
+        if (slots is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < slots.Count; i++)
+        {
+            var slot = slots[i];
+            if (!string.IsNullOrWhiteSpace(slot.FileId))
+            {
+                continue;
+            }
+
+            var key = MessageTextScanner.NormalizeStickerIdentifier(slot.Placeholder);
+            if (key.Length > 0 && resolved.TryGetValue(key, out var info) && !string.IsNullOrWhiteSpace(info.FileId))
+            {
+                slot.FileId = info.FileId;
+                slot.Title = info.Title;
+            }
+            else if (StickerLookupCache.TryGet(slot.Placeholder, out var cached))
+            {
+                slot.FileId = cached.FileId;
+                slot.Title = cached.Title;
+            }
         }
     }
 
@@ -478,7 +890,8 @@ public sealed record PostImagePreviewItem(
     string ThumbnailUrl,
     string FullUrl,
     string OverflowText,
-    Visibility OverflowVisibility)
+    Visibility OverflowVisibility,
+    IReadOnlyList<ImagePreviewGalleryItem> GalleryImages)
 {
     public string PreviewTitle => TotalCount > 1 ? $"图片预览 ({Index + 1}/{TotalCount})" : "图片预览";
 }

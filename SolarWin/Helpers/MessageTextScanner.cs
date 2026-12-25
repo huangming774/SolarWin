@@ -20,6 +20,22 @@ internal static partial class MessageTextScanner
 
     internal readonly record struct FencedCodeMatch(int Index, int Length, string Language, string Code);
 
+    internal static string NormalizeStickerIdentifier(string? placeholder)
+    {
+        if (string.IsNullOrWhiteSpace(placeholder))
+        {
+            return string.Empty;
+        }
+
+        var span = placeholder.AsSpan().Trim();
+        if (span.Length > 2 && span[0] == ':' && span[^1] == ':')
+        {
+            span = span[1..^1].Trim();
+        }
+
+        return span.IsEmpty ? string.Empty : span.ToString();
+    }
+
     internal static List<string> ExtractStickerPlaceholders(string content)
     {
         if (string.IsNullOrEmpty(content))
@@ -29,7 +45,7 @@ internal static partial class MessageTextScanner
 
         var span = content.AsSpan();
         // :prefix+slug: requires at least two colons and a '+' separator.
-        if (span.Length < 3 || !span.Contains('+'))
+        if (span.Length < 5 || !span.Contains('+'))
         {
             return [];
         }
@@ -40,7 +56,7 @@ internal static partial class MessageTextScanner
             return [];
         }
 
-        var codeRanges = FindFencedCodeRanges(span);
+        var codeRanges = FindCodeRanges(span);
         List<string>? list = null;
         foreach (var match in StickerPlaceholderRegex().EnumerateMatches(span))
         {
@@ -83,7 +99,12 @@ internal static partial class MessageTextScanner
         }
 
         var span = content.AsSpan();
-        var codeRanges = FindFencedCodeRanges(span);
+        if (span.Length < 5 || !span.Contains('+') || !span.Contains(':'))
+        {
+            return content;
+        }
+
+        var codeRanges = FindCodeRanges(span);
         if (codeRanges is null)
         {
             return StickerPlaceholderRegex().Replace(content, string.Empty);
@@ -158,6 +179,67 @@ internal static partial class MessageTextScanner
         return matches;
     }
 
+    private static List<TextRange>? FindCodeRanges(ReadOnlySpan<char> span)
+    {
+        if (!span.Contains('`'))
+        {
+            return null;
+        }
+
+        var ranges = FindFencedCodeRanges(span);
+        var i = 0;
+        while (i < span.Length)
+        {
+            if (IsInsideRanges(i, ranges))
+            {
+                i++;
+                continue;
+            }
+
+            if (span[i] == '`')
+            {
+                // Skip runs of 3+ backticks not closed as a fenced block.
+                if (i + 2 < span.Length && span[i + 1] == '`' && span[i + 2] == '`')
+                {
+                    while (i < span.Length && span[i] == '`')
+                    {
+                        i++;
+                    }
+
+                    continue;
+                }
+
+                var close = -1;
+                for (var k = i + 1; k < span.Length; k++)
+                {
+                    var ch = span[k];
+                    if (ch is '\r' or '\n')
+                    {
+                        break;
+                    }
+
+                    if (ch == '`')
+                    {
+                        close = k;
+                        break;
+                    }
+                }
+
+                if (close > i)
+                {
+                    ranges ??= [];
+                    ranges.Add(new TextRange(i, close - i + 1));
+                    i = close + 1;
+                    continue;
+                }
+            }
+
+            i++;
+        }
+
+        return ranges;
+    }
+
     private static List<TextRange>? FindFencedCodeRanges(ReadOnlySpan<char> span)
     {
         if (!span.Contains(FenceToken, StringComparison.Ordinal))
@@ -194,7 +276,7 @@ internal static partial class MessageTextScanner
         return false;
     }
 
-    [GeneratedRegex(@":([-\w]*\+[-\w]*):", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@":([A-Za-z0-9_.-]+\+[A-Za-z0-9_.-]+):", RegexOptions.CultureInvariant)]
     private static partial Regex StickerPlaceholderRegex();
 
     [GeneratedRegex(@"```(?<language>[^`\r\n]*)\r?\n(?<code>[\s\S]*?)```", RegexOptions.CultureInvariant)]

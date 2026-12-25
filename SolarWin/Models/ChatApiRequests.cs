@@ -29,6 +29,27 @@ public sealed class SendMessageRequest
     [JsonPropertyName("attachments_id")]
     public List<string>? AttachmentsId { get; set; }
 
+    [JsonPropertyName("fund_id")]
+    public Guid? FundId { get; set; }
+
+    [JsonPropertyName("survey_id")]
+    public Guid? SurveyId { get; set; }
+
+    [JsonPropertyName("calendar_event_id")]
+    public Guid? CalendarEventId { get; set; }
+
+    [JsonPropertyName("location_name")]
+    public string? LocationName { get; set; }
+
+    [JsonPropertyName("location_address")]
+    public string? LocationAddress { get; set; }
+
+    [JsonPropertyName("location_wkt")]
+    public string? LocationWkt { get; set; }
+
+    [JsonPropertyName("embeds")]
+    public List<Dictionary<string, object?>>? Embeds { get; set; }
+
     [JsonPropertyName("meta")]
     public Dictionary<string, object?>? Meta { get; set; }
 

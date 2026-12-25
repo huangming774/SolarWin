@@ -161,21 +161,55 @@ public static class AppSettings
     public static string AiApiUrl
     {
         get => SettingsStore.GetString(AiApiUrlKey) ?? string.Empty;
-        set => SettingsStore.SetString(AiApiUrlKey, value?.Trim() ?? string.Empty);
+        set
+        {
+            var normalized = value?.Trim() ?? string.Empty;
+            var previous = SettingsStore.GetString(AiApiUrlKey) ?? string.Empty;
+            SettingsStore.SetString(AiApiUrlKey, normalized);
+            if (!string.Equals(previous, normalized, StringComparison.Ordinal))
+            {
+                AiConfigurationChanged?.Invoke(null, EventArgs.Empty);
+            }
+        }
     }
 
     public static string AiApiKey
     {
         get => SettingsStore.GetString(AiApiKeyKey) ?? string.Empty;
-        set => SettingsStore.SetString(AiApiKeyKey, value ?? string.Empty);
+        set
+        {
+            var normalized = value ?? string.Empty;
+            var previous = SettingsStore.GetString(AiApiKeyKey) ?? string.Empty;
+            SettingsStore.SetString(AiApiKeyKey, normalized);
+            if (!string.Equals(previous, normalized, StringComparison.Ordinal))
+            {
+                AiConfigurationChanged?.Invoke(null, EventArgs.Empty);
+            }
+        }
     }
 
     /// <summary>Model id; empty until user fills it (no default model).</summary>
     public static string AiModelName
     {
         get => SettingsStore.GetString(AiModelNameKey) ?? string.Empty;
-        set => SettingsStore.SetString(AiModelNameKey, value?.Trim() ?? string.Empty);
+        set
+        {
+            var normalized = value?.Trim() ?? string.Empty;
+            var previous = SettingsStore.GetString(AiModelNameKey) ?? string.Empty;
+            SettingsStore.SetString(AiModelNameKey, normalized);
+            if (!string.Equals(previous, normalized, StringComparison.Ordinal))
+            {
+                AiConfigurationChanged?.Invoke(null, EventArgs.Empty);
+            }
+        }
     }
+
+    /// <summary>True when the user has configured an AI endpoint URL, API key, and model name.</summary>
+    public static bool IsAiConfigured =>
+        PostTranslationRules.IsAiConfigured(AiApiUrl, AiApiKey, AiModelName);
+
+    /// <summary>Raised whenever <see cref="AiApiUrl"/>, <see cref="AiApiKey"/>, or <see cref="AiModelName"/> changes.</summary>
+    public static event EventHandler? AiConfigurationChanged;
 
     /// <summary>low | medium | high | empty (omit from request).</summary>
     public static string AiReasoningEffort
