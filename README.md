@@ -48,9 +48,9 @@
 - **列表虚拟化深度调优**：
   - 主列表清空默认 `ItemContainerTransitions`，配置 `CacheLength` 与固定网格尺寸，启用 `x:Phase="1"` 分阶段增量渲染，替换高频模板中的重型 `PersonPicture`，并通过 `x:Load` 卸载闲置 `ProgressRing`。
 
-### 2. .NET 10 SIMD 硬件向量化加速
+### 2. .NET 11 SIMD 硬件向量化加速
 - **词云碰撞检测（`WordCloudLayoutService`）**：采用 **SoA（Structure-of-Arrays）** 连续 `float[]` 存储已布局矩形，通过 `System.Numerics.Vector<float>` 一次并行检测 8 个（AVX2）/ 16 个（AVX-512）包围盒（兼容 ARM64 NEON），并结合 X/Y 掩码短路退出。
-- **10 万级消息分词（`LocalTextTokenizer`）**：基于 .NET 10 **`SearchValues<string>` + `SearchValues<char>`** SIMD 向量化扫描与 `ReadOnlySpan<char>` / `EnumerateMatches` 零状态机遍历，单次向量扫描切分单字停用词并跳过 98%+ 非链接消息的正则匹配；词频统计使用 `CollectionsMarshal.GetValueRefOrAddDefault` 单次哈希更新。
+- **10 万级消息分词（`LocalTextTokenizer`）**：基于 .NET 11 **`SearchValues<string>` + `SearchValues<char>`** SIMD 向量化扫描与 `ReadOnlySpan<char>` / `EnumerateMatches` 零状态机遍历，单次向量扫描切分单字停用词并跳过 98%+ 非链接消息的正则匹配；词频统计使用 `CollectionsMarshal.GetValueRefOrAddDefault` 单次哈希更新。
 - **实时音频侧音衰减（`LiveKitRealtimeCallService`）**：复用零分配 PCM 缓冲区，借助 `Vector<short>` 定点乘移位（`Widen → Multiply → ShiftRightArithmetic → Narrow`）并行处理 16 路 16-bit 采样，消除音频回调 GC 抖动。
 
 ### 3. RFC 9420 MLS 端到端加密（Rust 原生引擎）
@@ -71,7 +71,7 @@
 
 ```mermaid
 flowchart TB
-    subgraph UI["UI 层 (WinUI 3 / Windows App SDK 1.8)"]
+    subgraph UI["UI 层 (WinUI 3 / Windows App SDK 2.7)"]
         Views["Views (XAML + x:Bind + x:Phase)"]
         Controls["GPU 控件 (FastWin2DImage / Win2D 热力图 & 词云)"]
     end
@@ -80,7 +80,7 @@ flowchart TB
         ViewModels["ViewModels (CommunityToolkit.Mvvm)"]
     end
 
-    subgraph Core["核心服务与计算层 (.NET 10)"]
+    subgraph Core["核心服务与计算层 (.NET 11)"]
         Api["SolarApiClient (401 刷新 / 429 / 5xx 重试)"]
         MlsOrch["MlsClientService / ChatWritePump"]
         Media["LiveKitRealtimeCallService / DysonFileImageLoader"]
@@ -171,8 +171,8 @@ flowchart TB
 
 ### 环境要求
 - Windows 10 1809+ 或 Windows 11
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- Visual Studio 2022 / 2026（需安装 **.NET 桌面开发** 与 **C++ 桌面开发** 工作负载）
+- [.NET 11 SDK](https://dotnet.microsoft.com/download)
+- Visual Studio 2026（18.12+，需安装 **.NET 桌面开发** 与 **C++ 桌面开发** 工作负载）
 - Rust 工具链（仅修改 `SolarWin.Mls.Native` 时需要）
 
 ### 构建与运行
