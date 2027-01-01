@@ -154,6 +154,7 @@
     <Compile Include="..\SolarWin\Data\Migrations\20261206000100_AddChatAnalyticsTimeIndexes.cs" Link="Data\Migrations\20261206000100_AddChatAnalyticsTimeIndexes.cs" />
     <Compile Include="..\SolarWin\Data\Migrations\20261207000100_OptimizeChatMessageMaintenance.cs" Link="Data\Migrations\20261207000100_OptimizeChatMessageMaintenance.cs" />
     <Compile Include="..\SolarWin\Data\Migrations\20270101000100_SplitChatMessagePayloadsAndUnixTimeIndexes.cs" Link="Data\Migrations\20270101000100_SplitChatMessagePayloadsAndUnixTimeIndexes.cs" />
+    <Compile Include="..\SolarWin\Data\Migrations\20270101000200_AddChatRoomsLastActivityUnixMsIndex.cs" Link="Data\Migrations\20270101000200_AddChatRoomsLastActivityUnixMsIndex.cs" />
     <Compile Include="..\SolarWin\Data\Migrations\SolarWinDbContextModelSnapshot.cs" Link="Data\Migrations\SolarWinDbContextModelSnapshot.cs" />
     <Compile Include="..\SolarWin\Repositories\IChatSearchRepository.cs" Link="Repositories\IChatSearchRepository.cs" />
     <Compile Include="..\SolarWin\Repositories\ChatSearchRepository.cs" Link="Repositories\ChatSearchRepository.cs" />

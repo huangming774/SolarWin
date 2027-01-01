@@ -27,6 +27,28 @@ public sealed class AiLocalChatToolsTests
             return Task.FromResult<IReadOnlyList<ChatRoomEntity>>(Rooms);
         }
 
+        public Task<IReadOnlyList<ChatRoomSummaryProjection>> GetRoomSummariesOrderedAsync(
+            CancellationToken cancellationToken = default,
+            Guid? expectedAccountId = null)
+        {
+            Calls++;
+            IReadOnlyList<ChatRoomSummaryProjection> projected = Rooms
+                .Select(room => new ChatRoomSummaryProjection(room.RoomId, room.Name, room.Type, room.LastActivity))
+                .ToList();
+            return Task.FromResult(projected);
+        }
+
+        public Task<IReadOnlyList<ChatRoomReadBoundaryProjection>> GetRoomReadBoundariesAsync(
+            CancellationToken cancellationToken = default,
+            Guid? expectedAccountId = null)
+        {
+            Calls++;
+            IReadOnlyList<ChatRoomReadBoundaryProjection> projected = Rooms
+                .Select(room => new ChatRoomReadBoundaryProjection(room.RoomId, room.LastActivity, room.LastMessageAt, room.LastMessageSequence))
+                .ToList();
+            return Task.FromResult(projected);
+        }
+
         public Task<ChatRoomEntity?> GetRoomAsync(Guid roomId, CancellationToken cancellationToken = default)
             => Task.FromResult(Rooms.FirstOrDefault(room => room.RoomId == roomId));
 

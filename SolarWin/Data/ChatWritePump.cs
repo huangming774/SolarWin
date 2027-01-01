@@ -1640,6 +1640,11 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         if (op.LastActivity is { } act && act > row.LastActivity)
         {
             row.LastActivity = act;
+            row.LastActivityUnixMs = ChatRoomEntity.ToUnixMilliseconds(act);
+        }
+        else if (row.LastActivityUnixMs == 0 && row.LastActivity != default)
+        {
+            row.LastActivityUnixMs = ChatRoomEntity.ToUnixMilliseconds(row.LastActivity);
         }
 
         row.SyncedAt = DateTimeOffset.UtcNow;

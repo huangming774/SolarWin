@@ -212,15 +212,15 @@ public sealed class AiLocalChatTools : IAiToolExecutor
             Summary: $"搜索「{query}」");
     }
 
-    private async Task<IReadOnlyList<ChatRoomEntity>> LoadRoomsAsync(CancellationToken cancellationToken)
-        => await _rooms.GetRoomsOrderedAsync(cancellationToken, _selfAccountId()).ConfigureAwait(false);
+    private async Task<IReadOnlyList<ChatRoomSummaryProjection>> LoadRoomsAsync(CancellationToken cancellationToken)
+        => await _rooms.GetRoomSummariesOrderedAsync(cancellationToken, _selfAccountId()).ConfigureAwait(false);
 
-    private static IReadOnlyList<AiRoomRef> ToRefs(IReadOnlyList<ChatRoomEntity> rooms)
+    private static IReadOnlyList<AiRoomRef> ToRefs(IReadOnlyList<ChatRoomSummaryProjection> rooms)
         => rooms.Select(room => new AiRoomRef(room.RoomId, room.Name ?? string.Empty)).ToList();
 
-    private static string DisplayRoomName(IReadOnlyList<ChatRoomEntity> rooms, Guid roomId, string fallback)
+    private static string DisplayRoomName(IReadOnlyList<ChatRoomSummaryProjection> rooms, Guid roomId, string fallback)
     {
-        var name = rooms.FirstOrDefault(room => room.RoomId == roomId)?.Name;
+        var name = rooms.FirstOrDefault(room => room.RoomId == roomId).Name;
         return string.IsNullOrWhiteSpace(name) ? fallback : name.Trim();
     }
 

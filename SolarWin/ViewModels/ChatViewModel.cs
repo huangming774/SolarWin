@@ -1231,7 +1231,7 @@ public partial class ChatViewModel : ObservableObject
             (Sequence: LocalReadSequence(room), Version: room.ReadMarkVersion));
         try
         {
-            var storedRooms = await _roomStore.GetRoomsOrderedAsync().ConfigureAwait(true);
+            var storedRooms = await _roomStore.GetRoomReadBoundariesAsync().ConfigureAwait(true);
             if (!ReferenceEquals(_cache.CaptureWriter(), writer)) return;
             var boundaries = reads.ToDictionary(pair => pair.Key, pair => pair.Value.Sequence);
             foreach (var room in storedRooms)

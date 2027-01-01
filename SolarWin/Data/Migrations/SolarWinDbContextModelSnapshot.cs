@@ -195,6 +195,9 @@ namespace SolarWin.Data.Migrations
                     b.Property<DateTimeOffset>("LastActivity")
                         .HasColumnType("TEXT");
 
+                    b.Property<long>("LastActivityUnixMs")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTimeOffset?>("LastMessageAt")
                         .HasColumnType("TEXT");
 
@@ -262,9 +265,10 @@ namespace SolarWin.Data.Migrations
 
                     b.HasKey("RoomId");
 
-                    b.HasIndex("Pinned", "LastActivity")
-                        .IsDescending()
-                        .HasDatabaseName("IX_chat_rooms_list");
+                    b.HasIndex("Pinned", "LastActivityUnixMs", "RoomId")
+                        .IsDescending(true, true, false)
+                        .HasDatabaseName("IX_chat_rooms_list_unix")
+                        .HasFilter("DeletedAt IS NULL");
 
                     b.ToTable("chat_rooms", (string)null);
                 });

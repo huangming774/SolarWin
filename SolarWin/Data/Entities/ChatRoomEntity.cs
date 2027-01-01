@@ -3,13 +3,29 @@ namespace SolarWin.Data.Entities;
 /// <summary>Local SQLite row for chat room list (Phase 6 design).</summary>
 public sealed class ChatRoomEntity
 {
+    private DateTimeOffset _lastActivity;
+
     public Guid RoomId { get; set; }
 
     public int Type { get; set; }
 
     public bool Pinned { get; set; }
 
-    public DateTimeOffset LastActivity { get; set; }
+    public DateTimeOffset LastActivity
+    {
+        get => _lastActivity;
+        set
+        {
+            _lastActivity = value;
+            LastActivityUnixMs = ToUnixMilliseconds(value);
+        }
+    }
+
+    /// <summary>UTC Unix milliseconds of <see cref="LastActivity"/> for indexed room list ordering.</summary>
+    public long LastActivityUnixMs { get; set; }
+
+    internal static long ToUnixMilliseconds(DateTimeOffset value)
+        => value == default ? 0L : value.ToUnixTimeMilliseconds();
 
     public int UnreadCount { get; set; }
 

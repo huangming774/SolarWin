@@ -79,7 +79,11 @@ public static class ChatRoomMapper
         entity.LastMessageAt = last.CreatedAt ?? last.UpdatedAt;
         if (entity.LastMessageAt is { } at)
         {
-            if (at > entity.LastActivity) entity.LastActivity = at;
+            if (at > entity.LastActivity)
+            {
+                entity.LastActivity = at;
+                entity.LastActivityUnixMs = ChatRoomEntity.ToUnixMilliseconds(at);
+            }
         }
 
         if (last.IsEncrypted)
@@ -253,6 +257,11 @@ public static class ChatRoomMapper
         if (activity > entity.LastActivity)
         {
             entity.LastActivity = activity;
+            entity.LastActivityUnixMs = ChatRoomEntity.ToUnixMilliseconds(activity);
+        }
+        else if (entity.LastActivityUnixMs == 0 && entity.LastActivity != default)
+        {
+            entity.LastActivityUnixMs = ChatRoomEntity.ToUnixMilliseconds(entity.LastActivity);
         }
 
         if (summary is not null && ShouldApplySummary(entity, summary.LastMessage))

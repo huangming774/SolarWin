@@ -20,27 +20,44 @@ public sealed class ChatAnalyticsRepository : IChatAnalyticsRepository
         _connections = connections;
     }
 
+    private static readonly ConcurrentDictionary<string, bool> RoomUnixColumnCache = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static string BuildGetConversationsSql(bool useRoomUnixColumn)
+        => useRoomUnixColumn
+            ? """
+              SELECT RoomId,
+                     Type,
+                     COALESCE(
+                         NULLIF(Name, ''),
+                         NULLIF(json_extract(PayloadJson, '$.account.nick'), ''),
+                         NULLIF(json_extract(PayloadJson, '$.account.name'), ''),
+                         CASE WHEN Type = 1 THEN '未命名群聊' ELSE '私聊' END)
+              FROM chat_rooms
+              WHERE DeletedAt IS NULL
+              ORDER BY Pinned DESC, LastActivityUnixMs DESC, RoomId;
+              """
+            : """
+              SELECT RoomId,
+                     Type,
+                     COALESCE(
+                         NULLIF(Name, ''),
+                         NULLIF(json_extract(PayloadJson, '$.account.nick'), ''),
+                         NULLIF(json_extract(PayloadJson, '$.account.name'), ''),
+                         CASE WHEN Type = 1 THEN '未命名群聊' ELSE '私聊' END)
+              FROM chat_rooms
+              WHERE DeletedAt IS NULL
+              ORDER BY Pinned DESC, julianday(LastActivity) DESC, RoomId;
+              """;
+
     public async Task<IReadOnlyList<ConversationOption>> GetConversationsAsync(
         CancellationToken cancellationToken)
     {
-        const string sql = """
-            SELECT RoomId,
-                   Type,
-                   COALESCE(
-                       NULLIF(Name, ''),
-                       NULLIF(json_extract(PayloadJson, '$.account.nick'), ''),
-                       NULLIF(json_extract(PayloadJson, '$.account.name'), ''),
-                       CASE WHEN Type = 1 THEN '未命名群聊' ELSE '私聊' END)
-            FROM chat_rooms
-            WHERE DeletedAt IS NULL
-            ORDER BY Pinned DESC, julianday(LastActivity) DESC, RoomId;
-            """;
-
         return await ExecuteAsync(async connection =>
         {
+            var hasRoomUnix = await HasRoomLastActivityUnixMsAsync(connection, cancellationToken).ConfigureAwait(false);
             var result = new List<ConversationOption>();
             await using var command = connection.CreateCommand();
-            command.CommandText = sql;
+            command.CommandText = BuildGetConversationsSql(hasRoomUnix);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -677,6 +694,39 @@ public sealed class ChatAnalyticsRepository : IChatAnalyticsRepository
         }
 
         return result;
+    }
+
+    private static async Task<bool> HasRoomLastActivityUnixMsAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var key = connection.DataSource;
+        if (!string.IsNullOrEmpty(key) && RoomUnixColumnCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var hasColumn = false;
+        await using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = "PRAGMA table_info(chat_rooms);";
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (string.Equals(reader.GetString(1), "LastActivityUnixMs", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasColumn = true;
+                    break;
+                }
+            }
+        }
+
+        if (hasColumn && !string.IsNullOrEmpty(key))
+        {
+            RoomUnixColumnCache[key] = true;
+        }
+
+        return hasColumn;
     }
 
     private static string FormatSqliteTimestamp(DateTimeOffset value)

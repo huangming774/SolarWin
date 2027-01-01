@@ -497,7 +497,7 @@ public partial class AiViewModel : ObservableObject
         try
         {
             var rooms = await _rooms
-                .GetRoomsOrderedAsync(expectedAccountId: expectedAccount)
+                .GetRoomSummariesOrderedAsync(expectedAccountId: expectedAccount)
                 .ConfigureAwait(true);
 
             if (accountGen != Volatile.Read(ref _accountGeneration)

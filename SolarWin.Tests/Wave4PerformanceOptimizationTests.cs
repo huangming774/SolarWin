@@ -500,6 +500,7 @@ public sealed class Wave4PerformanceOptimizationTests
                 await db.Database.MigrateAsync();
                 var applied = (await db.Database.GetAppliedMigrationsAsync()).ToList();
                 Assert.Contains("20270101000100_SplitChatMessagePayloadsAndUnixTimeIndexes", applied);
+                Assert.Contains("20270101000200_AddChatRoomsLastActivityUnixMsIndex", applied);
 
                 var roomId = Guid.NewGuid();
                 var msgId = Guid.NewGuid();
@@ -527,6 +528,20 @@ public sealed class Wave4PerformanceOptimizationTests
                 await using var sidecarCmd = conn.CreateCommand();
                 sidecarCmd.CommandText = "SELECT COUNT(*) FROM chat_message_payloads;";
                 Assert.Equal(1L, Convert.ToInt64(await sidecarCmd.ExecuteScalarAsync()));
+
+                await using var idxCmd = conn.CreateCommand();
+                idxCmd.CommandText = "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'chat_rooms';";
+                var roomIndexes = new List<string>();
+                await using (var reader = await idxCmd.ExecuteReaderAsync())
+                {
+                    while (await reader.ReadAsync())
+                    {
+                        roomIndexes.Add(reader.GetString(0));
+                    }
+                }
+
+                Assert.Contains("IX_chat_rooms_list_unix", roomIndexes);
+                Assert.DoesNotContain("IX_chat_rooms_list", roomIndexes);
             }
         }
         finally
@@ -600,5 +615,300 @@ public sealed class Wave4PerformanceOptimizationTests
         Assert.Equal(serverMessageId, merged.MessageId);
         Assert.Equal(clientId, merged.ClientMessageId);
         Assert.Equal(77, merged.RoomSequence);
+    }
+
+    [Fact]
+    public async Task RoomListIndex_UsesPartialUnixIndexWithoutTempBTree_MatchesLegacyOrder_AndSkipsPayloadOnNarrowQueries()
+    {
+        await using var fixture = new SolarWinEfSqliteRegressionFixture();
+        var accountId = Guid.NewGuid();
+        await fixture.PrepareAsync(accountId);
+
+        // Distinct UTC offsets where raw ISO-8601 text order disagrees with actual UTC instant order:
+        // tLaterUtc   = 2026-12-20 12:00:00Z  -> formatted at -05:00 => "2026-12-20 07:00:00-05:00" (lexicographically smaller!)
+        // tEarlierUtc = 2026-12-20 11:00:00Z  -> formatted at +08:00 => "2026-12-20 19:00:00+08:00" (lexicographically larger!)
+        var tEarlierPlus8 = new DateTimeOffset(2026, 12, 20, 19, 0, 0, TimeSpan.FromHours(8));  // 11:00Z
+        var tLaterMinus5 = new DateTimeOffset(2026, 12, 20, 7, 0, 0, TimeSpan.FromHours(-5));   // 12:00Z
+        var tSameInstantA = new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero);          // 10:00Z
+        var tSameInstantB = new DateTimeOffset(2026, 12, 20, 18, 0, 0, TimeSpan.FromHours(8));  // 10:00Z
+        var tPinnedOld = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.FromHours(8));
+        var tPumpUpdate = new DateTimeOffset(2026, 12, 21, 1, 30, 0, TimeSpan.FromHours(-5));   // 06:30Z next day
+
+        var roomPinned = Guid.Parse("55555555-5555-5555-5555-555555555555");
+        var roomLaterMinus5 = Guid.Parse("44444444-4444-4444-4444-444444444444");
+        var roomEarlierPlus8 = Guid.Parse("33333333-3333-3333-3333-333333333333");
+        var roomTieLow = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var roomTieHigh = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var roomPumpUpdated = Guid.Parse("66666666-6666-6666-6666-666666666666");
+        var roomDeleted = Guid.Parse("77777777-7777-7777-7777-777777777777");
+
+        var largePayloadBio = new string('M', 4_096);
+
+        static SnChatRoom MakeDto(Guid id, string name, ChatRoomType type, DateTimeOffset updatedAt, string bio, DateTimeOffset? deletedAt = null)
+            => new()
+            {
+                Id = id,
+                Name = name,
+                Type = type,
+                UpdatedAt = updatedAt,
+                DeletedAt = deletedAt,
+                Members =
+                [
+                    new ChatMemberTransmissionObject
+                    {
+                        Id = Guid.NewGuid(),
+                        ChatRoomId = id,
+                        Account = new SnAccount { Id = Guid.NewGuid(), Name = bio },
+                    },
+                ],
+            };
+
+        // 1) Seed via ChatRoomMapper.ToEntity (path 1) and ApplyLastMessage (path 2)
+        await using (var db = fixture.CreateDbContext(accountId))
+        {
+            var ePinned = ChatRoomMapper.ToEntity(MakeDto(roomPinned, "置顶群", ChatRoomType.Group, tPinnedOld, largePayloadBio), null, ChatMessageSource.Api);
+            ePinned.Pinned = true;
+
+            var eLater = ChatRoomMapper.ToEntity(MakeDto(roomLaterMinus5, "美东更晚", ChatRoomType.Direct, tLaterMinus5, largePayloadBio), null, ChatMessageSource.Api);
+            var eEarlier = ChatRoomMapper.ToEntity(MakeDto(roomEarlierPlus8, "东八更早", ChatRoomType.Group, tEarlierPlus8, largePayloadBio), null, ChatMessageSource.Api);
+            var eTieLow = ChatRoomMapper.ToEntity(MakeDto(roomTieLow, "同刻小ID", ChatRoomType.Direct, tSameInstantA, largePayloadBio), null, ChatMessageSource.Api);
+            var eTieHigh = ChatRoomMapper.ToEntity(MakeDto(roomTieHigh, "同刻大ID", ChatRoomType.Direct, tSameInstantB, largePayloadBio), null, ChatMessageSource.Api);
+
+            var ePump = ChatRoomMapper.ToEntity(MakeDto(roomPumpUpdated, "写泵更新", ChatRoomType.Group, tPinnedOld, largePayloadBio), null, ChatMessageSource.Api);
+            ChatRoomMapper.ApplyLastMessage(ePump, new SnChatMessage
+            {
+                Id = Guid.NewGuid(),
+                ChatRoomId = roomPumpUpdated,
+                RoomSequence = 10,
+                Type = "text",
+                Content = "apply last message",
+                CreatedAt = tEarlierPlus8.AddMinutes(-10),
+            });
+            Assert.Equal(tEarlierPlus8.AddMinutes(-10).ToUnixTimeMilliseconds(), ePump.LastActivityUnixMs);
+
+            var eDeleted = ChatRoomMapper.ToEntity(MakeDto(roomDeleted, "已删除", ChatRoomType.Direct, tPumpUpdate.AddHours(1), largePayloadBio, deletedAt: DateTimeOffset.UtcNow), null, ChatMessageSource.Api);
+
+            db.Rooms.AddRange(ePinned, eLater, eEarlier, eTieLow, eTieHigh, ePump, eDeleted);
+            await db.SaveChangesAsync();
+        }
+
+        // 2) Update LastActivity via ChatWritePump.UpdateRoomPreviewCore (path 3)
+        await using (var pump = new ChatWritePump(fixture))
+        {
+            var writer = pump.OpenWriter();
+            await writer.EnqueueAsync(new UpdateRoomPreviewOp(
+                roomPumpUpdated,
+                LastMessage: null,
+                UnreadCount: 2,
+                LastActivity: tPumpUpdate)
+            {
+                MessageSequence = 11,
+            });
+            await pump.CompleteAndDrainAsync();
+        }
+
+        // 3) Verify EXPLAIN QUERY PLAN on all 4 production queries + narrow SQL skips PayloadJson
+        string fullSql;
+        string summarySql;
+        string boundarySql;
+        await using (var db = fixture.CreateDbContext(accountId))
+        {
+            fullSql = RoomLocalStore.BuildOrderedActiveRoomsQuery(db).ToQueryString();
+            summarySql = RoomLocalStore.BuildRoomSummariesQuery(db).ToQueryString();
+            boundarySql = RoomLocalStore.BuildRoomReadBoundariesQuery(db).ToQueryString();
+        }
+
+        Assert.DoesNotContain("PayloadJson", summarySql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("PreviewCiphertext", summarySql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("PayloadJson", boundarySql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("PreviewCiphertext", boundarySql, StringComparison.OrdinalIgnoreCase);
+
+        var analyticsSql = ChatAnalyticsRepository.BuildGetConversationsSql(useRoomUnixColumn: true);
+
+        var connFactory = new SqliteConnectionFactory(fixture);
+        await using (var conn = await connFactory.OpenReadOnlyConnectionAsync())
+        {
+            foreach (var (name, sql) in new[]
+            {
+                ("GetRoomsOrdered", fullSql),
+                ("GetRoomSummariesOrdered", summarySql),
+                ("GetRoomReadBoundaries", boundarySql),
+                ("Analytics.GetConversations", analyticsSql),
+            })
+            {
+                var planLines = await ExplainQueryPlanAsync(conn, sql);
+                var planText = string.Join(" | ", planLines);
+                Assert.True(
+                    planText.Contains("IX_chat_rooms_list_unix", StringComparison.OrdinalIgnoreCase),
+                    $"[{name}] expected IX_chat_rooms_list_unix, got: {planText}");
+                Assert.False(
+                    planText.Contains("USE TEMP B-TREE FOR ORDER BY", StringComparison.OrdinalIgnoreCase),
+                    $"[{name}] unexpected temp B-tree sort: {planText}");
+            }
+
+            // 4) Compare ordering against legacy julianday(LastActivity) query on the exact same DB
+            var legacyOrder = new List<Guid>();
+            await using var legacyCmd = conn.CreateCommand();
+            legacyCmd.CommandText = """
+                SELECT RoomId
+                FROM chat_rooms
+                WHERE DeletedAt IS NULL
+                ORDER BY Pinned DESC, julianday(LastActivity) DESC, RoomId;
+                """;
+            await using (var reader = await legacyCmd.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                {
+                    legacyOrder.Add(Guid.Parse(reader.GetString(0)));
+                }
+            }
+
+            var expectedOrder = new[]
+            {
+                roomPinned,
+                roomPumpUpdated,
+                roomLaterMinus5,
+                roomEarlierPlus8,
+                roomTieLow,
+                roomTieHigh,
+            };
+            Assert.Equal(expectedOrder, legacyOrder);
+
+            var store = new RoomLocalStore(fixture);
+            var fullRows = await store.GetRoomsOrderedAsync(expectedAccountId: accountId);
+            var summaryRows = await store.GetRoomSummariesOrderedAsync(expectedAccountId: accountId);
+            var boundaryRows = await store.GetRoomReadBoundariesAsync(expectedAccountId: accountId);
+            var analyticsRows = await new ChatAnalyticsRepository(connFactory).GetConversationsAsync(CancellationToken.None);
+
+            Assert.Equal(expectedOrder, fullRows.Select(r => r.RoomId).ToArray());
+            Assert.Equal(expectedOrder, summaryRows.Select(r => r.RoomId).ToArray());
+            Assert.Equal(expectedOrder, boundaryRows.Select(r => r.RoomId).ToArray());
+            Assert.Equal(expectedOrder, analyticsRows.Select(r => Guid.Parse(r.Id!)).ToArray());
+
+            // Verify projected column values on narrow projections
+            var pumpSummary = summaryRows.Single(r => r.RoomId == roomPumpUpdated);
+            Assert.Equal("写泵更新", pumpSummary.Name);
+            Assert.Equal((int)ChatRoomType.Group, pumpSummary.Type);
+            Assert.Equal(tPumpUpdate, pumpSummary.LastActivity);
+
+            var pumpBoundary = boundaryRows.Single(r => r.RoomId == roomPumpUpdated);
+            Assert.Equal(tPumpUpdate, pumpBoundary.LastActivity);
+            Assert.Equal(10L, pumpBoundary.LastMessageSequence);
+        }
+    }
+
+    [Fact]
+    public async Task AddChatRoomsLastActivityUnixMsIndex_BackfillsMixedOffsetLegacyRowsAndDropsOldIndex()
+    {
+        SQLitePCL.Batteries_V2.Init();
+        var path = Path.Combine(Path.GetTempPath(), "solarwin-room-mig-" + Guid.NewGuid().ToString("N") + ".db");
+        try
+        {
+            var rPlus8 = Guid.NewGuid();
+            var rMinus5 = Guid.NewGuid();
+            var rSubMs = Guid.NewGuid();
+            var rDefault = Guid.NewGuid();
+            var tPlus8 = new DateTimeOffset(2026, 12, 20, 19, 0, 0, TimeSpan.FromHours(8)); // 11:00Z
+            var tMinus5 = new DateTimeOffset(2026, 12, 20, 7, 0, 0, TimeSpan.FromHours(-5)); // 12:00Z
+            var tSubMs = new DateTimeOffset(2026, 12, 20, 20, 15, 30, 123, TimeSpan.FromHours(8)).AddTicks(4567); // 7-digit fractional ticks
+
+            await using (var conn = new SqliteConnection($"Data Source={path}"))
+            {
+                await conn.OpenAsync();
+                await using var setup = conn.CreateCommand();
+                setup.CommandText = """
+                    CREATE TABLE chat_rooms (
+                        RoomId TEXT NOT NULL CONSTRAINT PK_chat_rooms PRIMARY KEY,
+                        Type INTEGER NOT NULL, Pinned INTEGER NOT NULL, LastActivity TEXT NOT NULL,
+                        UnreadCount INTEGER NOT NULL, LastReadSequence INTEGER NOT NULL, Name TEXT NULL,
+                        PayloadJson TEXT NULL, DeletedAt TEXT NULL, SyncedAt TEXT NOT NULL, Source INTEGER NOT NULL);
+                    CREATE INDEX IX_chat_rooms_list ON chat_rooms (Pinned DESC, LastActivity DESC);
+                    """;
+                await setup.ExecuteNonQueryAsync();
+
+                async Task InsertAsync(Guid id, string lastActivityText)
+                {
+                    await using var ins = conn.CreateCommand();
+                    ins.CommandText = """
+                        INSERT INTO chat_rooms (RoomId, Type, Pinned, LastActivity, UnreadCount, LastReadSequence, Name, SyncedAt, Source)
+                        VALUES (@id, 1, 0, @act, 0, 0, 'legacy', @act, 0);
+                        """;
+                    ins.Parameters.AddWithValue("@id", id.ToString("D").ToUpperInvariant());
+                    ins.Parameters.AddWithValue("@act", lastActivityText);
+                    await ins.ExecuteNonQueryAsync();
+                }
+
+                await InsertAsync(rPlus8, tPlus8.ToString("yyyy-MM-dd HH:mm:sszzz", CultureInfo.InvariantCulture));
+                await InsertAsync(rMinus5, tMinus5.ToString("yyyy-MM-dd HH:mm:sszzz", CultureInfo.InvariantCulture));
+                await InsertAsync(rSubMs, tSubMs.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFFzzz", CultureInfo.InvariantCulture));
+                await InsertAsync(rDefault, "0001-01-01 00:00:00+00:00");
+
+                var options = new DbContextOptionsBuilder<SolarWinDbContext>()
+                    .UseSqlite($"Data Source={path}")
+                    .Options;
+                await using var db = new SolarWinDbContext(options);
+                var migration = new AddChatRoomsLastActivityUnixMsIndex();
+                var generator = db.GetService<IMigrationsSqlGenerator>();
+                foreach (var cmd in generator.Generate(migration.UpOperations, db.Model))
+                {
+                    await using var sqlCmd = conn.CreateCommand();
+                    sqlCmd.CommandText = cmd.CommandText;
+                    await sqlCmd.ExecuteNonQueryAsync();
+                }
+            }
+
+            await using (var verify = new SqliteConnection($"Data Source={path};Mode=ReadOnly"))
+            {
+                await verify.OpenAsync();
+                await using var q = verify.CreateCommand();
+                q.CommandText = """
+                    SELECT RoomId, LastActivityUnixMs
+                    FROM chat_rooms
+                    WHERE DeletedAt IS NULL
+                    ORDER BY Pinned DESC, LastActivityUnixMs DESC, RoomId;
+                    """;
+                var actual = new List<(Guid Id, long UnixMs)>();
+                await using (var r = await q.ExecuteReaderAsync())
+                {
+                    while (await r.ReadAsync())
+                    {
+                        actual.Add((Guid.Parse(r.GetString(0)), r.GetInt64(1)));
+                    }
+                }
+
+                Assert.Equal(
+                    new[]
+                    {
+                        (rSubMs, tSubMs.ToUnixTimeMilliseconds()),
+                        (rMinus5, tMinus5.ToUnixTimeMilliseconds()),
+                        (rPlus8, tPlus8.ToUnixTimeMilliseconds()),
+                        (rDefault, 0L),
+                    },
+                    actual);
+
+                var plan = string.Join(" | ", await ExplainQueryPlanAsync(verify, q.CommandText));
+                Assert.Contains("IX_chat_rooms_list_unix", plan, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("USE TEMP B-TREE FOR ORDER BY", plan, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { File.Delete(path); } catch { }
+        }
+    }
+
+    private static async Task<List<string>> ExplainQueryPlanAsync(SqliteConnection conn, string sql)
+    {
+        var lines = new List<string>();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "EXPLAIN QUERY PLAN " + sql;
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            lines.Add(reader.GetString(3));
+        }
+
+        return lines;
     }
 }

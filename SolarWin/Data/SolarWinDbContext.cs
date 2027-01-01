@@ -122,6 +122,7 @@ public sealed class SolarWinDbContext : DbContext
         e.Property(x => x.Type).IsRequired();
         e.Property(x => x.Pinned).IsRequired();
         e.Property(x => x.LastActivity).IsRequired();
+        e.Property(x => x.LastActivityUnixMs).IsRequired();
         e.Property(x => x.UnreadCount).IsRequired();
         e.Property(x => x.LastReadSequence).IsRequired();
         e.Property(x => x.Name).HasMaxLength(256);
@@ -134,9 +135,10 @@ public sealed class SolarWinDbContext : DbContext
         e.Property(x => x.SyncedAt).IsRequired();
         e.Property(x => x.Source).IsRequired().HasConversion<int>();
 
-        // Phase 6: sole list index — ORDER BY Pinned DESC, LastActivity DESC
-        e.HasIndex(x => new { x.Pinned, x.LastActivity })
-            .HasDatabaseName("IX_chat_rooms_list")
-            .IsDescending(true, true);
+        // Indexed active room list order — avoids julianday() expression & temp B-tree sort.
+        e.HasIndex(x => new { x.Pinned, x.LastActivityUnixMs, x.RoomId })
+            .HasDatabaseName("IX_chat_rooms_list_unix")
+            .IsDescending(true, true, false)
+            .HasFilter("DeletedAt IS NULL");
     }
 }
