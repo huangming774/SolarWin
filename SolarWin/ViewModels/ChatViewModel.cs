@@ -1316,7 +1316,7 @@ public partial class ChatViewModel : ObservableObject
             }
             else
             {
-                await _cache.SetRoomsAsync([room]);
+                await _cache.SetRoomsAsync((SnChatRoom[])[room]);
             }
 
             RefreshStatusText();
@@ -1558,7 +1558,7 @@ public partial class ChatViewModel : ObservableObject
             }
             else
             {
-                await _cache.SetRoomsAsync([room]);
+                await _cache.SetRoomsAsync((SnChatRoom[])[room]);
             }
         }
 

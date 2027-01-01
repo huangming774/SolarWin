@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.0.10] - 2027-01-01
+
+- **运行时与桌面框架升级**：
+  - 全面迁移至 **`.NET 11`（`net11.0-windows10.0.26100.0` / C# 15）**，并同步更新 GitHub Actions CI 工作流（`dotnet-version: 11.0.x`）。
+  - 升级 **`Microsoft.WindowsAppSDK`** 由 `1.8.260317003` 至 **`2.7.2`**（同时升级 `Microsoft.Windows.SDK.BuildTools` 至 `10.0.28000.3231`、`Microsoft.Windows.SDK.BuildTools.WinApp` 至 `0.9.0`）。
+- **全量 NuGet 依赖升级与大版本适配**：
+  - 升级 EF Core / `Microsoft.Data.Sqlite.Core` / `Microsoft.Extensions.*` / `System.Security.Cryptography.ProtectedData` 至 **`11.0.1`**，`SQLitePCLRaw.bundle_e_sqlite3` 至 **`3.0.5`**。
+  - 升级 `H.NotifyIcon.WinUI`（`2.4.1`）、`LiveChartsCore.SkiaSharpView.WinUI`（`2.2.0`）、`Livekit.Rtc.Dotnet`（`1.0.0`）、`ModelContextProtocol.AspNetCore`（`2.5.0`）、`NAudio`（`3.4.0`）、`QRCoder`（`1.10.0`）、`Microsoft.NET.Test.Sdk`（`18.13.0`）、`xunit.runner.visualstudio`（`4.0.2`）、`coverlet.collector`（`10.1.1`）。
+  - 适配 **`NAudio 3.4.0`**（`WaveOut`、`WaveIn`、`BufferMilliseconds`、`BufferedWaveProvider` 构造器传参、`Span<byte>` 读取），并核查 `ModelContextProtocol.AspNetCore 2.5.0` 的 `server/discover` 自动回退兼容机制。
+- **全仓编译警告清零**：替换 4 处 EF Core 11 过时的 `FromSqlInterpolated` 为 `FromSql`，缓存 `SettingsViewModel.RepositoryUri` 消除 `WFO2000`，并为 32 处集合表达式补充显式数组类型消除 `CsWinRT1032`。
+- 版本统一升至 `2.0.10`（程序集与 MSIX Identity 为 `2.0.10.0`）。
+
 ## [2.0.9] - 2027-01-01
 
 - **架构级性能优化（5x–50x）**：

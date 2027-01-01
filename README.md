@@ -4,12 +4,12 @@
 
 **Solar Network 原生 Windows 桌面客户端**
 
-基于 **WinUI 3 · .NET 10 · DirectComposition · Win2D · Rust OpenMLS** 构建的高性能现代化桌面端
+基于 **WinUI 3 · .NET 11 · DirectComposition · Win2D · Rust OpenMLS** 构建的高性能现代化桌面端
 
-![Version](https://img.shields.io/badge/Version-2.0.9-0078D4?style=flat-square)
+![Version](https://img.shields.io/badge/Version-2.0.10-0078D4?style=flat-square)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%201809%2B%20%7C%2011-0078D4?style=flat-square)
-![DotNet](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square)
-![WinUI](https://img.shields.io/badge/WinUI%203-Windows%20App%20SDK%201.8-0067C0?style=flat-square)
+![DotNet](https://img.shields.io/badge/.NET-11.0-512BD4?style=flat-square)
+![WinUI](https://img.shields.io/badge/WinUI%203-Windows%20App%20SDK%202.7-0067C0?style=flat-square)
 ![Arch](https://img.shields.io/badge/Arch-x64%20%7C%20ARM64%20%7C%20x86-2EA44F?style=flat-square)
 
 </div>
@@ -20,11 +20,11 @@
 
 **SolarWin** 是对接 [Solar Network](https://api.solian.app) 官方 API 网关的原生 Windows 客户端，涵盖**社交动态、实时聊天（含 RFC 9420 MLS 端到端加密与 LiveKit 音视频通话）、聊天数据中心、网盘、AI / 寻思、天气、通知、钱包、恒星计划与瑞幸咖啡 MCP 点餐**等完整能力。
 
-项目针对 **240Hz 高刷新率桌面体验** 深度优化了渲染与计算链路：图片与视频帧全链路走 **Win2D + DirectComposition GPU 合成**，高密度 CPU 计算（词云布局、10 万级消息分词、实时音频侧音衰减）全面接入 **.NET 10 SIMD 硬件向量化**。
+项目针对 **240Hz 高刷新率桌面体验** 深度优化了渲染与计算链路：图片与视频帧全链路走 **Win2D + DirectComposition GPU 合成**，高密度 CPU 计算（词云布局、10 万级消息分词、实时音频侧音衰减）全面接入 **.NET 11 SIMD 硬件向量化**。
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **2.0.9**（见 [CHANGELOG.md](CHANGELOG.md)） |
+| 当前版本 | **2.0.10**（见 [CHANGELOG.md](CHANGELOG.md)） |
 | 产品显示名 | Solar Network |
 | 解决方案 | `SolarWin.slnx` |
 | 目标系统 | Windows 10 1809+（`10.0.17763`） / Windows 11 |
@@ -110,18 +110,18 @@ flowchart TB
 
 | 分类 | 技术 / 依赖 | 版本 / 说明 |
 |---|---|---|
-| 运行时与语言 | .NET 10 / C# 14 | `net10.0-windows10.0.26100.0` |
-| 桌面 UI 框架 | WinUI 3 / Windows App SDK | `1.8.260317003`（自包含部署） |
+| 运行时与语言 | .NET 11 / C# 15 | `net11.0-windows10.0.26100.0` |
+| 桌面 UI 框架 | WinUI 3 / Windows App SDK | `2.7.2`（自包含部署） |
 | GPU 图形与合成 | Win2D (`Microsoft.Graphics.Win2D`) + DirectComposition | `1.4.0`，`SpriteVisual` / `CompositionDrawingSurface` / `CanvasControl` |
-| 图表与渲染 | LiveCharts 2 (`LiveChartsCore.SkiaSharpView.WinUI`) / SkiaSharp | `2.0.5` |
+| 图表与渲染 | LiveCharts 2 (`LiveChartsCore.SkiaSharpView.WinUI`) / SkiaSharp | `2.2.0` |
 | MVVM 与工具 | CommunityToolkit.Mvvm / CommunityToolkit.WinUI | `8.4.2` / `7.1.2` |
-| 依赖注入与网络 | `Microsoft.Extensions.DependencyInjection` / `Http` | `10.0.10` |
-| 本地数据库 | EF Core SQLite (`10.0.10`) + `SQLitePCLRaw.bundle_e_sqlite3` (`3.0.4`) | WAL + FTS5 + SQLCipher |
+| 依赖注入与网络 | `Microsoft.Extensions.DependencyInjection` / `Http` | `11.0.1` |
+| 本地数据库 | EF Core SQLite (`11.0.1`) + `SQLitePCLRaw.bundle_e_sqlite3` (`3.0.5`) | WAL + FTS5 + SQLCipher |
 | 端到端加密 | Rust OpenMLS `v0.8.1` (`SolarWin.Mls.Native`) + Windows DPAPI | RFC 9420，x64 原生编译 |
-| 实时音视频 | LiveKit (`Livekit.Rtc.Dotnet` `0.1.3`) + NAudio (`2.2.1`) | 语音/视频通话、屏幕共享（`Windows.Graphics.Capture`） |
-| MCP 集成 | `ModelContextProtocol.AspNetCore` | `1.4.1`（瑞幸咖啡点餐） |
+| 实时音视频 | LiveKit (`Livekit.Rtc.Dotnet` `1.0.0`) + NAudio (`3.4.0`) | 语音/视频通话、屏幕共享（`Windows.Graphics.Capture`） |
+| MCP 集成 | `ModelContextProtocol.AspNetCore` | `2.5.0`（瑞幸咖啡点餐） |
 | 原生辅助 | C++ `SolarWin.Native` | Media Foundation 视频缩略图 |
-| 系统集成 | `H.NotifyIcon.WinUI` (`2.3.0`) / `Microsoft.Toolkit.Uwp.Notifications` / `QRCoder` | 系统托盘、Toast 通知、二维码、深度链接 `solian://` |
+| 系统集成 | `H.NotifyIcon.WinUI` (`2.4.1`) / `Microsoft.Toolkit.Uwp.Notifications` / `QRCoder` (`1.10.0`) | 系统托盘、Toast 通知、二维码、深度链接 `solian://` |
 
 ---
 

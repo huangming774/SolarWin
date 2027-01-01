@@ -1289,7 +1289,7 @@ public partial class OrderViewModel : ObservableObject
                 PictureUrl = item.PictureUrl,
                 Price = item.Price,
             };
-            AppendProducts([vm], dedup);
+            AppendProducts((OrderProduct[])[vm], dedup);
         }
 
         if (Products.Count == 0) return false;

@@ -38,7 +38,7 @@ public sealed class ThoughtAgent
 
             if (!string.IsNullOrWhiteSpace(Model))
             {
-                return
+                return (ThoughtAgentModel[])
                 [
                     new ThoughtAgentModel
                     {

@@ -58,7 +58,7 @@ public sealed partial class ChatDetailPage
         await PickAndUploadMultipleFilesAsync(
             PickerLocationId.PicturesLibrary,
             PickerViewMode.Thumbnail,
-            [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".avif"]);
+            (string[])[".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".avif"]);
     }
 
     private async void PickVideo_OnClick(object sender, RoutedEventArgs e)
@@ -66,7 +66,7 @@ public sealed partial class ChatDetailPage
         await PickAndUploadMultipleFilesAsync(
             PickerLocationId.VideosLibrary,
             PickerViewMode.Thumbnail,
-            [".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"]);
+            (string[])[".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"]);
     }
 
     private async void PickAudio_OnClick(object sender, RoutedEventArgs e)
@@ -74,7 +74,7 @@ public sealed partial class ChatDetailPage
         await PickAndUploadMultipleFilesAsync(
             PickerLocationId.MusicLibrary,
             PickerViewMode.List,
-            [".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".aac"]);
+            (string[])[".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".aac"]);
     }
 
     private async void PickGeneralFile_OnClick(object sender, RoutedEventArgs e)
@@ -82,7 +82,7 @@ public sealed partial class ChatDetailPage
         await PickAndUploadMultipleFilesAsync(
             PickerLocationId.DocumentsLibrary,
             PickerViewMode.List,
-            ["*"]);
+            (string[])["*"]);
     }
 
     private async Task PickAndUploadMultipleFilesAsync(

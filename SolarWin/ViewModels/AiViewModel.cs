@@ -58,7 +58,7 @@ public partial class AiViewModel : ObservableObject
     /// <summary>Local conversations offered by the quick-action picker.</summary>
     public ObservableCollection<AiRoomOption> Rooms { get; } = [];
 
-    public IReadOnlyList<string> EffortLabels { get; } =
+    public IReadOnlyList<string> EffortLabels { get; } = (string[])
     [
         "关闭（不传参数）",
         "低 (low)",
@@ -66,7 +66,7 @@ public partial class AiViewModel : ObservableObject
         "高 (high)",
     ];
 
-    public IReadOnlyList<int> MessageCountOptions { get; } = [20, 50, 100];
+    public IReadOnlyList<int> MessageCountOptions { get; } = (int[])[20, 50, 100];
 
     private static readonly string?[] EffortValues = [null, "low", "medium", "high"];
 

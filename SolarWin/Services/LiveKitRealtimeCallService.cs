@@ -55,8 +55,8 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     private VideoSource? _screenSource;
     private LocalVideoTrack? _screenTrack;
     private ScreenCapturePublisher? _screenPublisher;
-    private WaveInEvent? _mic;
-    private WaveOutEvent? _sidetoneOut;
+    private WaveIn? _mic;
+    private WaveOut? _sidetoneOut;
     private BufferedWaveProvider? _sidetoneBuffer;
     private MediaCapture? _mediaCapture;
     private MediaFrameReader? _frameReader;
@@ -840,7 +840,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         }
 
         var format = new WaveFormat(SampleRate, 16, Channels);
-        var waveIn = new WaveInEvent
+        var waveIn = new WaveIn
         {
             WaveFormat = format,
             BufferMilliseconds = 20,
@@ -965,14 +965,13 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             return;
         }
 
-        _sidetoneBuffer = new BufferedWaveProvider(new WaveFormat(SampleRate, 16, Channels))
+        _sidetoneBuffer = new BufferedWaveProvider(new WaveFormat(SampleRate, 16, Channels), TimeSpan.FromMilliseconds(300))
         {
             DiscardOnBufferOverflow = true,
-            BufferDuration = TimeSpan.FromMilliseconds(300),
         };
-        _sidetoneOut = new WaveOutEvent
+        _sidetoneOut = new WaveOut
         {
-            DesiredLatency = 80,
+            BufferMilliseconds = 80,
             DeviceNumber = _speakerDeviceIndex >= 0 ? _speakerDeviceIndex : 0,
         };
         _sidetoneOut.Init(_sidetoneBuffer);
@@ -2431,7 +2430,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         private readonly int _sampleRate;
         private readonly int _channels;
         private readonly BufferedWaveProvider _buffer;
-        private WaveOutEvent _waveOut;
+        private WaveOut _waveOut;
         private CancellationTokenSource? _cts;
         private byte[] _pcmBuffer = [];
         private int _deviceNumber;
@@ -2446,10 +2445,9 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             _sampleRate = sampleRate;
             _channels = channels;
             _deviceNumber = deviceNumber;
-            _buffer = new BufferedWaveProvider(new WaveFormat(sampleRate, 16, channels))
+            _buffer = new BufferedWaveProvider(new WaveFormat(sampleRate, 16, channels), TimeSpan.FromSeconds(2))
             {
                 DiscardOnBufferOverflow = true,
-                BufferDuration = TimeSpan.FromSeconds(2),
             };
             _waveOut = CreateWaveOut();
         }
@@ -2471,11 +2469,11 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             _waveOut.Play();
         }
 
-        private WaveOutEvent CreateWaveOut()
+        private WaveOut CreateWaveOut()
         {
-            var wo = new WaveOutEvent
+            var wo = new WaveOut
             {
-                DesiredLatency = 100,
+                BufferMilliseconds = 100,
                 DeviceNumber = _deviceNumber >= 0 ? _deviceNumber : 0,
             };
             wo.Init(_buffer);

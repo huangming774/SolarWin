@@ -15,7 +15,7 @@ internal static class PostStickerHydrator
         CancellationToken cancellationToken = default)
         => item is null
             ? Task.CompletedTask
-            : HydrateAsync(resolver, [item], cancellationToken);
+            : HydrateAsync(resolver, (PostItemViewModel[])[item], cancellationToken);
 
     public static async Task HydrateAsync(
         IStickerResolverService resolver,

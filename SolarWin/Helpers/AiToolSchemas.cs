@@ -96,7 +96,7 @@ public static class AiLocalChatToolCatalog
     public const string GetRecentMessages = "get_recent_messages";
     public const string SearchMessages = "search_messages";
 
-    public static IReadOnlyList<AiToolDefinition> All { get; } =
+    public static IReadOnlyList<AiToolDefinition> All { get; } = (AiToolDefinition[])
     [
         new(
             ListConversations,

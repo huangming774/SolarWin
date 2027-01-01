@@ -474,7 +474,7 @@ public partial class FilesViewModel : ObservableObject
         {
             IsBusy = true;
             ErrorMessage = null;
-            await _api.RecycleFilesAsync([item.Id]).ConfigureAwait(true);
+            await _api.RecycleFilesAsync((string[])[item.Id]).ConfigureAwait(true);
             StatusMessage = $"已移入回收站：{item.Name}";
             _toast.Success(StatusMessage);
             SelectedFile = null;
@@ -518,7 +518,7 @@ public partial class FilesViewModel : ObservableObject
         {
             IsBusy = true;
             ErrorMessage = null;
-            await _api.RestoreFilesAsync([item.Id]).ConfigureAwait(true);
+            await _api.RestoreFilesAsync((string[])[item.Id]).ConfigureAwait(true);
             StatusMessage = $"已恢复：{item.Name}";
             _toast.Success(StatusMessage);
             SelectedFile = null;
@@ -562,7 +562,7 @@ public partial class FilesViewModel : ObservableObject
         {
             IsBusy = true;
             ErrorMessage = null;
-            await _api.DeleteFilesPermanentlyAsync([item.Id]).ConfigureAwait(true);
+            await _api.DeleteFilesPermanentlyAsync((string[])[item.Id]).ConfigureAwait(true);
             StatusMessage = $"已永久删除：{item.Name}";
             _toast.Success(StatusMessage);
             SelectedFile = null;
@@ -619,7 +619,7 @@ public partial class FilesViewModel : ObservableObject
         {
             IsBusy = true;
             ErrorMessage = null;
-            await _api.MoveFilesAsync([item.Id], targetParentId).ConfigureAwait(true);
+            await _api.MoveFilesAsync((string[])[item.Id], targetParentId).ConfigureAwait(true);
             StatusMessage = string.IsNullOrWhiteSpace(targetParentId)
                 ? $"已移动到根目录：{item.Name}"
                 : $"已移动：{item.Name}";

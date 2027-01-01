@@ -196,7 +196,7 @@ public partial class SettingsViewModel : ObservableObject
     ];
 
     [ObservableProperty]
-    public partial string VersionText { get; set; } = "2.0.9";
+    public partial string VersionText { get; set; } = "2.0.10";
 
     [ObservableProperty]
     public partial string ThemeLabel { get; set; } = "跟随系统";
@@ -384,7 +384,9 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial string UpdateStatusText { get; set; } = "点击检查 GitHub 最新版本";
 
-    public Uri RepositoryUri => new(_updateService.RepositoryUrl);
+    private Uri? _repositoryUri;
+
+    public Uri RepositoryUri => _repositoryUri ??= new(_updateService.RepositoryUrl);
 
     public event EventHandler? LoggedOut;
 

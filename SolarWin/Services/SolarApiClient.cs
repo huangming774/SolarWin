@@ -1939,7 +1939,7 @@ public sealed class SolarApiClient : ISolarApiClient
                 CreateJsonContentFactory(request),
                 allowRefresh: true,
                 cancellationToken,
-                requestHeaders: [new KeyValuePair<string, string>("X-Noop", "true")])
+                requestHeaders: (KeyValuePair<string, string>[])[new KeyValuePair<string, string>("X-Noop", "true")])
             .ConfigureAwait(false);
         await EnsureSuccessAsync(response).ConfigureAwait(false);
         var result = await ReadResponseAsync<SnWalletFund>(response, cancellationToken).ConfigureAwait(false);

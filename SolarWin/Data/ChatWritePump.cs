@@ -626,7 +626,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                 continue;
             }
 
-            var opRows = Math.Max(1, EstimateRows([op]));
+            var opRows = Math.Max(1, EstimateRows((ChatWriteOp[])[op]));
             if (current.Count > 0 && (rows + opRows > RowBudget || current.Count >= BatchMaxOps))
             {
                 Flush();
@@ -1151,7 +1151,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         var cutoff = DateTimeOffset.UtcNow - MaxMessageAge;
         var cutoffText = cutoff.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
         var oldIds = await db.Messages
-            .FromSqlInterpolated($"""
+            .FromSql($"""
                 SELECT * FROM chat_messages
                 WHERE RoomId = {roomId.ToString("D").ToUpperInvariant()}
                   AND julianday(COALESCE(CreatedAt, SyncedAt)) < julianday({cutoffText})
@@ -1242,7 +1242,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             var remaining = EvictionDeleteBatch - oldIds.Count;
             var cutoffText = cutoff.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
             var legacyIds = await db.Messages
-                .FromSqlInterpolated($"""
+                .FromSql($"""
                     SELECT * FROM chat_messages
                     WHERE EffectiveTimeUnixMs = 0
                       AND julianday(COALESCE(CreatedAt, SyncedAt)) < julianday({cutoffText})

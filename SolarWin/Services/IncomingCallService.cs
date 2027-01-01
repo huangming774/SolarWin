@@ -29,7 +29,7 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
     private bool _hooked;
     private IncomingCallInfo? _current;
     private CancellationTokenSource? _ringCts;
-    private WaveOutEvent? _ringOut;
+    private WaveOut? _ringOut;
 
     public IncomingCallService(
         IChatWebSocketService ws,
@@ -549,16 +549,15 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
 
     private async Task RingLoopAsync(CancellationToken ct)
     {
-        WaveOutEvent? wo = null;
+        WaveOut? wo = null;
         try
         {
             var format = new WaveFormat(RingSampleRate, 16, 1);
-            var buffer = new BufferedWaveProvider(format)
+            var buffer = new BufferedWaveProvider(format, TimeSpan.FromSeconds(2))
             {
                 DiscardOnBufferOverflow = true,
-                BufferDuration = TimeSpan.FromSeconds(2),
             };
-            wo = new WaveOutEvent { DesiredLatency = 80 };
+            wo = new WaveOut { BufferMilliseconds = 80 };
             wo.Init(buffer);
 
             lock (_gate)
@@ -622,7 +621,7 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
         var offset = 0;
         while (offset < pcm.Length)
         {
-            var read = provider.Read(pcm, offset, pcm.Length - offset);
+            var read = provider.Read(pcm.AsSpan(offset, pcm.Length - offset));
             if (read <= 0)
             {
                 break;

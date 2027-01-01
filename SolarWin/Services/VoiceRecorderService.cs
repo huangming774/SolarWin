@@ -15,7 +15,7 @@ public sealed class VoiceRecorderService : IVoiceRecorderService, IDisposable
     private const int MaxPcmBytes = SampleRate * (BitsPerSample / 8) * Channels * MaxRecordingSeconds;
 
     private readonly object _gate = new();
-    private WaveInEvent? _waveIn;
+    private WaveIn? _waveIn;
     private MemoryStream? _pcm;
     private WaveFileWriter? _writer;
     private Stopwatch? _clock;
@@ -52,7 +52,7 @@ public sealed class VoiceRecorderService : IVoiceRecorderService, IDisposable
                 _pcmBytesWritten = 0;
                 var format = new WaveFormat(SampleRate, BitsPerSample, Channels);
                 _writer = new WaveFileWriter(new IgnoreDisposeStream(_pcm), format);
-                _waveIn = new WaveInEvent
+                _waveIn = new WaveIn
                 {
                     WaveFormat = format,
                     BufferMilliseconds = 50,

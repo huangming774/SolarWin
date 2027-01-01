@@ -112,7 +112,7 @@ public static class ImagePreviewHelper
         {
             await ShowGalleryAsync(
                 xamlRoot,
-                [new ImagePreviewGalleryItem(fullResUrl, fullResUrl)],
+                (ImagePreviewGalleryItem[])[new ImagePreviewGalleryItem(fullResUrl, fullResUrl)],
                 initialIndex: 0,
                 imageLoader,
                 title).ConfigureAwait(true);

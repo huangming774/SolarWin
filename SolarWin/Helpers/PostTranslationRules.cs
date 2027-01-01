@@ -117,7 +117,7 @@ public static class PostTranslationRules
             "2. 保留原有的段落换行、代码块、URL 链接、@用户名、#话题标签与技术专有名词；" +
             "3. 若包含 [转发自 ...] 标记，请保留该引用层级并翻译其内容。";
 
-        return
+        return (AiChatTurn[])
         [
             new AiChatTurn { Role = "system", Content = systemPrompt },
             new AiChatTurn { Role = "user", Content = sourceText.Trim() },

@@ -149,7 +149,7 @@ public sealed partial class ShellPage : Page
                 var deck = _intro.GetReplayDeck();
                 if (deck is not null)
                 {
-                    IntroOverlay.Show([deck]);
+                    IntroOverlay.Show((IntroDeck[])[deck]);
                 }
             }
             catch (Exception ex)

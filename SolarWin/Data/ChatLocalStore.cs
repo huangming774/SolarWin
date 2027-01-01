@@ -61,7 +61,7 @@ public sealed class ChatLocalStore : IChatLocalStore
                 var cursor = newerThan.Value;
                 var room = roomId.ToString("D").ToUpperInvariant();
                 var message = cursor.MessageId.ToString("D").ToUpperInvariant();
-                var rows = await db.Messages.FromSqlInterpolated($"""
+                var rows = await db.Messages.FromSql($"""
                     SELECT * FROM chat_messages
                     WHERE RoomId = {room} AND (RoomSequence, MessageId) > ({cursor.RoomSequence}, {message})
                     ORDER BY RoomSequence, MessageId
@@ -132,7 +132,7 @@ public sealed class ChatLocalStore : IChatLocalStore
                     .ConfigureAwait(false);
                 if (entity is not null)
                 {
-                    await AttachColdPayloadsAsync(db, [entity], cancellationToken).ConfigureAwait(false);
+                    await AttachColdPayloadsAsync(db, (ChatMessageEntity[])[entity], cancellationToken).ConfigureAwait(false);
                 }
 
                 _dbFactory.EnsureCurrentBinding(binding);
@@ -184,7 +184,7 @@ public sealed class ChatLocalStore : IChatLocalStore
                 {
                     var room = roomId.ToString("D").ToUpperInvariant();
                     var message = cursor.MessageId.ToString("D").ToUpperInvariant();
-                    rows = await db.Messages.FromSqlInterpolated($"""
+                    rows = await db.Messages.FromSql($"""
                         SELECT * FROM chat_messages
                         WHERE RoomId = {room} AND (RoomSequence, MessageId) < ({cursor.RoomSequence}, {message})
                         ORDER BY RoomSequence DESC, MessageId DESC

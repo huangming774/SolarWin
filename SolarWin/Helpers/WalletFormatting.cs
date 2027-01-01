@@ -31,7 +31,7 @@ public sealed record TransactionDayGroup(
 /// </summary>
 public static class WalletFormatting
 {
-    public static IReadOnlyList<string> DefaultCurrencies { get; } = ["points", "golds"];
+    public static IReadOnlyList<string> DefaultCurrencies { get; } = (string[])["points", "golds"];
 
     public static string CurrencyShortName(string? currency)
     {

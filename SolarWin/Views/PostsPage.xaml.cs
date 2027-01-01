@@ -501,7 +501,7 @@ public sealed partial class PostsPage : Page
         {
             var gallery = tile.GalleryImages.Count > 0
                 ? tile.GalleryImages
-                : [new ImagePreviewGalleryItem(tile.ThumbnailUrl, tile.FullUrl)];
+                : (ImagePreviewGalleryItem[])[new ImagePreviewGalleryItem(tile.ThumbnailUrl, tile.FullUrl)];
             await ImagePreviewHelper.ShowGalleryAsync(
                 XamlRoot,
                 gallery,

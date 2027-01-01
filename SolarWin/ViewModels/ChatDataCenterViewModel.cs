@@ -72,7 +72,7 @@ public partial class ChatDataCenterViewModel : ObservableObject
     public ObservableRangeCollection<ConversationOption> Conversations { get; } = [];
 
     public IReadOnlyList<TrendGranularity> Granularities { get; } =
-        [TrendGranularity.Day, TrendGranularity.Week, TrendGranularity.Month];
+        (TrendGranularity[])[TrendGranularity.Day, TrendGranularity.Week, TrendGranularity.Month];
 
     [ObservableProperty]
     public partial bool IsLoading { get; set; }
