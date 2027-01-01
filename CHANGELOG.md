@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.0.9] - 2027-01-01
+
+- **架构级性能优化（5x–50x）**：
+  - **本地聊天库冷热拆表与整型索引**：将大体积消息 JSON 剥离至 `chat_message_payloads` 冷表，热表 `chat_messages` 页密度提升约 50x，新增 `CreatedAtUnixMs` / `EffectiveTimeUnixMs` 整型覆盖索引、数据中心三图合一单遍聚合扫描，以及写泵 `PayloadHash` 快判与原生预编译批量 Upsert。
+  - **聊天进房 0ms 解锁与元数据并行化**：`ChatDataCache` `O(1)` 房间查表与本地活跃 MLS 群即时状态识别实现进房 0ms 解锁发送框，本地已解密消息优先上屏，并将 5 路房间元数据改为单 RTT 并发请求。
+  - **点餐菜单离线秒开与跨店词典探测**：瑞幸门店菜单支持按账号与接口隔离的 Stale-While-Revalidate 本地秒开缓存，并新增 3 条截断感知的跨店商品名贪心词典探测。
+- **全代码审查安全与稳定性修复**：统一开启全仓异步命令异常保护与 `ContentDialog.ShowSafeAsync()` 并发互斥；加固多账号切换/移除会话锁隔离、瑞幸密钥与 AI 会话缓存按账号隔离、深链严格域名校验、`ApiErrorParser` 非对象 JSON 兼容、打赏 `decimal` 有限值校验、MLS journal 确定性回滚与手动恢复、加密群词云流、`GetForegroundWindow` 前台通知判定与通知分级 `Epoch` 防回写、LiveKit 远端轨道管理及 C++ `VideoThumbnailer` padded stride 安全拷贝。
+- 版本统一升至 `2.0.9`（程序集与 MSIX Identity 为 `2.0.9.0`）。
+
 ## [2.0.8] - 2026-12-25
 
 - **钱包界面原版功能补齐**：还原原版余额卡片、余额隐私开关、缩写/完整精度切换、多钱包与领域钱包创建、收款二维码与精确收款请求；新增**创建支票**（普通分发与募捐筹款双模式）、**我的支票**（进度、领取、捐款与查找）、**币种兑换**（Bits / Golds 实时换算）、**订单与账单**（Solarpay 支付）以及 WebSocket 实时钱包状态同步与按日分组流水。

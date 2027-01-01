@@ -36,5 +36,14 @@ public static class IntroContent
                 new IntroSlide("Send", "聊天互动与提醒分级", "聊天支持丰富的复合卡片与附件发送、按房间通知提醒分级，并可在 AI 对话中按需授权读取本地聊天上下文。"),
                 new IntroSlide("SolidStar", "版本 2.0.8", "本次更新就到这里，之后每次升级都会在这里介绍新功能。"),
             ]),
+        new IntroDeck(
+            IntroDeck.WhatsNewId("2.0.9"),
+            "2.0.9 更新了什么",
+            [
+                new IntroSlide("Message", "聊天秒开与数据库加速", "会话切换支持 0ms 解锁输入框与 5 路元数据并行加载；本地聊天库采用冷热拆表与整型时间索引，数据中心统计与历史重同步大幅提速。"),
+                new IntroSlide("Refresh", "点餐菜单离线秒开", "瑞幸点餐支持按账号隔离的门店菜单本地秒开缓存，并引入跨门店词典定向探测大幅减少新门店首次加载请求数。"),
+                new IntroSlide("ProtectedDocument", "全量稳定性与多账号安全加固", "统一加固命令异常与弹窗并发互斥、多账号切换/移除隔离、MLS 加密会话恢复与通知前台精准识别。"),
+                new IntroSlide("SolidStar", "版本 2.0.9", "本次更新就到这里，之后每次升级都会在这里介绍新功能。"),
+            ]),
     ]);
 }
