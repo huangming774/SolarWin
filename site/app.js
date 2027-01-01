@@ -32,7 +32,7 @@
       metaOs: "Windows 10 1809+ / Windows 11",
       metaSelfContained: "自包含构建（免装运行时）",
       metaTests: "733 项自动化测试",
-      mockSubtitle: "WinUI 3 · .NET 11 · Fluent Mica",
+      mockSubtitle: "WinUI 3 · .NET 11 · Liquid Glass",
       mockStat1: "高刷 GPU 合成",
       mockStat2: "MLS 端到端加密",
       mockStat3: "开发遥测 / 广告",
@@ -160,7 +160,7 @@
       metaOs: "Windows 10 1809+ / Windows 11",
       metaSelfContained: "Self-contained (no runtime install)",
       metaTests: "733 automated tests",
-      mockSubtitle: "WinUI 3 · .NET 11 · Fluent Mica",
+      mockSubtitle: "WinUI 3 · .NET 11 · Liquid Glass",
       mockStat1: "GPU Compositing",
       mockStat2: "MLS E2EE Engine",
       mockStat3: "Telemetry / Ads",
@@ -296,10 +296,12 @@
   }
 
   function initTheme() {
+    let saved = null;
     try {
-      const saved = localStorage.getItem(STORAGE_THEME);
-      if (saved === "light" || saved === "dark") applyTheme(saved);
+      saved = localStorage.getItem(STORAGE_THEME);
     } catch {}
+    // Default to dark Liquid Glass canvas for crisp white-on-glass contrast
+    applyTheme(saved === "light" || saved === "dark" ? saved : "dark");
 
     const btn = document.getElementById("theme-toggle");
     if (btn) {
