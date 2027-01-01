@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SolarWin — 原生 Windows Solar Network 桌面客户端</title>
+  <meta name="description" content="SolarWin 是对接 Solar Network 的开源原生 Windows 桌面客户端，基于 WinUI 3、.NET 11、Windows App SDK 2.7、Win2D 与 Rust OpenMLS 构建。" />
+  <meta name="theme-color" content="#0067c0" />
+  <link rel="icon" type="image/png" href="assets/StoreLogo.scale-200.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-page="home">
+  <div class="mica-bg" aria-hidden="true"></div>
+
+  <!-- Top Navigation -->
+  <header class="nav-wrap">
+    <div class="container nav">
+      <a class="brand" href="index.html">
+        <img src="assets/StoreLogo.scale-200.png" alt="SolarWin logo" width="28" height="28" />
+        <span>SolarWin</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features" data-i18n="navFeatures">核心功能</a>
+        <a href="#platforms" data-i18n="navPlatforms">平台支持</a>
+        <a href="#download" data-i18n="navDownload">下载</a>
+        <a href="#security" data-i18n="navSecurity">签名与隐私</a>
+        <a href="https://github.com/huangming774/SolarWin/wiki" target="_blank" rel="noopener" data-i18n="navWiki">Wiki</a>
+        <a href="privacy.html" data-i18n="navPrivacy">隐私政策</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="lang-toggle" class="icon-btn" type="button" aria-label="Switch language">EN</button>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme">
+          <svg class="theme-icon-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
+          </svg>
+          <svg class="theme-icon-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Section -->
+    <section class="container hero">
+      <div>
+        <div class="hero-badge">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="hero-version">v2.0.10</span>
+          <span>·</span>
+          <span data-i18n="heroBadge">开源原生客户端 · AGPL-3.0</span>
+        </div>
+        <h1 class="hero-title">
+          <span data-i18n="heroTitlePre">为 Windows 而生的</span><span class="gradient-text" data-i18n="heroTitleAccent"> Solar Network </span><span data-i18n="heroTitlePost">桌面体验</span>
+        </h1>
+        <p class="hero-subtitle" data-i18n="heroSubtitle">
+          基于 WinUI 3 · .NET 11 · Windows App SDK 2.7 · DirectComposition · Win2D 与 Rust OpenMLS 构建。240Hz 丝滑合成、端到端加密聊天、LiveKit 实时音视频通话与本地离线全文检索，一窗尽享。
+        </p>
+        <div class="hero-actions">
+          <a id="hero-download-btn" class="btn btn-primary" href="#download">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span data-i18n="heroDownload">下载最新版本</span>
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/huangming774/SolarWin" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5a12 12 0 0 0-3.79 23.4c.6.11.82-.26.82-.58v-2.02c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5 1 .11-.78.42-1.3.76-1.6-2.66-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.22.7.82.58A12 12 0 0 0 12 .5Z" />
+            </svg>
+            <span data-i18n="heroGithub">GitHub 源码</span>
+          </a>
+        </div>
+        <div class="hero-meta">
+          <span data-i18n="metaOs">Windows 10 1809+ / Windows 11</span>
+          <span>·</span>
+          <span data-i18n="metaSelfContained">自包含构建（免装运行时）</span>
+          <span>·</span>
+          <span data-i18n="metaTests">733 项自动化测试</span>
+        </div>
+      </div>
+
+      <!-- WinUI 3 Fluent Preview Card -->
+      <div class="hero-visual">
+        <div class="window-mock glass-card" aria-label="SolarWin desktop overview">
+          <div class="window-bar">
+            <div class="window-bar-left">
+              <img src="assets/StoreLogo.scale-200.png" alt="" width="22" height="22" />
+              <span>SolarWin</span>
+              <span class="pill pill-accent" id="mock-version">v2.0.10</span>
+            </div>
+            <div class="window-dots" aria-hidden="true">
+              <i></i><i></i><i></i>
+            </div>
+          </div>
+          <div class="mock-hero-row">
+            <img class="mock-app-icon" src="assets/icon.webp" alt="SolarWin app icon" width="68" height="68" />
+            <div>
+              <strong>SolarWin Desktop</strong>
+              <small data-i18n="mockSubtitle">WinUI 3 · .NET 11 · Fluent Mica</small>
+            </div>
+          </div>
+          <div class="mock-stats">
+            <div class="mock-stat">
+              <strong>240Hz</strong>
+              <span data-i18n="mockStat1">高刷 GPU 合成</span>
+            </div>
+            <div class="mock-stat">
+              <strong>RFC 9420</strong>
+              <span data-i18n="mockStat2">MLS 端到端加密</span>
+            </div>
+            <div class="mock-stat">
+              <strong>0</strong>
+              <span data-i18n="mockStat3">开发遥测 / 广告</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Bento Grid -->
+    <section id="features" class="container section reveal">
+      <div class="section-header">
+        <span class="section-kicker" data-i18n="featuresKicker">FEATURES</span>
+        <h2 class="section-title" data-i18n="featuresTitle">把社交、加密聊天与工具放进一个原生窗口</h2>
+        <p class="section-desc" data-i18n="featuresDesc">面向桌面高频使用场景深度打磨，无 Web 套壳负担。</p>
+      </div>
+      <div class="bento">
+        <article class="glass-card feature-card">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+            </svg>
+          </div>
+          <h3 data-i18n="f1Title">240Hz GPU 渲染与 SIMD</h3>
+          <p data-i18n="f1Desc">图片、缩略图与壁纸全链路走 Win2D + DirectComposition 合成；词云布局、分词与音频衰减全面启用 .NET 11 SIMD 向量化。</p>
+        </article>
+        <article class="glass-card feature-card">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="11" width="18" height="11" rx="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+          </div>
+          <h3 data-i18n="f2Title">RFC 9420 MLS 端到端加密</h3>
+          <p data-i18n="f2Desc">x64 内置 Rust OpenMLS 原生加密引擎，私钥与 SQLCipher 本地库密钥经 Windows DPAPI 保护，解密失败严格 fail-closed。</p>
+        </article>
+        <article class="glass-card feature-card">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="23 7 16 12 23 17 23 7" />
+              <rect x="1" y="5" width="15" height="14" rx="2" />
+            </svg>
+          </div>
+          <h3 data-i18n="f3Title">LiveKit 实时音视频与屏幕共享</h3>
+          <p data-i18n="f3Desc">支持多方语音/视频通话、焦点宫格、GPU 屏幕共享、来电响铃弹窗与音频设备热切换（NAudio 3.4 + LiveKit 1.0）。</p>
+        </article>
+        <article class="glass-card feature-card">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="9" ry="3" />
+              <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+              <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+            </svg>
+          </div>
+          <h3 data-i18n="f4Title">离线 SQLite 与聊天数据中心</h3>
+          <p data-i18n="f4Desc">消息冷热拆表与整型时间索引，单遍聚合生成 7×24 活动热力图、词云与趋势图；支持 FTS5 中文全文搜索与引用跳转。</p>
+        </article>
+        <article class="glass-card feature-card">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <circle cx="8.5" cy="8.5" r="1.5" />
+              <polyline points="21 15 16 10 5 21" />
+            </svg>
+          </div>
+          <h3 data-i18n="f5Title">社交动态、探索与多图画廊</h3>
+          <p data-i18n="f5Desc">公共流/时间线、图文发帖、多图左右与键盘连续翻页预览、内联贴纸、英文帖子 AI 译文、领域与出版者探索。</p>
+        </article>
+        <article class="glass-card feature-card">
+          <div class="feature-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 12V8H6a2 2 0 0 1-2-2c0-1.1.9-2 2-2h12v4" />
+              <path d="M4 6v12c0 1.1.9 2 2 2h14v-4" />
+              <path d="M18 12a2 2 0 0 0 0 4h4v-4Z" />
+            </svg>
+          </div>
+          <h3 data-i18n="f6Title">钱包、网盘、AI 与瑞幸 MCP 点餐</h3>
+          <p data-i18n="f6Desc">还原完整钱包（支票、兑换、账单与二维码）；支持 DysonFS 网盘、独立会话 AI/寻思，以及门店离线秒开的瑞幸咖啡点餐。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Engineering Metrics -->
+    <section class="container section reveal">
+      <div class="glass-card metrics">
+        <div class="metric">
+          <strong>733</strong>
+          <span data-i18n="m1Label">733 项测试全绿（含 OpenMLS FFI）</span>
+        </div>
+        <div class="metric">
+          <strong>0 ms</strong>
+          <span data-i18n="m2Label">切入会话即可解锁输入</span>
+        </div>
+        <div class="metric">
+          <strong>~50×</strong>
+          <span data-i18n="m3Label">消息热冷拆表页密度提升</span>
+        </div>
+        <div class="metric">
+          <strong>−242 MB</strong>
+          <span data-i18n="m4Label">Release 排除冗余 PDB 瘦身</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Platform Matrix -->
+    <section id="platforms" class="container section reveal">
+      <div class="section-header">
+        <span class="section-kicker" data-i18n="platformsKicker">PLATFORMS</span>
+        <h2 class="section-title" data-i18n="platformsTitle">架构与功能支持矩阵</h2>
+        <p class="section-desc" data-i18n="platformsDesc">全部架构均为自包含构建，下载即用，无需另装 .NET 11 或 Windows App Runtime。</p>
+      </div>
+      <div class="glass-card table-card">
+        <table class="matrix">
+          <thead>
+            <tr>
+              <th data-i18n="thArch">架构</th>
+              <th data-i18n="thCore">社交 / 聊天 / 钱包 / 网盘 / 点餐</th>
+              <th data-i18n="thCalls">LiveKit 音视频通话</th>
+              <th data-i18n="thMls">Rust MLS 端到端加密</th>
+              <th data-i18n="thR2R">ReadyToRun 预编译</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>x64</strong> <span class="pill pill-accent" data-i18n="dlRecommended">推荐</span></td>
+              <td><span class="pill pill-ok" data-i18n="badgeSupported">支持</span></td>
+              <td><span class="pill pill-ok" data-i18n="badgeSupported">支持</span></td>
+              <td><span class="pill pill-ok" data-i18n="badgeSupported">支持</span></td>
+              <td><span class="pill pill-ok" data-i18n="badgeOn">开启</span></td>
+            </tr>
+            <tr>
+              <td><strong>ARM64</strong></td>
+              <td><span class="pill pill-ok" data-i18n="badgeSupported">支持</span></td>
+              <td><span class="pill pill-ok" data-i18n="badgeSupported">支持</span></td>
+              <td><span class="pill pill-muted" data-i18n="badgeFailClosed">不含（fail-closed）</span></td>
+              <td><span class="pill pill-ok" data-i18n="badgeOn">开启</span></td>
+            </tr>
+            <tr>
+              <td><strong>x86</strong></td>
+              <td><span class="pill pill-ok" data-i18n="badgeSupported">支持</span></td>
+              <td><span class="pill pill-muted" data-i18n="badgeNoNative">不含原生库</span></td>
+              <td><span class="pill pill-muted" data-i18n="badgeFailClosed">不含（fail-closed）</span></td>
+              <td><span class="pill pill-warn" data-i18n="badgeOff">关闭</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Download Hub -->
+    <section id="download" class="container section reveal">
+      <div class="section-header">
+        <span class="section-kicker" data-i18n="dlKicker">DOWNLOAD</span>
+        <h2 class="section-title" data-i18n="dlTitle">下载 SolarWin</h2>
+        <p class="section-desc" data-i18n="dlDesc">自动从 GitHub Releases 获取最新发布版本，也支持校验 SHA-256 哈希。</p>
+      </div>
+
+      <div class="glass-card download-status">
+        <span id="release-status-text" data-i18n="dlLoading">正在获取 GitHub 最新发布信息…</span>
+        <a href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener" data-i18n="dlAllReleases">查看全部版本与更新日志 →</a>
+      </div>
+
+      <div class="download-grid">
+        <!-- x64 -->
+        <article class="glass-card dl-card recommended" data-arch="x64">
+          <div class="dl-head">
+            <h3>Windows x64</h3>
+            <span class="pill pill-accent rec-badge" data-i18n="dlRecommended">推荐</span>
+          </div>
+          <p class="dl-desc" data-i18n="dlX64Desc">适合绝大多数 Intel / AMD 64 位电脑，包含全部功能（含 MLS 端到端加密与 LiveKit 通话）。</p>
+          <div class="dl-buttons">
+            <a id="dl-x64-msix" class="btn btn-primary btn-sm dl-btn-row" href="https://github.com/huangming774/SolarWin/releases">
+              <span data-i18n="dlMsix">下载 MSIX 安装包</span>
+              <span class="dl-size"></span>
+            </a>
+            <a id="dl-x64-zip" class="btn btn-secondary btn-sm dl-btn-row" href="https://github.com/huangming774/SolarWin/releases">
+              <span data-i18n="dlPortable">下载便携版 ZIP</span>
+              <span class="dl-size"></span>
+            </a>
+            <a id="dl-x64-cer" class="btn btn-secondary btn-sm dl-btn-row" href="https://github.com/huangming774/SolarWin/releases">
+              <span data-i18n="dlCer">下载自签名证书 (.cer)</span>
+              <span class="dl-size"></span>
+            </a>
+          </div>
+        </article>
+
+        <!-- ARM64 -->
+        <article class="glass-card dl-card" data-arch="arm64">
+          <div class="dl-head">
+            <h3>Windows ARM64</h3>
+            <span class="pill pill-accent rec-badge" style="display:none" data-i18n="dlRecommended">推荐</span>
+          </div>
+          <p class="dl-desc" data-i18n="dlArm64Desc">适合 Snapdragon X / Surface Pro 等 Windows on ARM 设备，支持 LiveKit 通话（不含 MLS 原生库）。</p>
+          <div class="dl-buttons">
+            <a id="dl-arm64-msix" class="btn btn-primary btn-sm dl-btn-row" href="https://github.com/huangming774/SolarWin/releases">
+              <span data-i18n="dlMsix">下载 MSIX 安装包</span>
+              <span class="dl-size"></span>
+            </a>
+            <a id="dl-arm64-zip" class="btn btn-secondary btn-sm dl-btn-row" href="https://github.com/huangming774/SolarWin/releases">
+              <span data-i18n="dlPortable">下载便携版 ZIP</span>
+              <span class="dl-size"></span>
+            </a>
+            <a id="dl-arm64-cer" class="btn btn-secondary btn-sm dl-btn-row" href="https://github.com/huangming774/SolarWin/releases">
+              <span data-i18n="dlCer">下载自签名证书 (.cer)</span>
+              <span class="dl-size"></span>
+            </a>
+          </div>
+        </article>
+
+        <!-- x86 -->
+        <article class="glass-card dl-card" data-arch="x86">
+          <div class="dl-head">
+            <h3>Windows x86</h3>
+            <span class="pill pill-accent rec-badge" style="display:none" data-i18n="dlRecommended">推荐</span>
+          </div>
+          <p class="dl-desc" data-i18n="dlX86Desc">适合老旧 32 位 Windows 系统，提供基础浏览与聊天能力（不含 MLS 与 LiveKit 原生库）。</p>
+          <div class="dl-buttons">
+            <a id="dl-x86-msix" class="btn btn-primary btn-sm dl-btn-row" href="https://github.com/huangming774/SolarWin/releases">
+              <span data-i18n="dlMsix">下载 MSIX 安装包</span>
+              <span class="dl-size"></span>
+            </a>
+            <a id="dl-x86-zip" class="btn btn-secondary btn-sm dl-btn-row" href="https://github.com/huangming774/SolarWin/releases">
+              <span data-i18n="dlPortable">下载便携版 ZIP</span>
+              <span class="dl-size"></span>
+            </a>
+            <a id="dl-x86-cer" class="btn btn-secondary btn-sm dl-btn-row" href="https://github.com/huangming774/SolarWin/releases">
+              <span data-i18n="dlCer">下载自签名证书 (.cer)</span>
+              <span class="dl-size"></span>
+            </a>
+          </div>
+        </article>
+      </div>
+
+      <div class="dl-foot">
+        <a id="checksum-link" href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener" data-i18n="dlChecksums">校验清单：SHA256SUMS.txt</a>
+        <span>Free code signing provided by <a href="https://signpath.io/" target="_blank" rel="noopener">SignPath.io</a>, certificate by <a href="https://signpath.org/" target="_blank" rel="noopener">SignPath Foundation</a></span>
+      </div>
+
+      <div class="glass-card req-note" data-i18n="dlReq">
+        系统要求：Windows 10 1809+（10.0.17763.0）或 Windows 11。升级 .NET 11 后，x64/x86 版本最低要求 CPU 支持 SSE4.2（x86-64-v2，2009 年后的主流处理器均支持）。首次运行若未经过商店/公信签名，MSIX 安装前需信任对应 .cer 或直接使用便携版 ZIP。
+      </div>
+    </section>
+
+    <!-- Trust / Code Signing / Privacy -->
+    <section id="security" class="container section reveal">
+      <div class="section-header">
+        <span class="section-kicker" data-i18n="secKicker">TRUST & PRIVACY</span>
+        <h2 class="section-title" data-i18n="secTitle">代码签名政策与开源透明</h2>
+        <p class="section-desc" data-i18n="secDesc">所有发布产物均由 GitHub Actions 从公开源码自动构建。</p>
+      </div>
+      <div class="trust-grid">
+        <article class="glass-card trust-card">
+          <h3 data-i18n="signingTitle">代码签名政策（Code Signing Policy）</h3>
+          <p data-i18n="signingP1">Free code signing provided by SignPath.io, certificate by SignPath Foundation.（项目已提交开源签名申请；正式接入后，GitHub Actions 构建的官方 Release 产物将经由 SignPath Foundation 签名。）</p>
+          <p data-i18n="signingP2">源码审查、发布审核与签名审批均由仓库维护者 huangming774 负责，仅对本公开仓库的官方工作流产物发起签名。若通过 Microsoft Store 安装，微软会在上架时免费自动使用官方证书重签名。</p>
+        </article>
+        <article class="glass-card trust-card">
+          <h3 data-i18n="privacyCardTitle">隐私保护与开源协议</h3>
+          <p data-i18n="privacyP1">SolarWin 无广告、无追踪、无开发者遥测服务器。账号令牌存于 Windows PasswordVault；MLS 密钥、SQLCipher 数据库密钥与第三方 API 密钥均通过 Windows DPAPI（CurrentUser）加密保护。</p>
+          <p>
+            <a href="privacy.html" data-i18n="privacyLink">阅读完整隐私政策 →</a>
+            &nbsp;&nbsp;·&nbsp;&nbsp;
+            <a href="https://github.com/huangming774/SolarWin/wiki" target="_blank" rel="noopener" data-i18n="wikiLink">阅读项目 Wiki →</a>
+          </p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="brand">
+        <img src="assets/StoreLogo.scale-200.png" alt="SolarWin logo" width="24" height="24" />
+        <span>SolarWin · AGPL-3.0</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/huangming774/SolarWin" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/huangming774/SolarWin/wiki" target="_blank" rel="noopener">Wiki</a>
+        <a href="https://github.com/huangming774/SolarWin/blob/master/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+        <a href="privacy.html" data-i18n="navPrivacy">隐私政策</a>
+        <a href="https://github.com/huangming774/SolarWin/issues" target="_blank" rel="noopener">Issues</a>
+      </div>
+      <div class="footer-note" data-i18n="footerDisclaimer">
+        声明：SolarWin 是对接 Solar Network（api.solian.app）的开源第三方 Windows 桌面客户端，与官方团队无隶属关系。本网站不使用 Cookie 或任何统计追踪脚本。
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
