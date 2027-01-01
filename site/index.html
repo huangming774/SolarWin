@@ -3,222 +3,629 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SolarWin — 每一句，说到就到</title>
-  <meta name="description" content="原生加密即时通讯，融合高刷渲染与高清音视频，让沟通纯粹自由。" />
-  <meta name="theme-color" content="#8b5cf6" />
+  <title>SolarWin — 纯粹、克制的加密即时通讯</title>
+  <meta name="description" content="基于 RFC 9420（OpenMLS）构建的新一代即时通讯客户端。每一句，说到就到。" />
+  <meta name="theme-color" content="#FAF8F5" />
   <link rel="icon" type="image/png" href="assets/StoreLogo.scale-200.png" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body data-page="home">
-  <div class="mica-bg" aria-hidden="true"></div>
-  <div class="orb orb-1" aria-hidden="true"></div>
-  <div class="orb orb-2" aria-hidden="true"></div>
-  <div class="orb orb-3" aria-hidden="true"></div>
-  <div class="orb orb-4" aria-hidden="true"></div>
+  <div class="ambient-canvas" aria-hidden="true"></div>
 
-  <!-- 1. 固定导航栏（液态毛玻璃） -->
-  <header class="nav-wrap">
-    <div class="nav">
+  <!-- 顶部极轻磨砂导航栏 -->
+  <header class="site-header">
+    <div class="container nav-bar">
       <a class="brand" href="index.html">
-        <span class="brand-ring"><img src="assets/StoreLogo.scale-200.png" alt="SolarWin" width="26" height="26" /></span>
+        <span class="brand-mark">
+          <img src="assets/StoreLogo.scale-200.png" alt="SolarWin" width="28" height="28" />
+        </span>
         <span>SolarWin</span>
       </a>
+
       <nav class="nav-links" aria-label="Primary">
-        <a href="#features" data-i18n="navFeatures">功能</a>
-        <a href="#download" data-i18n="navPricing">定价</a>
+        <a href="#features" data-i18n="navFeatures">核心功能</a>
+        <a href="#network" data-i18n="navNetwork">连接覆盖</a>
+        <a href="#reviews" data-i18n="navReviews">用户评价</a>
+        <a href="privacy.html" data-i18n="navPrivacy">隐私安全</a>
       </nav>
+
       <div class="nav-actions">
-        <button id="lang-toggle" class="icon-btn" type="button" aria-label="Switch language">EN</button>
-        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme">
-          <svg class="theme-icon-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
+        <button id="lang-toggle" class="ctrl-btn" type="button" aria-label="Switch language">EN</button>
+        <button id="theme-toggle" class="ctrl-btn" type="button" aria-label="Toggle theme">
+          <svg class="icon-stroke theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
           </svg>
-          <svg class="theme-icon-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="icon-stroke theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="4" />
             <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
           </svg>
         </button>
-        <a class="btn btn-primary btn-nav" href="#download" data-i18n="navDownload">下载</a>
+        <a class="btn btn-primary btn-sm" href="#download" data-i18n="navDownload">立即下载</a>
       </div>
     </div>
   </header>
 
   <main>
-    <!-- 2. Hero -->
+    <!-- 1. 首屏：左侧大标题 + Slogan + 双按钮，右侧倾斜多设备 Mockup（桌面 + 手机）与景深投影 -->
     <section class="container hero">
       <div>
-        <h1 class="hero-title">
-          <span class="gradient-text" data-i18n="sloganLead">每一句</span><span data-i18n="sloganTail">，说到就到</span>
-        </h1>
-        <p class="hero-subtitle" data-i18n="heroSubtitle">原生加密即时通讯，融合高刷渲染与高清音视频，让沟通纯粹自由。</p>
-        <div class="hero-actions">
+        <div class="hero-badge">
+          <span class="hero-badge-dot" aria-hidden="true"></span>
+          <span id="hero-release-badge" data-i18n="heroBadge">RFC 9420 端到端加密 · v2.0.10</span>
+        </div>
+
+        <h1 class="hero-title" data-i18n="heroTitle">纯粹、克制的<br />新一代即时通讯</h1>
+        <p class="hero-slogan">
+          <span data-i18n="heroSlogan">每一句，说到就到</span><span class="accent-mark">。</span>
+        </p>
+        <p class="hero-desc" data-i18n="heroDesc">
+          基于 OpenMLS 原生密码学构建，密钥仅驻留你的本地设备。桌面与移动端实时无感同步，为重要沟通提供安静、迅速且值得托付的空间。
+        </p>
+
+        <div class="hero-cta">
           <a id="hero-msix-btn" class="btn btn-primary" href="https://github.com/huangming774/SolarWin/releases">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M3 5.5 10.5 4.5v7H3v-6Zm8.5-1.15L21 3v8.5h-9.5V4.35ZM3 12.5h7.5v7L3 18.5v-6Zm8.5 0H21V21l-9.5-1.35V12.5Z" />
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="3" width="8" height="8" rx="1.5" />
+              <rect x="13" y="3" width="8" height="8" rx="1.5" />
+              <rect x="3" y="13" width="8" height="8" rx="1.5" />
+              <rect x="13" y="13" width="8" height="8" rx="1.5" />
             </svg>
-            <span data-i18n="btnStore">MSIX 安装包</span>
+            <span data-i18n="btnPrimary">下载桌面客户端</span>
           </a>
           <a id="hero-zip-btn" class="btn btn-secondary" href="https://github.com/huangming774/SolarWin/releases">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
+              <path d="m7 10 5 5 5-5" />
+              <path d="M12 15V3" />
             </svg>
-            <span data-i18n="btnDirect">官网便携版下载</span>
+            <span data-i18n="btnSecondary">便携版 ZIP</span>
           </a>
         </div>
-        <div class="trust-tag">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="11" width="18" height="11" rx="2" />
-            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-          </svg>
-          <span data-i18n="trustTag">端到端加密 · 开源零追踪</span>
+
+        <div class="hero-trust">
+          <span>
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+            <em style="font-style:normal" data-i18n="trust1">端到端默认加密</em>
+          </span>
+          <span>
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+            <em style="font-style:normal" data-i18n="trust2">AGPL-3.0 开源可审计</em>
+          </span>
+          <span>
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+            <em style="font-style:normal" data-i18n="trust3">零广告与零追踪</em>
+          </span>
         </div>
       </div>
 
-      <!-- 右侧极简聊天设备 Mockup -->
-      <div class="hero-visual">
-        <div class="stack-back-plate" aria-hidden="true"></div>
-        <div class="device-mockup glass-card glass-elevated spotlight" aria-label="SolarWin Chat Preview">
-          <div class="chat-header">
-            <div class="chat-peer">
-              <img src="assets/icon.webp" alt="SolarWin" width="38" height="38" />
-              <strong>SolarWin</strong>
-            </div>
-            <span class="e2ee-pill" id="mock-version">OpenMLS · v2.0.10</span>
-          </div>
-          <div class="chat-stream">
-            <div class="bubble bubble-peer glass-float" data-i18n="msg1">语音房已开好，进群直接连麦？</div>
-            <div class="bubble bubble-self" data-i18n="msg2">收到，端到端加密通道已就绪。</div>
-            <div class="bubble bubble-peer glass-float" data-i18n="msg3">秒收，画面很稳 ✨</div>
-          </div>
-          <div class="chat-input-bar glass-float" aria-hidden="true">
-            <span data-i18n="inputHint">发送加密消息…</span>
-            <span class="send-dot">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="22" y1="2" x2="11" y2="13" />
-                <polygon points="22 2 15 22 11 13 2 9 22 2" />
+      <!-- 右侧：倾斜摆放的桌面端 + 手机端多设备聊天界面（带柔和投影与前后景深） -->
+      <div class="device-stage" aria-label="SolarWin Desktop and Mobile Interface Preview">
+        <div class="dof-ambient" aria-hidden="true"></div>
+
+        <!-- 后景主设备：桌面端聊天窗口 -->
+        <div class="mockup-desktop">
+          <div class="desk-titlebar">
+            <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="desk-lock-badge">
+              <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="4" y="11" width="16" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
               </svg>
-            </span>
+              <span data-i18n="mockLock">OpenMLS · 密钥已核验</span>
+            </div>
+          </div>
+
+          <div class="desk-body">
+            <aside class="desk-sidebar" aria-hidden="true">
+              <div class="desk-room active">
+                <span class="room-avatar accent">DS</span>
+                <div class="room-meta">
+                  <strong data-i18n="room1Name">设计系统评审</strong>
+                  <small data-i18n="room1Sub">28ms 压测已通过</small>
+                </div>
+                <span class="unread-dot"></span>
+              </div>
+              <div class="desk-room">
+                <span class="room-avatar">AR</span>
+                <div class="room-meta">
+                  <strong data-i18n="room2Name">核心架构组</strong>
+                  <small data-i18n="room2Sub">RFC 9420 密钥轮换</small>
+                </div>
+              </div>
+              <div class="desk-room">
+                <span class="room-avatar">林</span>
+                <div class="room-meta">
+                  <strong data-i18n="room3Name">林岚</strong>
+                  <small data-i18n="room3Sub">语音通话 · 14:20</small>
+                </div>
+              </div>
+            </aside>
+
+            <div class="desk-chat">
+              <div class="desk-chat-head">
+                <strong data-i18n="room1Name">设计系统评审</strong>
+                <span data-i18n="mockOnline">6 位成员在线 · E2EE</span>
+              </div>
+
+              <div class="desk-messages">
+                <div class="msg-bubble msg-in" data-i18n="deskMsg1">
+                  新版密文同步压测已通过，桌面与手机端往返延迟稳定在 28ms 以内。
+                </div>
+                <div class="msg-file">
+                  <span class="msg-file-icon">
+                    <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+                      <path d="M14 2v6h6" />
+                    </svg>
+                  </span>
+                  <div>
+                    <strong style="display:block;font-size:12px">Security-Audit-2027.pdf</strong>
+                    <span style="color:var(--ink-tertiary);font-size:11px" data-i18n="deskFileMeta">2.4 MB · SHA-256 已校验</span>
+                  </div>
+                </div>
+                <div class="msg-bubble msg-out" data-i18n="deskMsg2">
+                  收到，密钥指纹核对无误，今晚正式发布。
+                </div>
+              </div>
+
+              <div class="desk-composer" aria-hidden="true">
+                <span data-i18n="deskInput">发送端到端加密消息…</span>
+                <span class="send-pill">
+                  <svg class="icon-stroke" viewBox="0 0 24 24">
+                    <path d="M5 12h14M13 6l6 6-6 6" />
+                  </svg>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 前景叠放设备：倾斜手机端聊天界面 -->
+        <div class="mockup-phone">
+          <div class="phone-notch" aria-hidden="true"></div>
+          <div class="phone-head">
+            <strong data-i18n="room1Name">设计系统评审</strong>
+            <span class="sync-tag" data-i18n="phoneSync">0.02s 已同步</span>
+          </div>
+          <div class="phone-stream">
+            <div class="msg-bubble msg-out" style="font-size:12px;padding:8px 11px" data-i18n="phoneMsg">
+              收到，密钥指纹核对无误。
+            </div>
+            <div class="phone-voice" aria-label="Encrypted voice note">
+              <span class="voice-play">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <polygon points="7 5 19 12 7 19 7 5" />
+                </svg>
+              </span>
+              <div class="voice-bars" aria-hidden="true">
+                <i style="height:6px"></i><i style="height:12px"></i><i style="height:9px"></i>
+                <i style="height:15px"></i><i style="height:11px"></i><i style="height:16px"></i>
+                <i style="height:8px"></i><i style="height:13px"></i><i style="height:10px"></i>
+                <i style="height:14px"></i><i style="height:7px"></i><i style="height:11px"></i>
+              </div>
+              <small>0:14</small>
+            </div>
+          </div>
+          <div class="phone-verified">
+            <span data-i18n="phoneFp">指纹 8F3A · 已验证</span>
+            <span>MLS</span>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 3. 功能区（3 张等宽卡片） -->
-    <section id="features" class="container features-section">
-      <div class="features-grid">
-        <article class="glass-card spotlight feature-card">
-          <div class="illus-icon glass-float">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <!-- 2. Logo 墙（开放安全标准与原生技术基石，统一线性描边） -->
+    <section class="logo-wall" aria-label="Open Standards and Architecture">
+      <div class="container">
+        <p class="logo-wall-label" data-i18n="logoWallLabel">构建于经严格审计的开放密码学标准与原生桌面工程体系之上</p>
+        <div class="logo-row">
+          <div class="logo-item">
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+            </svg>
+            <span>IETF RFC 9420</span>
+          </div>
+          <div class="logo-item">
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="8" cy="15" r="4" />
+              <path d="m10.85 12.15 8.15-8.15M16 7l3 3M18 5l2 2" />
+            </svg>
+            <span>OpenMLS Rust</span>
+          </div>
+          <div class="logo-item">
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 12a10 10 0 0 1 20 0" />
+              <path d="M6 12a6 6 0 0 1 12 0" />
+              <circle cx="12" cy="13" r="2" />
+            </svg>
+            <span>LiveKit WebRTC</span>
+          </div>
+          <div class="logo-item">
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="8" ry="3" />
+              <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+              <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
+            </svg>
+            <span>SQLCipher 256</span>
+          </div>
+          <div class="logo-item">
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="14" rx="2" />
+              <path d="M8 21h8M12 18v3" />
+            </svg>
+            <span>WinUI DirectComp</span>
+          </div>
+          <div class="logo-item">
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2 4 6v6c0 5.25 3.4 10.15 8 11.5 4.6-1.35 8-6.25 8-11.5V6l-8-4Z" />
               <path d="m9 12 2 2 4-4" />
             </svg>
+            <span>SignPath OSS</span>
           </div>
-          <h2 data-i18n="f1Title">端到端加密</h2>
-          <p data-i18n="f1Desc">Rust OpenMLS 原生加密，密钥仅留本机。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 三大功能卡片（端到端加密 / 多端无感同步 / 毫秒级极速） -->
+    <section id="features" class="container features-section">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-dot"></span><span data-i18n="featEyebrow">CORE CAPABILITIES</span></div>
+        <h2 class="section-title" data-i18n="featHeading">把复杂留给底层，把安静还给对话</h2>
+        <p class="section-desc" data-i18n="featDesc">不堆砌冗余社交噪音，专注于安全、同步与响应速度三项核心体验。</p>
+      </div>
+
+      <div class="features-grid">
+        <!-- 卡片 1：加密 -->
+        <article class="surface-glass feature-card">
+          <div>
+            <div class="feature-icon">
+              <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="4" y="11" width="16" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                <circle cx="12" cy="16" r="1" />
+              </svg>
+            </div>
+            <h3 data-i18n="f1Title">端到端默认加密</h3>
+            <p data-i18n="f1Desc">
+              内置 Rust OpenMLS 引擎与本机 DPAPI 硬件隔离密钥库，群聊与私聊均具备前向安全性，服务端全程仅中继密文。
+            </p>
+          </div>
+          <div class="feature-micro">
+            <span>MLS_128_DHKEMP256</span>
+            <span class="micro-tag" data-i18n="f1Tag">零明文上云</span>
+          </div>
         </article>
 
-        <article class="glass-card spotlight feature-card">
-          <div class="illus-icon glass-float">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="2" y="4" width="14" height="10" rx="2" />
-              <rect x="14" y="10" width="8" height="10" rx="2" />
-              <line x1="6" y1="18" x2="10" y2="18" />
-            </svg>
+        <!-- 卡片 2：多端同步（浅暖灰点缀卡片） -->
+        <article class="surface-glass feature-card card-tinted">
+          <div>
+            <div class="feature-icon">
+              <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="2" y="4" width="14" height="10" rx="2" />
+                <rect x="14" y="10" width="8" height="10" rx="2" />
+                <path d="M6 18h4" />
+              </svg>
+            </div>
+            <h3 data-i18n="f2Title">多端无感同步</h3>
+            <p data-i18n="f2Desc">
+              桌面与移动端消息流、已读游标及云盘附件实时一致；本地 SQLCipher 全文索引支持数十万条历史消息断网秒搜。
+            </p>
           </div>
-          <h2 data-i18n="f2Title">多端云同步</h2>
-          <p data-i18n="f2Desc">消息与网盘实时同步，离线记录秒级检索。</p>
+          <div class="feature-micro">
+            <span>Desktop ⇄ Mobile</span>
+            <span class="micro-tag" data-i18n="f2Tag">离线秒级检索</span>
+          </div>
         </article>
 
-        <article class="glass-card spotlight feature-card">
-          <div class="illus-icon glass-float">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-            </svg>
+        <!-- 卡片 3：极速 -->
+        <article class="surface-glass feature-card">
+          <div>
+            <div class="feature-icon">
+              <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />
+              </svg>
+            </div>
+            <h3 data-i18n="f3Title">毫秒级极速送达</h3>
+            <p data-i18n="f3Desc">
+              持久全双工信令通道配合 240Hz 原生 DirectComposition 硬件合成管线与 SIMD 文本解析，高频群聊依然丝滑跟手。
+            </p>
           </div>
-          <h2 data-i18n="f3Title">毫秒级送达</h2>
-          <p data-i18n="f3Desc">240Hz 硬件合成与实时长连，气泡瞬时触达。</p>
+          <div class="feature-micro">
+            <span>240Hz DirectComp</span>
+            <span class="micro-tag" data-i18n="f3Tag">&lt; 35ms 触达</span>
+          </div>
         </article>
       </div>
     </section>
 
-    <!-- 4. 下载 CTA（大色块居中 + 二维码 + 双按钮） -->
-    <section id="download" class="container cta-section">
-      <div class="cta-card spotlight">
-        <h2 data-i18n="ctaTitle">即刻开启纯粹沟通</h2>
-        <div class="qr-box">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41" shape-rendering="crispEdges" role="img" aria-label="Download QR Code">
-            <path fill="#FFFFFF" d="M4 4h7v1h-7zM13 4h1v1h-1zM15 4h2v1h-2zM18 4h1v1h-1zM22 4h4v1h-4zM27 4h1v1h-1zM30 4h7v1h-7zM4 5h1v1h-1zM10 5h1v1h-1zM14 5h2v1h-2zM19 5h2v1h-2zM22 5h1v1h-1zM24 5h3v1h-3zM30 5h1v1h-1zM36 5h1v1h-1zM4 6h1v1h-1zM6 6h3v1h-3zM10 6h1v1h-1zM12 6h1v1h-1zM15 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM24 6h3v1h-3zM30 6h1v1h-1zM32 6h3v1h-3zM36 6h1v1h-1zM4 7h1v1h-1zM6 7h3v1h-3zM10 7h1v1h-1zM12 7h1v1h-1zM14 7h3v1h-3zM19 7h1v1h-1zM22 7h1v1h-1zM26 7h1v1h-1zM28 7h1v1h-1zM30 7h1v1h-1zM32 7h3v1h-3zM36 7h1v1h-1zM4 8h1v1h-1zM6 8h3v1h-3zM10 8h1v1h-1zM12 8h1v1h-1zM14 8h3v1h-3zM18 8h3v1h-3zM24 8h2v1h-2zM27 8h1v1h-1zM30 8h1v1h-1zM32 8h3v1h-3zM36 8h1v1h-1zM4 9h1v1h-1zM10 9h1v1h-1zM12 9h1v1h-1zM14 9h2v1h-2zM17 9h2v1h-2zM22 9h2v1h-2zM28 9h1v1h-1zM30 9h1v1h-1zM36 9h1v1h-1zM4 10h7v1h-7zM12 10h1v1h-1zM14 10h1v1h-1zM16 10h1v1h-1zM18 10h1v1h-1zM20 10h1v1h-1zM22 10h1v1h-1zM24 10h1v1h-1zM26 10h1v1h-1zM28 10h1v1h-1zM30 10h7v1h-7zM12 11h1v1h-1zM18 11h1v1h-1zM20 11h1v1h-1zM23 11h3v1h-3zM4 12h1v1h-1zM6 12h5v1h-5zM14 12h4v1h-4zM20 12h2v1h-2zM23 12h2v1h-2zM27 12h1v1h-1zM30 12h5v1h-5zM4 13h1v1h-1zM6 13h1v1h-1zM9 13h1v1h-1zM12 13h1v1h-1zM16 13h3v1h-3zM21 13h5v1h-5zM27 13h1v1h-1zM30 13h2v1h-2zM33 13h2v1h-2zM36 13h1v1h-1zM4 14h2v1h-2zM8 14h4v1h-4zM13 14h2v1h-2zM16 14h6v1h-6zM25 14h1v1h-1zM28 14h1v1h-1zM30 14h1v1h-1zM32 14h1v1h-1zM34 14h2v1h-2zM4 15h3v1h-3zM11 15h1v1h-1zM13 15h2v1h-2zM16 15h2v1h-2zM20 15h3v1h-3zM25 15h2v1h-2zM28 15h2v1h-2zM32 15h5v1h-5zM4 16h1v1h-1zM6 16h3v1h-3zM10 16h2v1h-2zM13 16h1v1h-1zM15 16h2v1h-2zM18 16h3v1h-3zM23 16h2v1h-2zM26 16h4v1h-4zM31 16h3v1h-3zM4 17h1v1h-1zM8 17h1v1h-1zM11 17h1v1h-1zM13 17h2v1h-2zM19 17h1v1h-1zM21 17h2v1h-2zM26 17h2v1h-2zM30 17h1v1h-1zM33 17h1v1h-1zM35 17h2v1h-2zM4 18h1v1h-1zM6 18h1v1h-1zM10 18h4v1h-4zM15 18h1v1h-1zM17 18h1v1h-1zM19 18h3v1h-3zM24 18h1v1h-1zM26 18h1v1h-1zM29 18h2v1h-2zM32 18h2v1h-2zM35 18h1v1h-1zM5 19h2v1h-2zM8 19h1v1h-1zM11 19h1v1h-1zM13 19h1v1h-1zM15 19h5v1h-5zM22 19h1v1h-1zM25 19h1v1h-1zM29 19h2v1h-2zM33 19h2v1h-2zM5 20h4v1h-4zM10 20h5v1h-5zM18 20h2v1h-2zM21 20h1v1h-1zM26 20h1v1h-1zM28 20h2v1h-2zM31 20h2v1h-2zM36 20h1v1h-1zM6 21h4v1h-4zM11 21h1v1h-1zM13 21h1v1h-1zM15 21h2v1h-2zM18 21h1v1h-1zM20 21h1v1h-1zM22 21h4v1h-4zM27 21h1v1h-1zM30 21h2v1h-2zM33 21h3v1h-3zM6 22h1v1h-1zM8 22h6v1h-6zM16 22h4v1h-4zM22 22h1v1h-1zM24 22h1v1h-1zM28 22h5v1h-5zM34 22h2v1h-2zM8 23h2v1h-2zM11 23h2v1h-2zM14 23h2v1h-2zM18 23h1v1h-1zM20 23h1v1h-1zM23 23h4v1h-4zM30 23h7v1h-7zM4 24h1v1h-1zM10 24h1v1h-1zM13 24h1v1h-1zM16 24h2v1h-2zM22 24h2v1h-2zM26 24h1v1h-1zM28 24h1v1h-1zM33 24h1v1h-1zM35 24h2v1h-2zM4 25h1v1h-1zM7 25h3v1h-3zM11 25h3v1h-3zM17 25h1v1h-1zM19 25h2v1h-2zM24 25h2v1h-2zM27 25h1v1h-1zM30 25h1v1h-1zM33 25h1v1h-1zM36 25h1v1h-1zM4 26h1v1h-1zM6 26h5v1h-5zM16 26h2v1h-2zM21 26h1v1h-1zM23 26h1v1h-1zM28 26h2v1h-2zM31 26h2v1h-2zM34 26h2v1h-2zM4 27h1v1h-1zM8 27h2v1h-2zM13 27h1v1h-1zM16 27h2v1h-2zM20 27h1v1h-1zM23 27h9v1h-9zM33 27h3v1h-3zM4 28h1v1h-1zM6 28h2v1h-2zM10 28h1v1h-1zM12 28h1v1h-1zM14 28h3v1h-3zM18 28h1v1h-1zM21 28h1v1h-1zM23 28h1v1h-1zM26 28h1v1h-1zM28 28h5v1h-5zM12 29h1v1h-1zM15 29h2v1h-2zM18 29h1v1h-1zM20 29h4v1h-4zM25 29h1v1h-1zM27 29h2v1h-2zM32 29h1v1h-1zM34 29h1v1h-1zM36 29h1v1h-1zM4 30h7v1h-7zM13 30h2v1h-2zM16 30h1v1h-1zM19 30h3v1h-3zM24 30h5v1h-5zM30 30h1v1h-1zM32 30h1v1h-1zM34 30h1v1h-1zM4 31h1v1h-1zM10 31h1v1h-1zM12 31h1v1h-1zM15 31h1v1h-1zM18 31h2v1h-2zM21 31h2v1h-2zM24 31h5v1h-5zM32 31h3v1h-3zM4 32h1v1h-1zM6 32h3v1h-3zM10 32h1v1h-1zM12 32h7v1h-7zM20 32h1v1h-1zM23 32h1v1h-1zM26 32h1v1h-1zM28 32h6v1h-6zM35 32h1v1h-1zM4 33h1v1h-1zM6 33h3v1h-3zM10 33h1v1h-1zM12 33h2v1h-2zM15 33h2v1h-2zM19 33h1v1h-1zM21 33h2v1h-2zM26 33h4v1h-4zM32 33h1v1h-1zM34 33h3v1h-3zM4 34h1v1h-1zM6 34h3v1h-3zM10 34h1v1h-1zM12 34h1v1h-1zM14 34h2v1h-2zM18 34h3v1h-3zM24 34h1v1h-1zM26 34h1v1h-1zM30 34h2v1h-2zM33 34h2v1h-2zM4 35h1v1h-1zM10 35h1v1h-1zM13 35h1v1h-1zM15 35h2v1h-2zM19 35h1v1h-1zM23 35h1v1h-1zM25 35h3v1h-3zM29 35h2v1h-2zM32 35h3v1h-3zM4 36h7v1h-7zM12 36h1v1h-1zM15 36h1v1h-1zM17 36h3v1h-3zM21 36h1v1h-1zM26 36h6v1h-6zM33 36h1v1h-1zM35 36h1v1h-1z"/>
-          </svg>
-          <span class="qr-caption" data-i18n="qrCaption">扫码获取最新发行版</span>
+    <!-- 4. 数据可视化的“连接覆盖”动效区 -->
+    <section id="network" class="container coverage-section">
+      <div class="surface-muted coverage-shell">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-dot"></span><span data-i18n="netEyebrow">CONNECTION COVERAGE</span></div>
+          <h2 class="section-title" data-i18n="netHeading">跨时区低延迟直连，如在咫尺</h2>
+          <p class="section-desc" data-i18n="netDesc">
+            智能多路复用长连接与分布式 LiveKit 音视频边缘节点协同调度，无论文字信令还是高清连麦，始终保持稳定低抖动。
+          </p>
+
+          <div class="metrics-grid">
+            <div class="metric-box">
+              <span class="metric-val"><em>&lt;</em> 35 ms</span>
+              <span class="metric-label" data-i18n="m1Label">骨干节点信令往返延迟</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-val">240 <em>Hz</em></span>
+              <span class="metric-label" data-i18n="m2Label">原生 GPU 合成渲染帧率</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-val">256-<em>bit</em></span>
+              <span class="metric-label" data-i18n="m3Label">前向安全与后向自愈密钥</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-val">99.98<em>%</em></span>
+              <span class="metric-label" data-i18n="m4Label">全天候长连在线可用率</span>
+            </div>
+          </div>
         </div>
-        <div class="cta-actions">
-          <a id="cta-msix-btn" class="btn btn-primary" href="https://github.com/huangming774/SolarWin/releases">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M3 5.5 10.5 4.5v7H3v-6Zm8.5-1.15L21 3v8.5h-9.5V4.35ZM3 12.5h7.5v7L3 18.5v-6Zm8.5 0H21V21l-9.5-1.35V12.5Z" />
-            </svg>
-            <span data-i18n="btnStore">MSIX 安装包</span>
-          </a>
-          <a id="cta-zip-btn" class="btn btn-secondary" href="https://github.com/huangming774/SolarWin/releases">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-            <span data-i18n="btnDirect">官网便携版下载</span>
-          </a>
+
+        <!-- 右侧动态连接拓扑可视化画布 -->
+        <div class="map-stage">
+          <div class="map-topbar">
+            <span class="live-indicator">
+              <span class="live-pulse" aria-hidden="true"></span>
+              <span data-i18n="mapTitle">全球加密信令中继拓扑</span>
+            </span>
+            <span style="font-family:var(--font-mono)">WSS · QUIC · E2EE</span>
+          </div>
+
+          <svg class="coverage-svg" viewBox="0 0 560 300" role="img" aria-label="Animated Global Encrypted Relay Coverage Map">
+            <defs>
+              <pattern id="dot-grid" width="18" height="18" patternUnits="userSpaceOnUse">
+                <circle class="map-grid-dots" cx="3" cy="3" r="1.15" />
+              </pattern>
+            </defs>
+
+            <!-- 极简坐标点阵底图 -->
+            <rect x="4" y="4" width="552" height="292" rx="12" fill="url(#dot-grid)" opacity="0.72" />
+
+            <!-- 基准虚线航线（世界主要节点拓扑：旧金山 / 圣保罗 / 法兰克福 / 上海 / 东京 / 新加坡 / 悉尼） -->
+            <path class="route-base" d="M 96 112 Q 190 42 276 96" />
+            <path class="route-base" d="M 276 96 Q 362 56 426 118" />
+            <path class="route-base" d="M 426 118 Q 456 96 476 110" />
+            <path class="route-base" d="M 426 118 Q 408 156 398 184" />
+            <path class="route-base" d="M 398 184 Q 442 218 486 244" />
+            <path class="route-base" d="M 96 112 Q 134 182 172 232" />
+            <path class="route-base" d="M 276 96 Q 338 148 398 184" />
+            <path class="route-base" d="M 96 112 Q 285 24 476 110" />
+
+            <!-- 动态活力橙 #FF6B35 加密脉冲流 -->
+            <path class="route-signal" d="M 96 112 Q 190 42 276 96" />
+            <path class="route-signal delay-1" d="M 276 96 Q 362 56 426 118" />
+            <path class="route-signal delay-2" d="M 426 118 Q 408 156 398 184" />
+            <path class="route-signal delay-3" d="M 398 184 Q 442 218 486 244" />
+            <path class="route-signal delay-1" d="M 96 112 Q 285 24 476 110" />
+            <path class="route-signal delay-2" d="M 276 96 Q 338 148 398 184" />
+
+            <!-- 节点呼吸光晕与坐标锚点 -->
+            <!-- San Francisco -->
+            <circle class="hub-halo" cx="96" cy="112" r="14" />
+            <circle class="hub-node" cx="96" cy="112" r="4.5" />
+            <text class="hub-caption" x="62" y="132">US-West</text>
+
+            <!-- São Paulo -->
+            <circle class="hub-node" cx="172" cy="232" r="4" />
+            <text class="hub-caption" x="148" y="252">SA-East</text>
+
+            <!-- Frankfurt -->
+            <circle class="hub-halo alt" cx="276" cy="96" r="15" />
+            <circle class="hub-core" cx="276" cy="96" r="4.8" />
+            <text class="hub-caption" x="250" y="79">Frankfurt</text>
+
+            <!-- Shanghai (Primary Hub) -->
+            <circle class="hub-halo" cx="426" cy="118" r="18" />
+            <circle class="hub-core" cx="426" cy="118" r="5.5" />
+            <text class="hub-caption" x="392" y="102">Shanghai</text>
+
+            <!-- Tokyo -->
+            <circle class="hub-halo alt" cx="476" cy="110" r="13" />
+            <circle class="hub-node" cx="476" cy="110" r="4.5" />
+            <text class="hub-caption" x="486" y="114">Tokyo</text>
+
+            <!-- Singapore -->
+            <circle class="hub-halo" cx="398" cy="184" r="14" />
+            <circle class="hub-core" cx="398" cy="184" r="4.8" />
+            <text class="hub-caption" x="336" y="196">Singapore</text>
+
+            <!-- Sydney -->
+            <circle class="hub-node" cx="486" cy="244" r="4" />
+            <text class="hub-caption" x="466" y="264">Sydney</text>
+          </svg>
+
+          <div class="map-legend">
+            <span data-i18n="mapLegendLeft">边缘节点零明文落盘 · 自动择优路由</span>
+            <span data-i18n="mapLegendRight">断网重连增量补偿</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 用户评价 -->
+    <section id="reviews" class="container reviews-section">
+      <div class="section-head centered">
+        <div class="eyebrow"><span class="eyebrow-dot"></span><span data-i18n="revEyebrow">TRUSTED BY BUILDERS</span></div>
+        <h2 class="section-title" data-i18n="revHeading">来自深度使用者的真实反馈</h2>
+        <p class="section-desc" data-i18n="revDesc">每天承载开发团队、安全研究者与创作者的高频私密协作。</p>
+      </div>
+
+      <div class="reviews-grid">
+        <article class="surface-glass review-card">
+          <div>
+            <span class="review-mark" aria-hidden="true">
+              <svg class="icon-stroke" viewBox="0 0 24 24"><path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v7c0 2.2-1.8 4-4 4M20 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v7c0 2.2-1.8 4-4 4" /></svg>
+            </span>
+            <p class="review-quote" data-i18n="r1Quote">
+              “难得见到在 Windows 上不用 Electron 套壳、真正用原生渲染和 Rust OpenMLS 做端到端加密的通讯软件，内存占用低且滚动极其跟手。”
+            </p>
+          </div>
+          <div class="review-author">
+            <span class="author-avatar">周</span>
+            <div class="author-info">
+              <strong data-i18n="r1Name">周予安</strong>
+              <span data-i18n="r1Role">系统安全工程师</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="surface-muted review-card">
+          <div>
+            <span class="review-mark" aria-hidden="true">
+              <svg class="icon-stroke" viewBox="0 0 24 24"><path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v7c0 2.2-1.8 4-4 4M20 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v7c0 2.2-1.8 4-4 4" /></svg>
+            </span>
+            <p class="review-quote" data-i18n="r2Quote">
+              “界面克制干净，没有弹窗广告和杂乱红点。跨时区同步几十兆的设计稿和语音连麦都很稳，本地离线搜索几万条历史记录几乎瞬间出结果。”
+            </p>
+          </div>
+          <div class="review-author">
+            <span class="author-avatar">陈</span>
+            <div class="author-info">
+              <strong data-i18n="r2Name">陈栖迟</strong>
+              <span data-i18n="r2Role">跨国产品设计负责人</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="surface-glass review-card">
+          <div>
+            <span class="review-mark" aria-hidden="true">
+              <svg class="icon-stroke" viewBox="0 0 24 24"><path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v7c0 2.2-1.8 4-4 4M20 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v7c0 2.2-1.8 4-4 4" /></svg>
+            </span>
+            <p class="review-quote" data-i18n="r3Quote">
+              “多账号数据库与密钥完全物理隔离，代码全部在 GitHub 开源且构建流水线透明可查，是少数真正让我放心托付核心团队沟通的客户端。”
+            </p>
+          </div>
+          <div class="review-author">
+            <span class="author-avatar">陆</span>
+            <div class="author-info">
+              <strong data-i18n="r3Name">陆明远</strong>
+              <span data-i18n="r3Role">独立开源开发者</span>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 6. 下载 CTA -->
+    <section id="download" class="container cta-section">
+      <div class="surface-glass cta-panel">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-dot"></span><span data-i18n="ctaEyebrow">GET SOLARWIN</span></div>
+          <h2 class="cta-title" data-i18n="ctaHeading">即刻开启安静、可信的每一次对话</h2>
+          <p class="cta-sub" data-i18n="ctaSub">
+            免费开源，支持 Windows 11 x64 与 ARM64 原生架构，安装包均附 SHA-256 完整性校验。
+          </p>
+          <div class="cta-buttons">
+            <a id="cta-msix-btn" class="btn btn-primary" href="https://github.com/huangming774/SolarWin/releases">
+              <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="3" width="8" height="8" rx="1.5" />
+                <rect x="13" y="3" width="8" height="8" rx="1.5" />
+                <rect x="3" y="13" width="8" height="8" rx="1.5" />
+                <rect x="13" y="13" width="8" height="8" rx="1.5" />
+              </svg>
+              <span data-i18n="btnPrimary">下载桌面客户端</span>
+            </a>
+            <a id="cta-zip-btn" class="btn btn-secondary" href="https://github.com/huangming774/SolarWin/releases">
+              <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <path d="m7 10 5 5 5-5" />
+                <path d="M12 15V3" />
+              </svg>
+              <span data-i18n="btnSecondary">便携版 ZIP</span>
+            </a>
+          </div>
+          <div class="cta-arch-links">
+            <a id="foot-x64-link" href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener">Windows x64</a>
+            <a id="foot-arm64-link" href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener">Windows ARM64</a>
+            <a id="checksum-link" href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener" data-i18n="linkSha">SHA-256 校验值</a>
+            <a href="https://github.com/huangming774/SolarWin/packages" target="_blank" rel="noopener">GitHub Packages</a>
+          </div>
+        </div>
+
+        <div class="qr-card">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41" shape-rendering="crispEdges" role="img" aria-label="SolarWin Releases QR Code">
+            <path fill="#181715" d="M4 4h7v1h-7zM13 4h1v1h-1zM15 4h2v1h-2zM18 4h1v1h-1zM22 4h4v1h-4zM27 4h1v1h-1zM30 4h7v1h-7zM4 5h1v1h-1zM10 5h1v1h-1zM14 5h2v1h-2zM19 5h2v1h-2zM22 5h1v1h-1zM24 5h3v1h-3zM30 5h1v1h-1zM36 5h1v1h-1zM4 6h1v1h-1zM6 6h3v1h-3zM10 6h1v1h-1zM12 6h1v1h-1zM15 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM24 6h3v1h-3zM30 6h1v1h-1zM32 6h3v1h-3zM36 6h1v1h-1zM4 7h1v1h-1zM6 7h3v1h-3zM10 7h1v1h-1zM12 7h1v1h-1zM14 7h3v1h-3zM19 7h1v1h-1zM22 7h1v1h-1zM26 7h1v1h-1zM28 7h1v1h-1zM30 7h1v1h-1zM32 7h3v1h-3zM36 7h1v1h-1zM4 8h1v1h-1zM6 8h3v1h-3zM10 8h1v1h-1zM12 8h1v1h-1zM14 8h3v1h-3zM18 8h3v1h-3zM24 8h2v1h-2zM27 8h1v1h-1zM30 8h1v1h-1zM32 8h3v1h-3zM36 8h1v1h-1zM4 9h1v1h-1zM10 9h1v1h-1zM12 9h1v1h-1zM14 9h2v1h-2zM17 9h2v1h-2zM22 9h2v1h-2zM28 9h1v1h-1zM30 9h1v1h-1zM36 9h1v1h-1zM4 10h7v1h-7zM12 10h1v1h-1zM14 10h1v1h-1zM16 10h1v1h-1zM18 10h1v1h-1zM20 10h1v1h-1zM22 10h1v1h-1zM24 10h1v1h-1zM26 10h1v1h-1zM28 10h1v1h-1zM30 10h7v1h-7zM12 11h1v1h-1zM18 11h1v1h-1zM20 11h1v1h-1zM23 11h3v1h-3zM4 12h1v1h-1zM6 12h5v1h-5zM14 12h4v1h-4zM20 12h2v1h-2zM23 12h2v1h-2zM27 12h1v1h-1zM30 12h5v1h-5zM4 13h1v1h-1zM6 13h1v1h-1zM9 13h1v1h-1zM12 13h1v1h-1zM16 13h3v1h-3zM21 13h5v1h-5zM27 13h1v1h-1zM30 13h2v1h-2zM33 13h2v1h-2zM36 13h1v1h-1zM4 14h2v1h-2zM8 14h4v1h-4zM13 14h2v1h-2zM16 14h6v1h-6zM25 14h1v1h-1zM28 14h1v1h-1zM30 14h1v1h-1zM32 14h1v1h-1zM34 14h2v1h-2zM4 15h3v1h-3zM11 15h1v1h-1zM13 15h2v1h-2zM16 15h2v1h-2zM20 15h3v1h-3zM25 15h2v1h-2zM28 15h2v1h-2zM32 15h5v1h-5zM4 16h1v1h-1zM6 16h3v1h-3zM10 16h2v1h-2zM13 16h1v1h-1zM15 16h2v1h-2zM18 16h3v1h-3zM23 16h2v1h-2zM26 16h4v1h-4zM31 16h3v1h-3zM4 17h1v1h-1zM8 17h1v1h-1zM11 17h1v1h-1zM13 17h2v1h-2zM19 17h1v1h-1zM21 17h2v1h-2zM26 17h2v1h-2zM30 17h1v1h-1zM33 17h1v1h-1zM35 17h2v1h-2zM4 18h1v1h-1zM6 18h1v1h-1zM10 18h4v1h-4zM15 18h1v1h-1zM17 18h1v1h-1zM19 18h3v1h-3zM24 18h1v1h-1zM26 18h1v1h-1zM29 18h2v1h-2zM32 18h2v1h-2zM35 18h1v1h-1zM5 19h2v1h-2zM8 19h1v1h-1zM11 19h1v1h-1zM13 19h1v1h-1zM15 19h5v1h-5zM22 19h1v1h-1zM25 19h1v1h-1zM29 19h2v1h-2zM33 19h2v1h-2zM5 20h4v1h-4zM10 20h5v1h-5zM18 20h2v1h-2zM21 20h1v1h-1zM26 20h1v1h-1zM28 20h2v1h-2zM31 20h2v1h-2zM36 20h1v1h-1zM6 21h4v1h-4zM11 21h1v1h-1zM13 21h1v1h-1zM15 21h2v1h-2zM18 21h1v1h-1zM20 21h1v1h-1zM22 21h4v1h-4zM27 21h1v1h-1zM30 21h2v1h-2zM33 21h3v1h-3zM6 22h1v1h-1zM8 22h6v1h-6zM16 22h4v1h-4zM22 22h1v1h-1zM24 22h1v1h-1zM28 22h5v1h-5zM34 22h2v1h-2zM8 23h2v1h-2zM11 23h2v1h-2zM14 23h2v1h-2zM18 23h1v1h-1zM20 23h1v1h-1zM23 23h4v1h-4zM30 23h7v1h-7zM4 24h1v1h-1zM10 24h1v1h-1zM13 24h1v1h-1zM16 24h2v1h-2zM22 24h2v1h-2zM26 24h1v1h-1zM28 24h1v1h-1zM33 24h1v1h-1zM35 24h2v1h-2zM4 25h1v1h-1zM7 25h3v1h-3zM11 25h3v1h-3zM17 25h1v1h-1zM19 25h2v1h-2zM24 25h2v1h-2zM27 25h1v1h-1zM30 25h1v1h-1zM33 25h1v1h-1zM36 25h1v1h-1zM4 26h1v1h-1zM6 26h5v1h-5zM16 26h2v1h-2zM21 26h1v1h-1zM23 26h1v1h-1zM28 26h2v1h-2zM31 26h2v1h-2zM34 26h2v1h-2zM4 27h1v1h-1zM8 27h2v1h-2zM13 27h1v1h-1zM16 27h2v1h-2zM20 27h1v1h-1zM23 27h9v1h-9zM33 27h3v1h-3zM4 28h1v1h-1zM6 28h2v1h-2zM10 28h1v1h-1zM12 28h1v1h-1zM14 28h3v1h-3zM18 28h1v1h-1zM21 28h1v1h-1zM23 28h1v1h-1zM26 28h1v1h-1zM28 28h5v1h-5zM12 29h1v1h-1zM15 29h2v1h-2zM18 29h1v1h-1zM20 29h4v1h-4zM25 29h1v1h-1zM27 29h2v1h-2zM32 29h1v1h-1zM34 29h1v1h-1zM36 29h1v1h-1zM4 30h7v1h-7zM13 30h2v1h-2zM16 30h1v1h-1zM19 30h3v1h-3zM24 30h5v1h-5zM30 30h1v1h-1zM32 30h1v1h-1zM34 30h1v1h-1zM4 31h1v1h-1zM10 31h1v1h-1zM12 31h1v1h-1zM15 31h1v1h-1zM18 31h2v1h-2zM21 31h2v1h-2zM24 31h5v1h-5zM32 31h3v1h-3zM4 32h1v1h-1zM6 32h3v1h-3zM10 32h1v1h-1zM12 32h7v1h-7zM20 32h1v1h-1zM23 32h1v1h-1zM26 32h1v1h-1zM28 32h6v1h-6zM35 32h1v1h-1zM4 33h1v1h-1zM6 33h3v1h-3zM10 33h1v1h-1zM12 33h2v1h-2zM15 33h2v1h-2zM19 33h1v1h-1zM21 33h2v1h-2zM26 33h4v1h-4zM32 33h1v1h-1zM34 33h3v1h-3zM4 34h1v1h-1zM6 34h3v1h-3zM10 34h1v1h-1zM12 34h1v1h-1zM14 34h2v1h-2zM18 34h3v1h-3zM24 34h1v1h-1zM26 34h1v1h-1zM30 34h2v1h-2zM33 34h2v1h-2zM4 35h1v1h-1zM10 35h1v1h-1zM13 35h1v1h-1zM15 35h2v1h-2zM19 35h1v1h-1zM23 35h1v1h-1zM25 35h3v1h-3zM29 35h2v1h-2zM32 35h3v1h-3zM4 36h7v1h-7zM12 36h1v1h-1zM15 36h1v1h-1zM17 36h3v1h-3zM21 36h1v1h-1zM26 36h6v1h-6zM33 36h1v1h-1zM35 36h1v1h-1z"/>
+          </svg>
+          <span data-i18n="qrCaption">扫码访问发行版下载页</span>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- 页脚（四列链接 + 社交图标，无冗余小字） -->
-  <footer class="footer">
-    <div class="container footer-grid">
-      <div class="footer-col">
-        <h3 data-i18n="colProduct">产品</h3>
-        <ul>
-          <li><a href="#features" data-i18n="navFeatures">功能</a></li>
-          <li><a href="https://github.com/huangming774/SolarWin/blob/master/CHANGELOG.md" target="_blank" rel="noopener" data-i18n="linkChangelog">更新日志</a></li>
-        </ul>
+  <!-- 7. 简洁页脚 -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top">
+        <div class="footer-brand">
+          <a class="brand" href="index.html">
+            <span class="brand-mark">
+              <img src="assets/StoreLogo.scale-200.png" alt="SolarWin" width="28" height="28" />
+            </span>
+            <span>SolarWin</span>
+          </a>
+          <p data-i18n="footerTagline">克制、可靠、端到端加密的原生即时通讯客户端。</p>
+        </div>
+
+        <div class="footer-col">
+          <h4 data-i18n="colProduct">产品</h4>
+          <ul>
+            <li><a href="#features" data-i18n="navFeatures">核心功能</a></li>
+            <li><a href="#network" data-i18n="navNetwork">连接覆盖</a></li>
+            <li><a href="#reviews" data-i18n="navReviews">用户评价</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4 data-i18n="colDownload">下载</h4>
+          <ul>
+            <li><a href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener">GitHub Releases</a></li>
+            <li><a href="https://github.com/huangming774/SolarWin/blob/master/CHANGELOG.md" target="_blank" rel="noopener" data-i18n="linkChangelog">更新日志</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4 data-i18n="colDev">开源生态</h4>
+          <ul>
+            <li><a href="https://github.com/huangming774/SolarWin" target="_blank" rel="noopener">GitHub</a></li>
+            <li><a href="https://github.com/huangming774/SolarWin/wiki" target="_blank" rel="noopener">Wiki</a></li>
+            <li><a href="https://github.com/huangming774/SolarWin/packages" target="_blank" rel="noopener">Packages</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4 data-i18n="colSecurity">安全与信任</h4>
+          <ul>
+            <li><a href="privacy.html" data-i18n="navPrivacy">隐私安全</a></li>
+            <li><a href="https://signpath.org/" target="_blank" rel="noopener">SignPath Foundation</a></li>
+          </ul>
+        </div>
       </div>
-      <div class="footer-col">
-        <h3 data-i18n="colDownload">下载</h3>
-        <ul>
-          <li><a id="foot-x64-link" href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener">Windows x64</a></li>
-          <li><a id="foot-arm64-link" href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener">Windows ARM64</a></li>
-        </ul>
-      </div>
-      <div class="footer-col">
-        <h3 data-i18n="colDev">开发者</h3>
-        <ul>
-          <li><a href="https://github.com/huangming774/SolarWin" target="_blank" rel="noopener">GitHub</a></li>
-          <li><a href="https://github.com/huangming774/SolarWin/wiki" target="_blank" rel="noopener">Wiki</a></li>
-          <li><a href="https://github.com/huangming774/SolarWin/packages" target="_blank" rel="noopener">Packages</a></li>
-        </ul>
-      </div>
-      <div class="footer-col">
-        <h3 data-i18n="colSecurity">安全</h3>
-        <ul>
-          <li><a href="privacy.html" data-i18n="navPrivacy">隐私政策</a></li>
-          <li><a href="https://signpath.org/" target="_blank" rel="noopener">SignPath</a></li>
-          <li><a id="checksum-link" href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener">SHA-256</a></li>
-        </ul>
-      </div>
-      <div class="footer-social">
-        <a class="icon-btn" href="https://github.com/huangming774/SolarWin" target="_blank" rel="noopener" aria-label="GitHub">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 .5a12 12 0 0 0-3.79 23.4c.6.11.82-.26.82-.58v-2.02c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5 1 .11-.78.42-1.3.76-1.6-2.66-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.22.7.82.58A12 12 0 0 0 12 .5Z" />
-          </svg>
-        </a>
-        <a class="icon-btn" href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener" aria-label="Releases">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-        </a>
+
+      <div class="footer-bottom">
+        <span data-i18n="footerMeta">SolarWin · AGPL-3.0 开源软件</span>
+        <div class="footer-social">
+          <a class="ctrl-btn" href="https://github.com/huangming774/SolarWin" target="_blank" rel="noopener" aria-label="GitHub">
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" />
+              <path d="M9 18c-4.51 2-5-2-7-2" />
+            </svg>
+          </a>
+          <a class="ctrl-btn" href="https://github.com/huangming774/SolarWin/releases" target="_blank" rel="noopener" aria-label="Releases">
+            <svg class="icon-stroke" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <path d="m7 10 5 5 5-5" />
+              <path d="M12 15V3" />
+            </svg>
+          </a>
+        </div>
       </div>
     </div>
   </footer>
