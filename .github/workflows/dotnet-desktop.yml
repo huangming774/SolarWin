@@ -58,6 +58,18 @@ jobs:
           name: mls-native-x64
           path: SolarWin.Mls.Native/target/win-x64/SolarWin.Mls.Native.dll
           if-no-files-found: error
+      - name: Pack SolarWin.Mls.Native NuGet package
+        shell: pwsh
+        run: |
+          [xml]$proj = Get-Content -LiteralPath 'SolarWin/SolarWin.csproj' -Raw
+          $ver = $proj.SelectSingleNode('/Project/PropertyGroup/Version').InnerText.Trim()
+          dotnet pack SolarWin.Mls.Native/dotnet/SolarWin.Mls.Native.csproj -c Release -p:PackageVersion="$ver" -o "$env:RUNNER_TEMP/nuget" --nologo
+          if ($LASTEXITCODE) { throw "dotnet pack failed ($LASTEXITCODE)." }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mls-nuget
+          path: ${{ runner.temp }}/nuget/*.nupkg
+          if-no-files-found: error
 
   package:
     needs: test
@@ -200,13 +212,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/download-artifact@v7
         with:
           pattern: SolarWin-*
           path: release-assets
           merge-multiple: true
-      - name: Publish all architectures
+      - uses: actions/download-artifact@v7
+        with:
+          name: mls-nuget
+          path: nuget-assets
+      - name: Publish all architectures to GitHub Release
         working-directory: release-assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -223,3 +240,36 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
           fi
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      - name: Publish SolarWin.Mls.Native to GitHub NuGet Packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OWNER_LC="${GITHUB_REPOSITORY_OWNER,,}"
+          dotnet nuget push "nuget-assets/*.nupkg" \
+            --source "https://nuget.pkg.github.com/${OWNER_LC}/index.json" \
+            --api-key "$GH_TOKEN" \
+            --skip-duplicate
+      - uses: oras-project/setup-oras@v2.0.5
+      - name: Publish release bundle to GitHub Packages (ghcr.io)
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          REPO_LC="${GITHUB_REPOSITORY,,}"
+          TAG="$GITHUB_REF_NAME"
+          VER="${TAG#v}"
+          echo "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          files=(*.zip *.msix *.cer SHA256SUMS.txt)
+          oras push "ghcr.io/${REPO_LC}:${TAG}" \
+            --artifact-type "application/vnd.solarwin.release.v1" \
+            --annotation "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --annotation "org.opencontainers.image.version=${VER}" \
+            --annotation "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --annotation "org.opencontainers.image.licenses=AGPL-3.0-only" \
+            --annotation "org.opencontainers.image.description=SolarWin Windows release packages (MSIX and Portable ZIP for x64, ARM64, x86)" \
+            "${files[@]}"
+          oras tag "ghcr.io/${REPO_LC}:${TAG}" "${VER}" "latest"

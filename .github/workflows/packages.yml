@@ -1,0 +1,135 @@
+name: Publish GitHub Packages
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "SolarWin.Mls.Native/**"
+      - "SolarWin/Services/IMlsNativeEngine.cs"
+      - "SolarWin/Services/MlsNativeEngine.cs"
+      - "SolarWin/Services/MlsNativeModels.cs"
+      - "SolarWin/Services/MlsNativeJsonOptions.cs"
+      - ".github/workflows/packages.yml"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag to mirror into ghcr.io (defaults to latest release)"
+        required: false
+        type: string
+
+concurrency:
+  group: solarwin-packages-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish-nuget:
+    name: Publish SolarWin.Mls.Native (NuGet)
+    runs-on: windows-2025-vs2026
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      - name: Install native build tools
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.89.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { throw 'Rust installation failed.' }
+          $perl = Get-Command perl -ErrorAction SilentlyContinue
+          if (!$perl -or $perl.Source -like '*\Git\*') {
+            if (!(Test-Path 'C:/Strawberry/perl/bin/perl.exe')) {
+              choco install strawberryperl --yes --no-progress
+              if ($LASTEXITCODE) { throw 'Perl installation failed.' }
+            }
+            'C:/Strawberry/perl/bin' >> $env:GITHUB_PATH
+          }
+          if (!(Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE) { throw 'NASM installation failed.' }
+            if (Test-Path 'C:/Program Files/NASM') {
+              'C:/Program Files/NASM' >> $env:GITHUB_PATH
+            }
+          }
+      - name: Build x64 OpenMLS native engine
+        shell: pwsh
+        run: ./SolarWin.Mls.Native/build-native.ps1
+      - name: Run native MLS FFI integration tests
+        shell: pwsh
+        env:
+          SOLARWIN_REQUIRE_NATIVE_MLS_TESTS: '1'
+        run: dotnet test SolarWin.Tests/SolarWin.Tests.csproj -c Release --arch x64 --filter "FullyQualifiedName~MlsNative" --nologo
+      - name: Pack and push SolarWin.Mls.Native to GitHub Packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [xml]$proj = Get-Content -LiteralPath 'SolarWin/SolarWin.csproj' -Raw
+          $ver = $proj.SelectSingleNode('/Project/PropertyGroup/Version').InnerText.Trim()
+          $outDir = Join-Path $env:RUNNER_TEMP 'nuget'
+          dotnet pack SolarWin.Mls.Native/dotnet/SolarWin.Mls.Native.csproj -c Release -p:PackageVersion="$ver" -o "$outDir" --nologo
+          if ($LASTEXITCODE) { throw "dotnet pack failed ($LASTEXITCODE)." }
+          $ownerLc = $env:GITHUB_REPOSITORY_OWNER.ToLowerInvariant()
+          dotnet nuget push "$outDir/*.nupkg" `
+            --source "https://nuget.pkg.github.com/$ownerLc/index.json" `
+            --api-key "$env:GH_TOKEN" `
+            --skip-duplicate
+          if ($LASTEXITCODE) { throw "dotnet nuget push failed ($LASTEXITCODE)." }
+
+  publish-oci:
+    name: Publish SolarWin Release Bundle (ghcr.io)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: oras-project/setup-oras@v2.0.5
+      - name: Mirror GitHub Release assets into ghcr.io
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p release-mirror
+          cd release-mirror
+
+          if [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          fi
+          if [[ -z "${TAG}" ]]; then
+            echo "No published GitHub Release found to mirror." >&2
+            exit 1
+          fi
+
+          VER="${TAG#v}"
+          REPO_LC="${GITHUB_REPOSITORY,,}"
+          echo "Mirroring release ${TAG} -> ghcr.io/${REPO_LC}:${TAG}"
+          gh release download "${TAG}" --repo "$GITHUB_REPOSITORY"
+
+          files=(*.zip *.msix *.cer SHA256SUMS*.txt)
+          if (( ${#files[@]} == 0 )); then
+            echo "Release ${TAG} contained no matching assets." >&2
+            exit 1
+          fi
+
+          echo "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          oras push "ghcr.io/${REPO_LC}:${TAG}" \
+            --artifact-type "application/vnd.solarwin.release.v1" \
+            --annotation "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --annotation "org.opencontainers.image.version=${VER}" \
+            --annotation "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --annotation "org.opencontainers.image.licenses=AGPL-3.0-only" \
+            --annotation "org.opencontainers.image.description=SolarWin Windows release packages (MSIX and Portable ZIP for x64, ARM64, x86)" \
+            "${files[@]}"
+
+          LATEST_TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          if [[ "${TAG}" == "${LATEST_TAG}" ]]; then
+            oras tag "ghcr.io/${REPO_LC}:${TAG}" "${VER}" "latest"
+          else
+            oras tag "ghcr.io/${REPO_LC}:${TAG}" "${VER}"
+          fi

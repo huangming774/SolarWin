@@ -133,6 +133,7 @@
     <Compile Include="..\SolarWin\Services\MlsRequestFactory.cs" Link="Services\MlsRequestFactory.cs" />
     <Compile Include="..\SolarWin\Services\MlsRoomSendPolicy.cs" Link="Services\MlsRoomSendPolicy.cs" />
     <Compile Include="..\SolarWin\Services\MlsNativeModels.cs" Link="Services\MlsNativeModels.cs" />
+    <Compile Include="..\SolarWin\Services\MlsNativeJsonOptions.cs" Link="Services\MlsNativeJsonOptions.cs" />
     <Compile Include="..\SolarWin\Services\IMlsNativeEngine.cs" Link="Services\IMlsNativeEngine.cs" />
     <Compile Include="..\SolarWin\Services\MlsNativeEngine.cs" Link="Services\MlsNativeEngine.cs" />
     <Compile Include="..\SolarWin\Data\IDbConnectionFactory.cs" Link="Data\IDbConnectionFactory.cs" />

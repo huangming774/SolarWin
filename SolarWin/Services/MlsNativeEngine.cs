@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
-using SolarWin.Helpers;
 
 namespace SolarWin.Services;
 
@@ -129,7 +128,7 @@ public sealed class MlsNativeEngine : IMlsNativeEngine
         try
         {
             if (_handle == 0) throw new ObjectDisposedException(nameof(MlsNativeEngine));
-            var serialized = JsonSerializer.SerializeToUtf8Bytes(request, JsonDefaults.Options);
+            var serialized = JsonSerializer.SerializeToUtf8Bytes(request, MlsNativeJsonOptions.Options);
             var requestJson = new byte[serialized.Length + 1]; // C ABI expects NUL-terminated UTF-8.
             serialized.CopyTo(requestJson, 0);
             CryptographicOperations.ZeroMemory(serialized);
@@ -184,7 +183,7 @@ public sealed class MlsNativeEngine : IMlsNativeEngine
     private static unsafe BridgeResponse<TValue>? DeserializeResponseFromPointer<TValue>(nint pointer)
     {
         var span = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)pointer);
-        return JsonSerializer.Deserialize<BridgeResponse<TValue>>(span, JsonDefaults.Options);
+        return JsonSerializer.Deserialize<BridgeResponse<TValue>>(span, MlsNativeJsonOptions.Options);
     }
 
     private sealed record BridgeResponse<T>(bool Ok, T? Value, string? Error);

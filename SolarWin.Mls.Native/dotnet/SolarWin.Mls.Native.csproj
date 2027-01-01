@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>SolarWin.Mls.Managed</AssemblyName>
+    <RootNamespace>SolarWin.Services</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+
+    <!-- GitHub Packages / NuGet Metadata -->
+    <IsPackable>true</IsPackable>
+    <PackageId>SolarWin.Mls.Native</PackageId>
+    <Version>2.0.10</Version>
+    <Authors>huangming774</Authors>
+    <Product>SolarWin MLS Native Engine</Product>
+    <Description>Native Windows x64 RFC 9420 Messaging Layer Security (Rust OpenMLS v0.8.1 + SQLCipher) engine and managed .NET 11 FFI bindings for SolarWin.</Description>
+    <PackageTags>mls;openmls;rfc9420;e2ee;sqlcipher;win-x64;solarwin</PackageTags>
+    <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
+    <PackageProjectUrl>https://huangming774.github.io/SolarWin/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/huangming774/SolarWin.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <IncludeSymbols>false</IncludeSymbols>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <MlsBuiltBinary>$(MSBuildThisFileDirectory)..\target\win-x64\SolarWin.Mls.Native.dll</MlsBuiltBinary>
+    <MlsFallbackBinary>$(MSBuildThisFileDirectory)..\runtimes\win-x64\native\SolarWin.Mls.Native.dll</MlsFallbackBinary>
+    <ResolvedMlsNativeBinary Condition="Exists('$(MlsBuiltBinary)')">$(MlsBuiltBinary)</ResolvedMlsNativeBinary>
+    <ResolvedMlsNativeBinary Condition="'$(ResolvedMlsNativeBinary)' == '' and Exists('$(MlsFallbackBinary)')">$(MlsFallbackBinary)</ResolvedMlsNativeBinary>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\SolarWin\Services\IMlsNativeEngine.cs" Link="IMlsNativeEngine.cs" />
+    <Compile Include="..\..\SolarWin\Services\MlsNativeModels.cs" Link="MlsNativeModels.cs" />
+    <Compile Include="..\..\SolarWin\Services\MlsNativeJsonOptions.cs" Link="MlsNativeJsonOptions.cs" />
+    <Compile Include="..\..\SolarWin\Services\MlsNativeEngine.cs" Link="MlsNativeEngine.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\SolarWin\Assets\StoreLogo.scale-200.png" Pack="true" PackagePath="\icon.png" />
+    <None Include="build\SolarWin.Mls.Native.targets" Pack="true" PackagePath="\build\SolarWin.Mls.Native.targets" />
+    <None Include="build\SolarWin.Mls.Native.targets" Pack="true" PackagePath="\buildTransitive\SolarWin.Mls.Native.targets" />
+    <None Include="$(ResolvedMlsNativeBinary)"
+          Condition="'$(ResolvedMlsNativeBinary)' != ''"
+          Pack="true"
+          PackagePath="\runtimes\win-x64\native\SolarWin.Mls.Native.dll" />
+  </ItemGroup>
+
+  <Target Name="EnsureMlsNativeBinaryBeforePack" BeforeTargets="GenerateNuspec">
+    <Error Condition="'$(ResolvedMlsNativeBinary)' == '' or !Exists('$(ResolvedMlsNativeBinary)')"
+           Text="SolarWin.Mls.Native.dll was not found. Run SolarWin.Mls.Native/build-native.ps1 before packing." />
+  </Target>
+
+</Project>
