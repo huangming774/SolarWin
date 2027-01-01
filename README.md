@@ -206,6 +206,17 @@ GitHub Actions 在推送 `master`、提交 PR 或推送 `v*` 标签时自动执�
 
 ---
 
+## 下载与代码签名（Download & Code Signing）
+
+- **下载地址**：前往 [GitHub Releases](https://github.com/huangming774/SolarWin/releases) 下载最新版本的 `x64` / `ARM64` / `x86` 自包含便携版（ZIP）与 MSIX 安装包。
+- **隐私政策**：详见 [`PRIVACY.md`](PRIVACY.md)。
+- **代码签名政策（Code Signing Policy）**：
+  - Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) (program application in progress / pending approval; once enrolled, release artifacts built by GitHub Actions will be signed through SignPath).
+  - **角色分工**：项目源码审查、发布审核与签名审批均由仓库维护者（[`huangming774`](https://github.com/huangming774)）负责，仅从本公开仓库的 GitHub Actions 工作流构建并送签官方 Release 产物。
+  - **隐私承诺**：本软件不主动向维护者或任何第三方遥测服务器上传个人信息；完整数据说明见 [`PRIVACY.md`](PRIVACY.md)。
+
+---
+
 ## 安全与隐私
 
 - **凭证隔离**：Solar Network 账号 Token 存于 Windows **PasswordVault**；瑞幸 MCP 密钥、MLS 数据库密钥及 Ed25519 私钥均通过 **Windows DPAPI** 按当前用户加密保护，永不以明文写入日志。
