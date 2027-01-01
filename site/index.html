@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SolarWin — 原生 Windows Solar Network 桌面客户端</title>
   <meta name="description" content="SolarWin 是对接 Solar Network 的开源原生 Windows 桌面客户端，基于 WinUI 3、.NET 11、Windows App SDK 2.7、Win2D 与 Rust OpenMLS 构建。" />
-  <meta name="theme-color" content="#0067c0" />
+  <meta name="theme-color" content="#9333ea" />
   <link rel="icon" type="image/png" href="assets/StoreLogo.scale-200.png" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body data-page="home">
   <div class="mica-bg" aria-hidden="true"></div>
 
-  <!-- Top Navigation -->
+  <!-- Floating Pill Glass Navigation -->
   <header class="nav-wrap">
-    <div class="container nav">
+    <div class="nav">
       <a class="brand" href="index.html">
-        <img src="assets/StoreLogo.scale-200.png" alt="SolarWin logo" width="28" height="28" />
+        <span class="brand-ring"><img src="assets/StoreLogo.scale-200.png" alt="SolarWin logo" width="24" height="24" /></span>
         <span>SolarWin</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
@@ -43,7 +43,7 @@
   </header>
 
   <main>
-    <!-- Hero Section -->
+    <!-- Hero -->
     <section class="container hero">
       <div>
         <div class="hero-badge">
@@ -83,26 +83,43 @@
         </div>
       </div>
 
-      <!-- WinUI 3 Fluent Preview Card -->
+      <!-- IG Creator × Futuristic Tech Card Stack -->
       <div class="hero-visual">
-        <div class="window-mock glass-card" aria-label="SolarWin desktop overview">
-          <div class="window-bar">
-            <div class="window-bar-left">
-              <img src="assets/StoreLogo.scale-200.png" alt="" width="22" height="22" />
-              <span>SolarWin</span>
-              <span class="pill pill-accent" id="mock-version">v2.0.10</span>
-            </div>
-            <div class="window-dots" aria-hidden="true">
-              <i></i><i></i><i></i>
-            </div>
+        <div class="showcase-halo" aria-hidden="true"></div>
+        <div class="float-chip float-chip-top" aria-hidden="true">⚡ 240Hz GPU</div>
+        <div class="float-chip float-chip-bottom" aria-hidden="true">🔒 OpenMLS v0.8.1</div>
+
+        <div class="window-mock glass-card spotlight" aria-label="SolarWin desktop overview">
+          <div class="mock-top">
+            <span class="mock-top-left"><i class="live-dot"></i> LIVE BUILD</span>
+            <span class="pill pill-accent" id="mock-version">v2.0.10</span>
           </div>
-          <div class="mock-hero-row">
-            <img class="mock-app-icon" src="assets/icon.webp" alt="SolarWin app icon" width="68" height="68" />
-            <div>
-              <strong>SolarWin Desktop</strong>
+
+          <div class="story-card">
+            <div class="story-ring">
+              <img class="mock-app-icon" src="assets/icon.webp" alt="SolarWin app icon" width="66" height="66" />
+            </div>
+            <div class="story-meta">
+              <strong>
+                SolarWin
+                <span class="verified-badge" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3.5 8.5 6.8 11.8 12.5 4.8" />
+                  </svg>
+                </span>
+              </strong>
               <small data-i18n="mockSubtitle">WinUI 3 · .NET 11 · Fluent Mica</small>
             </div>
           </div>
+
+          <div class="mock-chips" aria-hidden="true">
+            <span class="mini-chip">.NET 11</span>
+            <span class="mini-chip">WinAppSDK 2.7</span>
+            <span class="mini-chip">Win2D</span>
+            <span class="mini-chip">LiveKit 1.0</span>
+            <span class="mini-chip">SQLCipher</span>
+          </div>
+
           <div class="mock-stats">
             <div class="mock-stat">
               <strong>240Hz</strong>
@@ -121,7 +138,7 @@
       </div>
     </section>
 
-    <!-- Features Bento Grid -->
+    <!-- Asymmetric Bento Features -->
     <section id="features" class="container section reveal">
       <div class="section-header">
         <span class="section-kicker" data-i18n="featuresKicker">FEATURES</span>
@@ -129,7 +146,7 @@
         <p class="section-desc" data-i18n="featuresDesc">面向桌面高频使用场景深度打磨，无 Web 套壳负担。</p>
       </div>
       <div class="bento">
-        <article class="glass-card feature-card">
+        <article class="glass-card spotlight feature-card span-4">
           <div class="feature-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
@@ -137,9 +154,15 @@
           </div>
           <h3 data-i18n="f1Title">240Hz GPU 渲染与 SIMD</h3>
           <p data-i18n="f1Desc">图片、缩略图与壁纸全链路走 Win2D + DirectComposition 合成；词云布局、分词与音频衰减全面启用 .NET 11 SIMD 向量化。</p>
+          <div class="bento-visual eq-bars" aria-hidden="true">
+            <i style="height:36%"></i><i style="height:68%"></i><i style="height:52%"></i><i style="height:92%"></i>
+            <i style="height:74%"></i><i style="height:100%"></i><i style="height:62%"></i><i style="height:86%"></i>
+            <i style="height:48%"></i><i style="height:78%"></i><i style="height:58%"></i><i style="height:90%"></i>
+          </div>
         </article>
-        <article class="glass-card feature-card">
-          <div class="feature-icon">
+
+        <article class="glass-card spotlight feature-card span-2">
+          <div class="feature-icon ig-pink">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="11" width="18" height="11" rx="2" />
               <path d="M7 11V7a5 5 0 0 1 10 0v4" />
@@ -147,9 +170,15 @@
           </div>
           <h3 data-i18n="f2Title">RFC 9420 MLS 端到端加密</h3>
           <p data-i18n="f2Desc">x64 内置 Rust OpenMLS 原生加密引擎，私钥与 SQLCipher 本地库密钥经 Windows DPAPI 保护，解密失败严格 fail-closed。</p>
+          <div class="bento-visual tag-row" aria-hidden="true">
+            <span class="tag-pill">X25519</span>
+            <span class="tag-pill">AES-128-GCM</span>
+            <span class="tag-pill">Ed25519</span>
+          </div>
         </article>
-        <article class="glass-card feature-card">
-          <div class="feature-icon">
+
+        <article class="glass-card spotlight feature-card span-2">
+          <div class="feature-icon ig-cyan">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="23 7 16 12 23 17 23 7" />
               <rect x="1" y="5" width="15" height="14" rx="2" />
@@ -157,8 +186,13 @@
           </div>
           <h3 data-i18n="f3Title">LiveKit 实时音视频与屏幕共享</h3>
           <p data-i18n="f3Desc">支持多方语音/视频通话、焦点宫格、GPU 屏幕共享、来电响铃弹窗与音频设备热切换（NAudio 3.4 + LiveKit 1.0）。</p>
+          <div class="bento-visual tag-row" aria-hidden="true">
+            <span class="tag-pill">NAudio 3.4</span>
+            <span class="tag-pill">ScreenShare</span>
+          </div>
         </article>
-        <article class="glass-card feature-card">
+
+        <article class="glass-card spotlight feature-card span-4">
           <div class="feature-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <ellipse cx="12" cy="5" rx="9" ry="3" />
@@ -168,9 +202,14 @@
           </div>
           <h3 data-i18n="f4Title">离线 SQLite 与聊天数据中心</h3>
           <p data-i18n="f4Desc">消息冷热拆表与整型时间索引，单遍聚合生成 7×24 活动热力图、词云与趋势图；支持 FTS5 中文全文搜索与引用跳转。</p>
+          <div class="bento-visual heatmap-mini" aria-hidden="true">
+            <i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l1"></i><i></i><i class="l2"></i><i class="l4"></i><i class="l2"></i><i class="l3"></i><i class="l1"></i><i class="l4"></i><i class="l2"></i>
+            <i class="l2"></i><i class="l4"></i><i class="l2"></i><i class="l3"></i><i class="l1"></i><i class="l3"></i><i class="l3"></i><i class="l1"></i><i class="l4"></i><i class="l2"></i><i class="l1"></i><i class="l3"></i>
+          </div>
         </article>
-        <article class="glass-card feature-card">
-          <div class="feature-icon">
+
+        <article class="glass-card spotlight feature-card span-3">
+          <div class="feature-icon ig-pink">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="3" width="18" height="18" rx="2" />
               <circle cx="8.5" cy="8.5" r="1.5" />
@@ -179,9 +218,15 @@
           </div>
           <h3 data-i18n="f5Title">社交动态、探索与多图画廊</h3>
           <p data-i18n="f5Desc">公共流/时间线、图文发帖、多图左右与键盘连续翻页预览、内联贴纸、英文帖子 AI 译文、领域与出版者探索。</p>
+          <div class="bento-visual gallery-strip" aria-hidden="true">
+            <div class="gallery-tile t1"></div>
+            <div class="gallery-tile t2"></div>
+            <div class="gallery-tile t3"></div>
+          </div>
         </article>
-        <article class="glass-card feature-card">
-          <div class="feature-icon">
+
+        <article class="glass-card spotlight feature-card span-3">
+          <div class="feature-icon ig-cyan">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M20 12V8H6a2 2 0 0 1-2-2c0-1.1.9-2 2-2h12v4" />
               <path d="M4 6v12c0 1.1.9 2 2 2h14v-4" />
@@ -190,6 +235,12 @@
           </div>
           <h3 data-i18n="f6Title">钱包、网盘、AI 与瑞幸 MCP 点餐</h3>
           <p data-i18n="f6Desc">还原完整钱包（支票、兑换、账单与二维码）；支持 DysonFS 网盘、独立会话 AI/寻思，以及门店离线秒开的瑞幸咖啡点餐。</p>
+          <div class="bento-visual tag-row" aria-hidden="true">
+            <span class="tag-pill">Wallet</span>
+            <span class="tag-pill">DysonFS</span>
+            <span class="tag-pill">AI / Thinking</span>
+            <span class="tag-pill">MCP 2.5</span>
+          </div>
         </article>
       </div>
     </section>
@@ -275,8 +326,7 @@
       </div>
 
       <div class="download-grid">
-        <!-- x64 -->
-        <article class="glass-card dl-card recommended" data-arch="x64">
+        <article class="glass-card spotlight dl-card recommended" data-arch="x64">
           <div class="dl-head">
             <h3>Windows x64</h3>
             <span class="pill pill-accent rec-badge" data-i18n="dlRecommended">推荐</span>
@@ -298,8 +348,7 @@
           </div>
         </article>
 
-        <!-- ARM64 -->
-        <article class="glass-card dl-card" data-arch="arm64">
+        <article class="glass-card spotlight dl-card" data-arch="arm64">
           <div class="dl-head">
             <h3>Windows ARM64</h3>
             <span class="pill pill-accent rec-badge" style="display:none" data-i18n="dlRecommended">推荐</span>
@@ -321,8 +370,7 @@
           </div>
         </article>
 
-        <!-- x86 -->
-        <article class="glass-card dl-card" data-arch="x86">
+        <article class="glass-card spotlight dl-card" data-arch="x86">
           <div class="dl-head">
             <h3>Windows x86</h3>
             <span class="pill pill-accent rec-badge" style="display:none" data-i18n="dlRecommended">推荐</span>
@@ -363,12 +411,12 @@
         <p class="section-desc" data-i18n="secDesc">所有发布产物均由 GitHub Actions 从公开源码自动构建。</p>
       </div>
       <div class="trust-grid">
-        <article class="glass-card trust-card">
+        <article class="glass-card spotlight trust-card">
           <h3 data-i18n="signingTitle">代码签名政策（Code Signing Policy）</h3>
           <p data-i18n="signingP1">Free code signing provided by SignPath.io, certificate by SignPath Foundation.（项目已提交开源签名申请；正式接入后，GitHub Actions 构建的官方 Release 产物将经由 SignPath Foundation 签名。）</p>
           <p data-i18n="signingP2">源码审查、发布审核与签名审批均由仓库维护者 huangming774 负责，仅对本公开仓库的官方工作流产物发起签名。若通过 Microsoft Store 安装，微软会在上架时免费自动使用官方证书重签名。</p>
         </article>
-        <article class="glass-card trust-card">
+        <article class="glass-card spotlight trust-card">
           <h3 data-i18n="privacyCardTitle">隐私保护与开源协议</h3>
           <p data-i18n="privacyP1">SolarWin 无广告、无追踪、无开发者遥测服务器。账号令牌存于 Windows PasswordVault；MLS 密钥、SQLCipher 数据库密钥与第三方 API 密钥均通过 Windows DPAPI（CurrentUser）加密保护。</p>
           <p>
@@ -381,11 +429,10 @@
     </section>
   </main>
 
-  <!-- Footer -->
   <footer class="footer">
     <div class="container footer-inner">
       <div class="brand">
-        <img src="assets/StoreLogo.scale-200.png" alt="SolarWin logo" width="24" height="24" />
+        <span class="brand-ring"><img src="assets/StoreLogo.scale-200.png" alt="SolarWin logo" width="20" height="20" /></span>
         <span>SolarWin · AGPL-3.0</span>
       </div>
       <div class="footer-links">

@@ -498,6 +498,17 @@
     els.forEach((el) => io.observe(el));
   }
 
+  function initSpotlight() {
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    document.querySelectorAll(".spotlight").forEach((card) => {
+      card.addEventListener("pointermove", (e) => {
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty("--mx", `${((e.clientX - rect.left) / rect.width) * 100}%`);
+        card.style.setProperty("--my", `${((e.clientY - rect.top) / rect.height) * 100}%`);
+      }, { passive: true });
+    });
+  }
+
   initTheme();
   applyLang(currentLang);
   const langBtn = document.getElementById("lang-toggle");
@@ -505,5 +516,6 @@
     langBtn.addEventListener("click", () => applyLang(currentLang === "zh" ? "en" : "zh"));
   }
   initReveal();
+  initSpotlight();
   loadLatestRelease();
 })();
