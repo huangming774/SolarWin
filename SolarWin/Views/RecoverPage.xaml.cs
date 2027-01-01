@@ -15,13 +15,26 @@ public sealed partial class RecoverPage : Page
         ViewModel = App.Services.GetRequiredService<RecoverViewModel>();
         InitializeComponent();
         ViewModel.RecoverSucceeded += OnRecoverSucceeded;
-        Unloaded += (_, _) => ViewModel.RecoverSucceeded -= OnRecoverSucceeded;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        ViewModel.XamlRoot = XamlRoot;
+        ViewModel.RecoverSucceeded -= OnRecoverSucceeded;
+        ViewModel.RecoverSucceeded += OnRecoverSucceeded;
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        ViewModel.RecoverSucceeded -= OnRecoverSucceeded;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        ViewModel.XamlRoot = XamlRoot;
+        ViewModel.XamlRoot = XamlRoot ?? (App.Window?.Content as FrameworkElement)?.XamlRoot;
         if (e.Parameter is string account && !string.IsNullOrWhiteSpace(account))
         {
             ViewModel.Account = account;

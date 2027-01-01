@@ -18,6 +18,7 @@ namespace SolarWin.Views;
 public sealed partial class ChatDetailPage
 {
     private MediaPlayer? _voiceMediaPlayer;
+    private MediaSource? _voiceMediaSource;
     private MessageItemViewModel? _playingVoiceItem;
     private string? _playingAudioAttachmentKey;
     private CancellationTokenSource? _voicePlayCts;
@@ -89,19 +90,33 @@ public sealed partial class ChatDetailPage
         PickerViewMode viewMode,
         IReadOnlyList<string> extensions)
     {
-        var picker = new FileOpenPicker
+        IReadOnlyList<Windows.Storage.StorageFile>? files;
+        try
         {
-            SuggestedStartLocation = startLocation,
-            ViewMode = viewMode,
-        };
-        var hwnd = WindowNative.GetWindowHandle(App.Window);
-        InitializeWithWindow.Initialize(picker, hwnd);
-        foreach (var ext in extensions)
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = startLocation,
+                ViewMode = viewMode,
+            };
+            var hwnd = WindowNative.GetWindowHandle(App.Window);
+            InitializeWithWindow.Initialize(picker, hwnd);
+            foreach (var ext in extensions)
+            {
+                picker.FileTypeFilter.Add(ext);
+            }
+
+            files = await picker.PickMultipleFilesAsync();
+        }
+        catch (OperationCanceledException)
         {
-            picker.FileTypeFilter.Add(ext);
+            return;
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = ex.Message;
+            return;
         }
 
-        var files = await picker.PickMultipleFilesAsync();
         if (files is null || files.Count == 0)
         {
             return;
@@ -300,7 +315,7 @@ public sealed partial class ChatDetailPage
             }
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && chosenSurvey is not null)
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary && chosenSurvey is not null)
         {
             if (ViewModel.SetOrReplacePendingEmbed(ChatComposerRules.BuildSurveyEmbed(chosenSurvey)))
             {
@@ -529,7 +544,7 @@ public sealed partial class ChatDetailPage
             }
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && selectedFund is not null)
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary && selectedFund is not null)
         {
             if (ViewModel.SetOrReplacePendingEmbed(ChatComposerRules.BuildFundEmbed(selectedFund)))
             {
@@ -631,6 +646,8 @@ public sealed partial class ChatDetailPage
             {
                 if (!double.TryParse(latBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var lat)
                     || !double.TryParse(lonBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var lon)
+                    || !double.IsFinite(lat)
+                    || !double.IsFinite(lon)
                     || lat is < -90 or > 90
                     || lon is < -180 or > 180)
                 {
@@ -651,7 +668,7 @@ public sealed partial class ChatDetailPage
             }
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary)
         {
             var embed = ChatComposerRules.BuildLocationEmbed(nameBox.Text, addressBox.Text, resolvedWkt);
             if (ViewModel.SetOrReplacePendingEmbed(embed))
@@ -805,7 +822,7 @@ public sealed partial class ChatDetailPage
             }
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && chosenEvent is not null)
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary && chosenEvent is not null)
         {
             if (ViewModel.SetOrReplacePendingEmbed(ChatComposerRules.BuildCalendarEventEmbed(chosenEvent)))
             {
@@ -1012,7 +1029,7 @@ public sealed partial class ChatDetailPage
                 note: noteBox.Text);
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && builtEmbed is not null)
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary && builtEmbed is not null)
         {
             if (ViewModel.SetOrReplacePendingEmbed(builtEmbed))
             {
@@ -1160,22 +1177,139 @@ public sealed partial class ChatDetailPage
         var filePath = Path.Combine(cacheDir, $"{cacheSeed}_{hash}{ext}");
         if (!File.Exists(filePath) || new FileInfo(filePath).Length == 0)
         {
-            var api = App.Services.GetRequiredService<ISolarApiClient>();
-            await using var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None);
-            await api.DownloadToStreamAsync(url, fs, progress: null, cancellationToken);
+            var tempPath = Path.Combine(cacheDir, $"{cacheSeed}_{hash}_{Guid.NewGuid():N}.tmp");
+            try
+            {
+                var api = App.Services.GetRequiredService<ISolarApiClient>();
+                await using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    await api.DownloadToStreamAsync(url, fs, progress: null, cancellationToken);
+                    await fs.FlushAsync(cancellationToken);
+                }
+
+                File.Move(tempPath, filePath, overwrite: true);
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                    {
+                        File.Delete(tempPath);
+                    }
+                }
+                catch
+                {
+                    // Best-effort temp file cleanup.
+                }
+
+                throw;
+            }
+
+            PruneVoiceCacheDirectoryBestEffort(cacheDir, keepPath: filePath);
         }
 
         return filePath;
     }
 
+    private static void PruneVoiceCacheDirectoryBestEffort(string cacheDir, string keepPath)
+    {
+        try
+        {
+            var files = new DirectoryInfo(cacheDir).GetFiles();
+            if (files.Length <= 64)
+            {
+                return;
+            }
+
+            Array.Sort(files, static (a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
+            var toDelete = files.Length - 48;
+            for (var i = 0; i < files.Length && toDelete > 0; i++)
+            {
+                var info = files[i];
+                if (string.Equals(info.FullName, keepPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (info.Extension.Equals(".tmp", StringComparison.OrdinalIgnoreCase)
+                    && DateTime.UtcNow - info.LastWriteTimeUtc < TimeSpan.FromMinutes(10))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    info.Delete();
+                    toDelete--;
+                }
+                catch
+                {
+                    // File may still be open; skip.
+                }
+            }
+        }
+        catch
+        {
+            // Cache pruning is strictly best-effort.
+        }
+    }
+
     private void StartMediaPlayerFromFile(string localFilePath, Action onEnded, string? extHint = null)
     {
         _ = extHint;
+        DisposeMediaPlayerInstance(
+            Interlocked.Exchange(ref _voiceMediaPlayer, null),
+            Interlocked.Exchange(ref _voiceMediaSource, null));
+
         var player = new MediaPlayer();
+        var source = MediaSource.CreateFromUri(new Uri(localFilePath));
         _voiceMediaPlayer = player;
-        player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(() => onEnded());
-        player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() => onEnded());
-        player.Source = MediaSource.CreateFromUri(new Uri(localFilePath));
+        _voiceMediaSource = source;
+        var disposed = 0;
+
+        void CompleteAndRelease()
+        {
+            try
+            {
+                onEnded();
+            }
+            finally
+            {
+                var currentPlayer = Interlocked.CompareExchange(ref _voiceMediaPlayer, null, player);
+                MediaSource? currentSource = null;
+                if (ReferenceEquals(currentPlayer, player))
+                {
+                    currentSource = Interlocked.CompareExchange(ref _voiceMediaSource, null, source);
+                }
+
+                if (Interlocked.Exchange(ref disposed, 1) == 0)
+                {
+                    DisposeMediaPlayerInstance(
+                        player,
+                        ReferenceEquals(currentSource, source) ? source : source);
+                }
+            }
+        }
+
+        void HandleMediaFinished(MediaPlayer sender, object args)
+        {
+            if (DispatcherQueue is { } dq && dq.TryEnqueue(CompleteAndRelease))
+            {
+                return;
+            }
+
+            if (Interlocked.Exchange(ref disposed, 1) == 0)
+            {
+                Interlocked.CompareExchange(ref _voiceMediaPlayer, null, player);
+                Interlocked.CompareExchange(ref _voiceMediaSource, null, source);
+                DisposeMediaPlayerInstance(player, source);
+            }
+        }
+
+        player.MediaEnded += HandleMediaFinished;
+        player.MediaFailed += HandleMediaFinished;
+        player.Source = source;
         player.Play();
     }
 
@@ -1197,7 +1331,13 @@ public sealed partial class ChatDetailPage
 
         _playingAudioAttachmentKey = null;
 
-        var player = Interlocked.Exchange(ref _voiceMediaPlayer, null);
+        DisposeMediaPlayerInstance(
+            Interlocked.Exchange(ref _voiceMediaPlayer, null),
+            Interlocked.Exchange(ref _voiceMediaSource, null));
+    }
+
+    private static void DisposeMediaPlayerInstance(MediaPlayer? player, MediaSource? source)
+    {
         if (player is not null)
         {
             try
@@ -1205,6 +1345,18 @@ public sealed partial class ChatDetailPage
                 player.Pause();
                 player.Source = null;
                 player.Dispose();
+            }
+            catch
+            {
+                // ignore disposal race
+            }
+        }
+
+        if (source is not null)
+        {
+            try
+            {
+                source.Dispose();
             }
             catch
             {
@@ -1366,7 +1518,7 @@ public sealed partial class ChatDetailPage
             };
         }
 
-        await dialog.ShowAsync();
+        await dialog.ShowSafeAsync();
     }
 
     private async Task ShowSurveyParticipateDialogAsync(Guid surveyId)
@@ -1543,7 +1695,7 @@ public sealed partial class ChatDetailPage
             };
         }
 
-        await dialog.ShowAsync();
+        await dialog.ShowSafeAsync();
     }
 
     private async Task ShowCalendarEventDetailDialogAsync(Guid eventId)
@@ -1597,7 +1749,7 @@ public sealed partial class ChatDetailPage
             CloseButtonText = "关闭",
             XamlRoot = XamlRoot,
         };
-        await dialog.ShowAsync();
+        await dialog.ShowSafeAsync();
     }
 
     private async Task ShowWorkStatusDetailDialogAsync(MessageEmbedCardViewModel card)
@@ -1641,7 +1793,7 @@ public sealed partial class ChatDetailPage
             CloseButtonText = "关闭",
             XamlRoot = XamlRoot,
         };
-        await dialog.ShowAsync();
+        await dialog.ShowSafeAsync();
     }
 
     private static TextBlock CreateDialogErrorBlock()

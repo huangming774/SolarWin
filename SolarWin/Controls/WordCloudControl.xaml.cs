@@ -31,6 +31,7 @@ public sealed partial class WordCloudControl : UserControl
     private float[] _hitRights = [];
     private float[] _hitBottoms = [];
     private INotifyCollectionChanged? _observableItems;
+    private CanvasDevice? _layoutDevice;
     private double _lastRequestedWidth;
     private double _lastRequestedHeight;
     private bool _isLoaded;
@@ -112,6 +113,12 @@ public sealed partial class WordCloudControl : UserControl
         _isLoaded = true;
         _resizeDebounce.Tick -= ResizeDebounce_OnTick;
         _resizeDebounce.Tick += ResizeDebounce_OnTick;
+        if (CloudCanvas is not null)
+        {
+            CloudCanvas.CreateResources -= CloudCanvas_OnCreateResources;
+            CloudCanvas.CreateResources += CloudCanvas_OnCreateResources;
+        }
+
         AttachCollection(ItemsSource);
         RefreshItems();
     }
@@ -121,8 +128,21 @@ public sealed partial class WordCloudControl : UserControl
         _isLoaded = false;
         _resizeDebounce.Stop();
         _resizeDebounce.Tick -= ResizeDebounce_OnTick;
+        if (CloudCanvas is not null)
+        {
+            CloudCanvas.CreateResources -= CloudCanvas_OnCreateResources;
+        }
+
         DetachCollection();
         ClearHover();
+        _layoutDevice = null;
+        DisposeRenderedLayouts();
+    }
+
+    private void CloudCanvas_OnCreateResources(CanvasControl sender, Microsoft.Graphics.Canvas.UI.CanvasCreateResourcesEventArgs args)
+    {
+        _layoutsDirty = true;
+        _layoutDevice = null;
         DisposeRenderedLayouts();
     }
 
@@ -141,8 +161,10 @@ public sealed partial class WordCloudControl : UserControl
 
     private void EnsureRenderedLayouts(ICanvasResourceCreator resourceCreator)
     {
-        if (!_layoutsDirty) return;
+        var currentDevice = resourceCreator.Device;
+        if (!_layoutsDirty && ReferenceEquals(_layoutDevice, currentDevice)) return;
         _layoutsDirty = false;
+        _layoutDevice = currentDevice;
         DisposeRenderedLayouts();
 
         foreach (var item in _items)
@@ -200,42 +222,73 @@ public sealed partial class WordCloudControl : UserControl
 
     private void CloudCanvas_OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        EnsureRenderedLayouts(sender);
-        var ds = args.DrawingSession;
-        var dark = ActualTheme == ElementTheme.Dark
-                   || (ActualTheme == ElementTheme.Default
-                       && Application.Current.RequestedTheme == ApplicationTheme.Dark);
-        var hoverBg = dark ? Color.FromArgb(44, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
-
-        for (var i = 0; i < _rendered.Count; i++)
+        try
         {
-            var entry = _rendered[i];
-            if (i == _hoverIndex)
+            EnsureRenderedLayouts(sender);
+            var ds = args.DrawingSession;
+            var dark = ActualTheme == ElementTheme.Dark
+                       || (ActualTheme == ElementTheme.Default
+                           && Application.Current.RequestedTheme == ApplicationTheme.Dark);
+            var hoverBg = dark ? Color.FromArgb(44, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
+
+            for (var i = 0; i < _rendered.Count; i++)
             {
-                ds.FillRoundedRectangle(
-                    (float)(entry.Bounds.X - 3),
-                    (float)(entry.Bounds.Y - 2),
-                    (float)(entry.Bounds.Width + 6),
-                    (float)(entry.Bounds.Height + 4),
-                    6f,
-                    6f,
-                    hoverBg);
+                var entry = _rendered[i];
+                if (i == _hoverIndex)
+                {
+                    ds.FillRoundedRectangle(
+                        (float)(entry.Bounds.X - 3),
+                        (float)(entry.Bounds.Y - 2),
+                        (float)(entry.Bounds.Width + 6),
+                        (float)(entry.Bounds.Height + 4),
+                        6f,
+                        6f,
+                        hoverBg);
+                }
+
+                if (entry.IsRotated)
+                {
+                    var prevTransform = ds.Transform;
+                    // Rotate 90° clockwise around origin, then shift into the laid-out bounding box.
+                    ds.Transform = Matrix3x2.CreateRotation(MathF.PI * 0.5f)
+                        * Matrix3x2.CreateTranslation((float)entry.Item.X + entry.TextHeight + 2f, (float)entry.Item.Y + 2f)
+                        * prevTransform;
+                    ds.DrawTextLayout(entry.Layout, 0f, 0f, entry.Color);
+                    ds.Transform = prevTransform;
+                }
+                else
+                {
+                    ds.DrawTextLayout(entry.Layout, (float)entry.Item.X + 2f, (float)entry.Item.Y + 1f, entry.Color);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _layoutsDirty = true;
+            _layoutDevice = null;
+            DisposeRenderedLayouts();
+
+            try
+            {
+                var device = sender.Device;
+                if (device is not null && (device.IsDeviceLost(ex.HResult) || device.IsDeviceLost()))
+                {
+                    device.RaiseDeviceLost();
+                    return;
+                }
+            }
+            catch
+            {
+                // Device teardown race during recovery.
             }
 
-            if (entry.IsRotated)
+            if (ex is System.Runtime.InteropServices.COMException)
             {
-                var prevTransform = ds.Transform;
-                // Rotate 90° clockwise around origin, then shift into the laid-out bounding box.
-                ds.Transform = Matrix3x2.CreateRotation(MathF.PI * 0.5f)
-                    * Matrix3x2.CreateTranslation((float)entry.Item.X + entry.TextHeight + 2f, (float)entry.Item.Y + 2f)
-                    * prevTransform;
-                ds.DrawTextLayout(entry.Layout, 0f, 0f, entry.Color);
-                ds.Transform = prevTransform;
+                sender.Invalidate();
+                return;
             }
-            else
-            {
-                ds.DrawTextLayout(entry.Layout, (float)entry.Item.X + 2f, (float)entry.Item.Y + 1f, entry.Color);
-            }
+
+            throw;
         }
     }
 

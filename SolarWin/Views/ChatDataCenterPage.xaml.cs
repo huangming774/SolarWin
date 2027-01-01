@@ -32,6 +32,7 @@ public sealed partial class ChatDataCenterPage : Page
             string text when Guid.TryParse(text, out var id) && id != Guid.Empty => id.ToString("D"),
             _ => null,
         };
+        ViewModel.SetInitialConversation(_requestedConversationId);
     }
 
     private async void Page_OnLoaded(object sender, RoutedEventArgs e)
@@ -41,25 +42,30 @@ public sealed partial class ChatDataCenterPage : Page
         ViewModel.UpdateTheme(ActualTheme == ElementTheme.Dark);
         try
         {
-            if (_requestedConversationId is { } requestedBeforeInit)
-            {
-                ViewModel.SetInitialConversation(requestedBeforeInit);
-            }
+            var requested = Interlocked.Exchange(ref _requestedConversationId, null);
+            ViewModel.SetInitialConversation(requested);
 
             if (ViewModel.InitializeCommand.CanExecute(null))
             {
                 await ViewModel.InitializeCommand.ExecuteAsync(null);
             }
 
-            if (IsLoaded && _requestedConversationId is { } requested
+            if (IsLoaded && requested is not null
                 && !string.Equals(ViewModel.SelectedConversation?.Id, requested, StringComparison.OrdinalIgnoreCase))
             {
-                ViewModel.SelectedConversation = ViewModel.Conversations.FirstOrDefault(
+                var match = ViewModel.Conversations.FirstOrDefault(
                     item => string.Equals(item.Id, requested, StringComparison.OrdinalIgnoreCase));
-                if (ViewModel.SelectedConversation is not null
-                    && ViewModel.RefreshCommand.CanExecute(null))
+                if (match is not null)
                 {
-                    await ViewModel.RefreshCommand.ExecuteAsync(null);
+                    ViewModel.SelectedConversation = match;
+                    if (ViewModel.RefreshCommand.CanExecute(null))
+                    {
+                        await ViewModel.RefreshCommand.ExecuteAsync(null);
+                    }
+                }
+                else
+                {
+                    ViewModel.SelectedConversation ??= ViewModel.Conversations.FirstOrDefault();
                 }
             }
         }

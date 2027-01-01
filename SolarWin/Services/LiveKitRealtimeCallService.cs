@@ -34,8 +34,9 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
     private readonly object _gate = new();
     private readonly object _canvasDeviceGate = new();
+    private readonly IToastService? _toast;
     private readonly ConcurrentDictionary<string, RemoteAudioSink> _audioSinks = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, CancellationTokenSource> _videoLoops = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, RemoteVideoSubscription> _videoLoops = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _qualityByIdentity = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CallVideoTile> _tilesByKey = new(StringComparer.Ordinal);
     // Per-tile frame handoff: latest-wins gate + double buffer so a slow UI thread
@@ -66,8 +67,22 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     private bool _screenEnabled;
     private bool _sidetoneEnabled;
     private byte[] _sidetoneScratch = [];
-    private AudioFrame? _micFrame;
+    private AudioFrame? _micFrameA;
+    private AudioFrame? _micFrameB;
+    private bool _useMicFrameA = true;
+    private int _micCaptureInFlight;
     private bool _disposed;
+
+    public LiveKitRealtimeCallService(IToastService? toast = null)
+    {
+        _toast = toast;
+    }
+
+    private sealed record RemoteVideoSubscription(
+        CancellationTokenSource Cts,
+        string TileKey,
+        RemoteVideoTrack Track,
+        string Identity);
     private int _micDeviceIndex = -1; // default device
     private int _speakerDeviceIndex = -1;
     private string? _cameraDeviceId;
@@ -385,6 +400,18 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
     public async Task SetMicEnabledAsync(bool enabled)
     {
+        if (enabled && IsConnected && _localAudioTrack is null)
+        {
+            var started = await TryStartMicrophoneCoreAsync(_sessionCts?.Token ?? CancellationToken.None, reportToastOnFailure: false)
+                .ConfigureAwait(false);
+            if (!started)
+            {
+                RefreshParticipants();
+                RaiseParticipants();
+                return;
+            }
+        }
+
         _micEnabled = enabled;
         try
         {
@@ -392,22 +419,35 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             {
                 if (enabled)
                 {
+                    if (_mic is null)
+                    {
+                        StartWaveIn();
+                    }
+
                     _localAudioTrack.Unmute();
                 }
                 else
                 {
                     _localAudioTrack.Mute();
+                    LocalMicRmsLevel = 0f;
                 }
             }
         }
         catch (Exception ex)
         {
+            _micEnabled = false;
+            LocalMicRmsLevel = 0f;
             StatusText = "麦克风切换失败：" + ex.Message;
+            RaiseState();
+            RefreshParticipants();
+            RaiseParticipants();
+            return;
         }
 
         StatusText = enabled ? "麦克风已开" : "麦克风已关";
         RaiseState();
-        await Task.CompletedTask.ConfigureAwait(false);
+        RefreshParticipants();
+        RaiseParticipants();
     }
 
     public async Task SetCameraEnabledAsync(bool enabled)
@@ -510,10 +550,17 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         }
 
         _micDeviceIndex = _mics[deviceIndex].Index;
-        if (IsConnected && _localAudioTrack is not null)
+        if (IsConnected)
         {
-            // Restart mic capture with new device
-            await RestartMicrophoneAsync().ConfigureAwait(false);
+            if (_localAudioTrack is not null)
+            {
+                await RestartMicrophoneAsync().ConfigureAwait(false);
+            }
+            else if (_micEnabled)
+            {
+                await TryStartMicrophoneCoreAsync(_sessionCts?.Token ?? CancellationToken.None, reportToastOnFailure: false)
+                    .ConfigureAwait(false);
+            }
         }
 
         StatusText = "麦克风：" + _mics[deviceIndex].Name;
@@ -670,20 +717,83 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
     private async Task StartMicrophoneAsync(CancellationToken cancellationToken)
     {
+        await TryStartMicrophoneCoreAsync(cancellationToken, reportToastOnFailure: true).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryStartMicrophoneCoreAsync(CancellationToken cancellationToken, bool reportToastOnFailure)
+    {
         if (_room?.LocalParticipant is null)
         {
-            return;
+            return false;
         }
 
-        _audioSource = new AudioSource(SampleRate, Channels);
-        _localAudioTrack = LocalAudioTrack.Create("microphone", _audioSource);
-        await _room.LocalParticipant.PublishTrackAsync(
-            _localAudioTrack,
-            new TrackPublishOptions { Source = TrackSource.SourceMicrophone },
-            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            StartWaveIn();
+            _audioSource = new AudioSource(SampleRate, Channels);
+            _localAudioTrack = LocalAudioTrack.Create("microphone", _audioSource);
+            await _room.LocalParticipant.PublishTrackAsync(
+                _localAudioTrack,
+                new TrackPublishOptions { Source = TrackSource.SourceMicrophone },
+                cancellationToken).ConfigureAwait(false);
+            _micEnabled = true;
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            CleanupFailedMicrophoneSetup();
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Non-fatal: missing mic hardware or denied privacy permission degrades to listen-only.
+            CleanupFailedMicrophoneSetup();
+            _micEnabled = false;
+            LocalMicRmsLevel = 0f;
+            StatusText = $"通话中 · {RoomName ?? "房间"}（麦克风不可用：{ex.Message}，已切换为仅收听）";
+            if (reportToastOnFailure)
+            {
+                _toast?.Warning("麦克风无法启动，已自动切换为静音收听模式");
+            }
 
-        StartWaveIn();
-        _micEnabled = true;
+            RaiseState();
+            return false;
+        }
+    }
+
+    private void CleanupFailedMicrophoneSetup()
+    {
+        if (_mic is not null)
+        {
+            try
+            {
+                _mic.DataAvailable -= OnMicData;
+                _mic.StopRecording();
+            }
+            catch
+            {
+                // ignore
+            }
+
+            try { _mic.Dispose(); } catch { }
+            _mic = null;
+        }
+
+        _micFrameA = null;
+        _micFrameB = null;
+        Interlocked.Exchange(ref _micCaptureInFlight, 0);
+
+        if (_localAudioTrack is not null)
+        {
+            try { _localAudioTrack.Dispose(); } catch { }
+            _localAudioTrack = null;
+        }
+
+        if (_audioSource is not null)
+        {
+            try { _audioSource.Dispose(); } catch { }
+            _audioSource = null;
+        }
     }
 
     private async Task RestartMicrophoneAsync()
@@ -702,25 +812,52 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
             _mic.Dispose();
             _mic = null;
-            _micFrame = null;
+            _micFrameA = null;
+            _micFrameB = null;
             LocalMicRmsLevel = 0f;
         }
 
-        StartWaveIn();
+        try
+        {
+            StartWaveIn();
+        }
+        catch (Exception ex)
+        {
+            _micEnabled = false;
+            try { _localAudioTrack?.Mute(); } catch { }
+            StatusText = "切换麦克风失败：" + ex.Message;
+            RaiseState();
+        }
+
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
     private void StartWaveIn()
     {
+        if (WaveIn.DeviceCount <= 0)
+        {
+            throw new InvalidOperationException("未检测到录音设备");
+        }
+
         var format = new WaveFormat(SampleRate, 16, Channels);
-        _mic = new WaveInEvent
+        var waveIn = new WaveInEvent
         {
             WaveFormat = format,
             BufferMilliseconds = 20,
-            DeviceNumber = _micDeviceIndex >= 0 ? _micDeviceIndex : 0,
+            DeviceNumber = _micDeviceIndex >= 0 && _micDeviceIndex < WaveIn.DeviceCount ? _micDeviceIndex : 0,
         };
-        _mic.DataAvailable += OnMicData;
-        _mic.StartRecording();
+        waveIn.DataAvailable += OnMicData;
+        try
+        {
+            waveIn.StartRecording();
+            _mic = waveIn;
+        }
+        catch
+        {
+            waveIn.DataAvailable -= OnMicData;
+            try { waveIn.Dispose(); } catch { }
+            throw;
+        }
     }
 
     private void OnMicData(object? sender, WaveInEventArgs e)
@@ -755,7 +892,8 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             }
         }
 
-        if (!_micEnabled || _audioSource is null)
+        var source = _audioSource;
+        if (!_micEnabled || source is null)
         {
             LocalMicRmsLevel = 0f;
             return;
@@ -771,25 +909,52 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
                 return;
             }
 
-            // Reuse one AudioFrame backing buffer so 50 Hz mic callbacks allocate zero heap arrays.
-            var frame = _micFrame;
+            var pcmSamples = MemoryMarshal.Cast<byte, short>(e.Buffer.AsSpan(0, byteCount));
+            LocalMicRmsLevel = PcmAudioSimd.ComputeRmsLevelPcm16(pcmSamples);
+
+            // Non-blocking latest-wins dispatch with double-buffered preallocated AudioFrames:
+            // never block the WinMM audio driver thread and never overwrite the buffer currently
+            // being transmitted across LiveKit's async FFI boundary.
+            if (Interlocked.CompareExchange(ref _micCaptureInFlight, 1, 0) != 0)
+            {
+                return;
+            }
+
+            var useA = _useMicFrameA;
+            _useMicFrameA = !useA;
+            var frame = useA ? _micFrameA : _micFrameB;
             if (frame is null
                 || frame.SamplesPerChannel != samplesPerChannel
                 || frame.NumChannels != Channels
                 || frame.SampleRate != SampleRate)
             {
                 frame = AudioFrame.Create(SampleRate, Channels, samplesPerChannel);
-                _micFrame = frame;
+                if (useA) _micFrameA = frame;
+                else _micFrameB = frame;
             }
 
-            var pcmSamples = MemoryMarshal.Cast<byte, short>(e.Buffer.AsSpan(0, byteCount));
             pcmSamples.CopyTo(frame.DataMutable);
-            LocalMicRmsLevel = PcmAudioSimd.ComputeRmsLevelPcm16(pcmSamples);
-            _audioSource.CaptureFrame(frame);
+            _ = PumpMicFrameAsync(source, frame);
         }
         catch
         {
-            // drop frame
+            Interlocked.Exchange(ref _micCaptureInFlight, 0);
+        }
+    }
+
+    private async Task PumpMicFrameAsync(AudioSource source, AudioFrame frame)
+    {
+        try
+        {
+            await source.CaptureFrameAsync(frame, _sessionCts?.Token ?? CancellationToken.None).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Drop frame if source was closed or call ended mid-capture.
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _micCaptureInFlight, 0);
         }
     }
 
@@ -1070,7 +1235,12 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             }
         }
 
-        _localVideoTrack = null;
+        if (_localVideoTrack is not null)
+        {
+            try { _localVideoTrack.Dispose(); } catch { }
+            _localVideoTrack = null;
+        }
+
         _videoSource?.Dispose();
         _videoSource = null;
     }
@@ -1138,27 +1308,53 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             }
         }
 
-        _screenTrack = null;
+        if (_screenTrack is not null)
+        {
+            try { _screenTrack.Dispose(); } catch { }
+            _screenTrack = null;
+        }
+
         _screenSource?.Dispose();
         _screenSource = null;
     }
 
     // —— Remote media ——
 
+    private static string ResolveRemoteTrackKey(
+        RemoteTrackPublication? publication,
+        Track? track,
+        string identity,
+        bool isScreen)
+    {
+        if (!string.IsNullOrWhiteSpace(publication?.Sid))
+        {
+            return publication.Sid;
+        }
+
+        if (!string.IsNullOrWhiteSpace(track?.Sid))
+        {
+            return track.Sid;
+        }
+
+        var kind = track is RemoteAudioTrack ? "audio" : isScreen ? "screen" : "camera";
+        return $"{identity}:{kind}";
+    }
+
     private void OnTrackSubscribed(object? sender, TrackSubscribedEventArgs e)
     {
         try
         {
+            var identity = e.Participant?.Identity ?? "remote";
+            var isScreen = e.Publication?.Source == TrackSource.SourceScreenshare;
+            var trackKey = ResolveRemoteTrackKey(e.Publication, e.Track, identity, isScreen);
             if (e.Track is RemoteAudioTrack audioTrack)
             {
-                StartRemoteAudio(audioTrack);
+                StartRemoteAudio(audioTrack, trackKey, identity);
             }
             else if (e.Track is RemoteVideoTrack videoTrack)
             {
-                var identity = e.Participant?.Identity ?? "remote";
                 var name = e.Participant?.Name ?? identity;
-                var isScreen = e.Publication?.Source == TrackSource.SourceScreenshare;
-                StartRemoteVideo(videoTrack, identity, name, isScreen);
+                StartRemoteVideo(videoTrack, trackKey, identity, name, isScreen);
             }
 
             RefreshParticipants();
@@ -1175,25 +1371,52 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     {
         try
         {
-            var sid = e.Track.Sid;
-            if (!string.IsNullOrEmpty(sid))
+            var identity = e.Participant?.Identity ?? "remote";
+            var isScreen = e.Publication?.Source == TrackSource.SourceScreenshare;
+            var trackKey = ResolveRemoteTrackKey(e.Publication, e.Track, identity, isScreen);
+
+            if (e.Track is RemoteAudioTrack)
             {
-                if (_audioSinks.TryRemove(sid, out var sink))
+                if (!_audioSinks.TryRemove(trackKey, out var sink))
                 {
-                    sink.Dispose();
+                    var fallbackKey = _audioSinks
+                        .FirstOrDefault(kv => ReferenceEquals(kv.Value.Track, e.Track))
+                        .Key;
+                    if (!string.IsNullOrEmpty(fallbackKey))
+                    {
+                        _audioSinks.TryRemove(fallbackKey, out sink);
+                    }
                 }
 
-                if (_videoLoops.TryRemove(sid, out var cts))
+                sink?.Dispose();
+            }
+            else
+            {
+                string? removedTileKey = null;
+                if (_videoLoops.TryRemove(trackKey, out var sub))
                 {
-                    cts.Cancel();
-                    cts.Dispose();
+                    CancelAndDisposeSubscription(sub);
+                    removedTileKey = sub.TileKey;
+                }
+                else
+                {
+                    var fallbackKey = _videoLoops
+                        .FirstOrDefault(kv => ReferenceEquals(kv.Value.Track, e.Track))
+                        .Key;
+                    if (!string.IsNullOrEmpty(fallbackKey) && _videoLoops.TryRemove(fallbackKey, out sub))
+                    {
+                        CancelAndDisposeSubscription(sub);
+                        removedTileKey = sub.TileKey;
+                    }
                 }
 
-                var identity = e.Participant?.Identity;
-                if (!string.IsNullOrEmpty(identity))
+                removedTileKey ??= !string.IsNullOrEmpty(e.Participant?.Identity)
+                    ? TileKey(e.Participant!.Identity!, isLocal: false, screen: isScreen)
+                    : null;
+
+                if (!string.IsNullOrEmpty(removedTileKey))
                 {
-                    RemoveTile(TileKey(identity!, isLocal: false, screen: false));
-                    RemoveTile(TileKey(identity!, isLocal: false, screen: true));
+                    RemoveTile(removedTileKey!);
                 }
             }
 
@@ -1206,16 +1429,21 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         }
     }
 
-    private void StartRemoteAudio(RemoteAudioTrack track)
+    private static void CancelAndDisposeSubscription(RemoteVideoSubscription sub)
     {
-        var sid = track.Sid ?? Guid.NewGuid().ToString("N");
-        if (_audioSinks.ContainsKey(sid))
+        try { sub.Cts.Cancel(); } catch { }
+        try { sub.Cts.Dispose(); } catch { }
+    }
+
+    private void StartRemoteAudio(RemoteAudioTrack track, string trackKey, string identity)
+    {
+        if (_audioSinks.ContainsKey(trackKey))
         {
             return;
         }
 
-        var sink = new RemoteAudioSink(track, SampleRate, Channels, _speakerDeviceIndex);
-        if (_audioSinks.TryAdd(sid, sink))
+        var sink = new RemoteAudioSink(track, identity, SampleRate, Channels, _speakerDeviceIndex);
+        if (_audioSinks.TryAdd(trackKey, sink))
         {
             sink.Start();
         }
@@ -1225,10 +1453,14 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         }
     }
 
-    private void StartRemoteVideo(RemoteVideoTrack track, string identity, string displayName, bool isScreen)
+    private void StartRemoteVideo(
+        RemoteVideoTrack track,
+        string trackKey,
+        string identity,
+        string displayName,
+        bool isScreen)
     {
-        var sid = track.Sid ?? Guid.NewGuid().ToString("N");
-        if (_videoLoops.ContainsKey(sid))
+        if (_videoLoops.ContainsKey(trackKey))
         {
             return;
         }
@@ -1236,7 +1468,8 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         var key = TileKey(identity, isLocal: false, screen: isScreen);
         var cts = CancellationTokenSource.CreateLinkedTokenSource(
             _sessionCts?.Token ?? CancellationToken.None);
-        if (!_videoLoops.TryAdd(sid, cts))
+        var subscription = new RemoteVideoSubscription(cts, key, track, identity);
+        if (!_videoLoops.TryAdd(trackKey, subscription))
         {
             cts.Dispose();
             return;
@@ -1358,9 +1591,9 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             }
             finally
             {
-                if (_videoLoops.TryRemove(sid, out var completedLoop))
+                if (_videoLoops.TryRemove(new KeyValuePair<string, RemoteVideoSubscription>(trackKey, subscription)))
                 {
-                    completedLoop.Dispose();
+                    try { subscription.Cts.Dispose(); } catch { }
                 }
             }
         }
@@ -1376,6 +1609,24 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     {
         if (participant.Identity is { } id)
         {
+            foreach (var kv in _audioSinks.ToArray())
+            {
+                if (string.Equals(kv.Value.Identity, id, StringComparison.Ordinal)
+                    && _audioSinks.TryRemove(kv.Key, out var sink))
+                {
+                    sink.Dispose();
+                }
+            }
+
+            foreach (var kv in _videoLoops.ToArray())
+            {
+                if (string.Equals(kv.Value.Identity, id, StringComparison.Ordinal)
+                    && _videoLoops.TryRemove(kv.Key, out var sub))
+                {
+                    CancelAndDisposeSubscription(sub);
+                }
+            }
+
             RemoveTile(TileKey(id, false, false));
             RemoveTile(TileKey(id, false, true));
             _qualityByIdentity.TryRemove(id, out _);
@@ -1584,8 +1835,23 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         {
             if (_tilesByKey.Remove(key, out var tile))
             {
+                var wasFocused = ReferenceEquals(FocusedRemoteVideo, tile.Bitmap)
+                                 || (!string.IsNullOrEmpty(_focusedIdentity)
+                                     && string.Equals(tile.Identity, _focusedIdentity, StringComparison.Ordinal));
                 ReleaseTileResources(tile);
                 VideoTiles.Remove(tile);
+                if (wasFocused)
+                {
+                    var nextRemote = VideoTiles.FirstOrDefault(t => !t.IsLocal && t.Bitmap is not null);
+                    _focusedIdentity = nextRemote?.Identity;
+                    FocusedRemoteVideo = nextRemote?.Bitmap;
+                    if (nextRemote is not null)
+                    {
+                        nextRemote.IsFocused = true;
+                    }
+
+                    RaiseVideo();
+                }
             }
         }, () => ReleaseTileByKeyFallback(key));
     }
@@ -1715,16 +1981,7 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
     {
         foreach (var kv in _videoLoops)
         {
-            try
-            {
-                kv.Value.Cancel();
-            }
-            catch
-            {
-                // ignore
-            }
-
-            kv.Value.Dispose();
+            CancelAndDisposeSubscription(kv.Value);
         }
 
         _videoLoops.Clear();
@@ -1777,8 +2034,22 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
 
             _mic.Dispose();
             _mic = null;
-            _micFrame = null;
+            _micFrameA = null;
+            _micFrameB = null;
+            Interlocked.Exchange(ref _micCaptureInFlight, 0);
             LocalMicRmsLevel = 0f;
+        }
+
+        if (_room?.LocalParticipant is not null && _localAudioTrack?.Sid is { } audioSid)
+        {
+            try
+            {
+                await _room.LocalParticipant.UnpublishTrackAsync(audioSid).ConfigureAwait(false);
+            }
+            catch
+            {
+                // ignore
+            }
         }
 
         if (_room is not null)
@@ -1805,7 +2076,12 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
             _room = null;
         }
 
-        _localAudioTrack = null;
+        if (_localAudioTrack is not null)
+        {
+            try { _localAudioTrack.Dispose(); } catch { }
+            _localAudioTrack = null;
+        }
+
         _audioSource?.Dispose();
         _audioSource = null;
 
@@ -2160,9 +2436,13 @@ public sealed class LiveKitRealtimeCallService : IRealtimeCallService
         private byte[] _pcmBuffer = [];
         private int _deviceNumber;
 
-        public RemoteAudioSink(RemoteAudioTrack track, int sampleRate, int channels, int deviceNumber)
+        public RemoteAudioTrack Track => _track;
+        public string Identity { get; }
+
+        public RemoteAudioSink(RemoteAudioTrack track, string identity, int sampleRate, int channels, int deviceNumber)
         {
             _track = track;
+            Identity = identity;
             _sampleRate = sampleRate;
             _channels = channels;
             _deviceNumber = deviceNumber;

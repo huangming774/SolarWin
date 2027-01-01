@@ -29,7 +29,7 @@ public sealed class ChatRoomNotifyLevelStoreTests
     }
 
     [Fact]
-    public void SetNotifyKeepsMemberIdAndIgnoresUnknownRoom()
+    public void SetNotifyKeepsExistingMemberIdUpsertsUnseededRoomAndIgnoresEmptyRoomId()
     {
         var store = new ChatRoomNotifyLevelStore();
         store.Set(RoomId, new ChatRoomMembership(ChatMemberNotify.All, MemberId));
@@ -40,17 +40,28 @@ public sealed class ChatRoomNotifyLevelStoreTests
         Assert.Equal(ChatMemberNotify.None, updated.Notify);
         Assert.Equal(MemberId, updated.MemberId);
 
-        var unknown = Guid.NewGuid();
-        store.SetNotify(unknown, ChatMemberNotify.None);
-        Assert.False(store.TryGet(unknown, out _));
+        var unseeded = Guid.NewGuid();
+        store.SetNotify(unseeded, ChatMemberNotify.Mentions);
+        Assert.True(store.TryGet(unseeded, out var upserted));
+        Assert.Equal(ChatMemberNotify.Mentions, upserted.Notify);
+        Assert.Equal(Guid.Empty, upserted.MemberId);
+
+        store.SetNotify(Guid.Empty, ChatMemberNotify.None);
+        Assert.False(store.TryGet(Guid.Empty, out _));
     }
 
     [Fact]
-    public void ClearDropsEverythingAndEmptyRoomIdIsIgnored()
+    public void ClearDropsEverythingAndEmptyRoomIdIsIgnoredBeforeClear()
     {
         var store = new ChatRoomNotifyLevelStore();
         store.Set(RoomId, new ChatRoomMembership(ChatMemberNotify.All, MemberId));
         store.Set(Guid.Empty, new ChatRoomMembership(ChatMemberNotify.None, MemberId));
+        store.SetNotify(Guid.Empty, ChatMemberNotify.Mentions);
+
+        Assert.True(store.TryGet(RoomId, out var beforeClear));
+        Assert.Equal(ChatMemberNotify.All, beforeClear.Notify);
+        Assert.Equal(MemberId, beforeClear.MemberId);
+        Assert.False(store.TryGet(Guid.Empty, out _));
 
         store.Clear();
 
@@ -59,19 +70,44 @@ public sealed class ChatRoomNotifyLevelStoreTests
     }
 
     [Fact]
-    public void ConcurrentWritesAndReadsDoNotThrow()
+    public void ConcurrentWritesAndReadsPreserveSeededAndUpsertedRoomsUntilCleared()
     {
         var store = new ChatRoomNotifyLevelStore();
+        var seededRooms = Enumerable.Range(0, 250).Select(_ => Guid.NewGuid()).ToArray();
+        var unseededRooms = Enumerable.Range(0, 250).Select(_ => Guid.NewGuid()).ToArray();
 
-        Parallel.For(0, 500, i =>
+        Parallel.For(0, seededRooms.Length, i =>
         {
-            var roomId = Guid.NewGuid();
-            store.Set(roomId, new ChatRoomMembership(ChatMemberNotify.Mentions, MemberId));
-            store.TryGet(roomId, out _);
-            store.SetNotify(roomId, ChatMemberNotify.None);
+            var seededId = seededRooms[i];
+            store.Set(seededId, new ChatRoomMembership(ChatMemberNotify.Mentions, MemberId));
+            Assert.True(store.TryGet(seededId, out _));
+            store.SetNotify(seededId, ChatMemberNotify.None);
+
+            var unseededId = unseededRooms[i];
+            store.SetNotify(unseededId, ChatMemberNotify.Mentions);
+
+            store.Set(Guid.Empty, new ChatRoomMembership(ChatMemberNotify.All, MemberId));
+            store.SetNotify(Guid.Empty, ChatMemberNotify.None);
         });
 
+        Assert.False(store.TryGet(Guid.Empty, out _));
+        foreach (var seededId in seededRooms)
+        {
+            Assert.True(store.TryGet(seededId, out var membership));
+            Assert.Equal(ChatMemberNotify.None, membership.Notify);
+            Assert.Equal(MemberId, membership.MemberId);
+        }
+
+        foreach (var unseededId in unseededRooms)
+        {
+            Assert.True(store.TryGet(unseededId, out var membership));
+            Assert.Equal(ChatMemberNotify.Mentions, membership.Notify);
+            Assert.Equal(Guid.Empty, membership.MemberId);
+        }
+
         store.Clear();
-        Assert.False(store.TryGet(RoomId, out _));
+
+        Assert.All(seededRooms, id => Assert.False(store.TryGet(id, out _)));
+        Assert.All(unseededRooms, id => Assert.False(store.TryGet(id, out _)));
     }
 }

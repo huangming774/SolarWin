@@ -25,18 +25,18 @@ internal static class ImageDecodePolicy
             return 0;
         }
 
-        if (!double.IsFinite(layoutWidthDip) || layoutWidthDip <= 0)
+        if (!double.IsFinite(layoutWidthDip) || layoutWidthDip <= 0
+            || !double.IsFinite(rasterizationScale) || rasterizationScale <= 0)
         {
-            return SnapToBucket(requestedDecodeWidth);
+            return SnapToBucket(requestedDecodeWidth, requestedDecodeWidth);
         }
 
-        var scale = double.IsFinite(rasterizationScale) && rasterizationScale > 0
-            ? Math.Clamp(rasterizationScale, 1.0, 4.0)
-            : 1.0;
+        var scale = Math.Clamp(rasterizationScale, 1.0, 4.0);
 
         var physicalPixels = (int)Math.Ceiling(layoutWidthDip * scale);
-        var effective = Math.Min(requestedDecodeWidth, Math.Max(StandardBuckets[0], physicalPixels));
-        return SnapToBucket(effective);
+        var minBucket = Math.Min(requestedDecodeWidth, StandardBuckets[0]);
+        var effective = Math.Min(requestedDecodeWidth, Math.Max(minBucket, physicalPixels));
+        return SnapToBucket(effective, requestedDecodeWidth);
     }
 
     // BGRA8, including portrait screenshots. Limit both allocation size and texture dimensions.
@@ -74,6 +74,9 @@ internal static class ImageDecodePolicy
 
         return width;
     }
+
+    internal static int SnapToBucket(int width, int maxWidth)
+        => Math.Min(maxWidth, SnapToBucket(width));
 
     /// <summary>
     /// Returns true only when the newly resolved decode bucket strictly exceeds

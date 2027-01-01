@@ -13,12 +13,15 @@ public sealed class LuckinTokenStore
 {
     public const string DefaultEndpoint = "https://gwmcp.lkcoffee.com/order/user/mcp";
 
-    private readonly string _filePath;
+    private readonly string _defaultFilePath;
+    private readonly string _rootDirectory;
     private readonly Func<string?>? _legacyReader;
     private readonly Action? _legacyRemover;
     private readonly Func<byte[], byte[]> _protect;
     private readonly Func<byte[], byte[]> _unprotect;
     private readonly object _sync = new();
+    private bool _isAccountScoped;
+    private Guid? _accountId;
     private bool _loaded;
     private string? _cachedToken;
 
@@ -33,11 +36,69 @@ public sealed class LuckinTokenStore
         ArgumentNullException.ThrowIfNull(unprotect);
         _protect = protect;
         _unprotect = unprotect;
-        _filePath = string.IsNullOrWhiteSpace(filePath)
+        _defaultFilePath = string.IsNullOrWhiteSpace(filePath)
             ? Path.Combine(AppPaths.RootDirectory, "luckin-mcp-token.dpapi")
             : filePath;
+        _rootDirectory = Path.GetDirectoryName(_defaultFilePath) is { Length: > 0 } dir
+            ? dir
+            : AppPaths.RootDirectory;
         _legacyReader = legacyReader;
         _legacyRemover = legacyRemover;
+    }
+
+    public Guid? BoundAccountId
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _accountId;
+            }
+        }
+    }
+
+    public static void DeleteAccountTokenFile(Guid accountId, string? rootDirectory = null)
+    {
+        if (accountId == Guid.Empty)
+        {
+            return;
+        }
+
+        try
+        {
+            var dir = string.IsNullOrWhiteSpace(rootDirectory) ? AppPaths.RootDirectory : rootDirectory;
+            var path = Path.Combine(dir, $"luckin-token-{accountId:N}.dat");
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup on account removal.
+        }
+    }
+
+    /// <summary>
+    /// Scopes token persistence to the active SolarWin account (<c>luckin-token-{accountId:N}.dat</c>).
+    /// Passing <see langword="null"/> or <see cref="Guid.Empty"/> unbinds any active account so logged-out
+    /// or newly switched sessions never inherit a previous user's Luckin MCP token.
+    /// </summary>
+    public void BindAccount(Guid? accountId)
+    {
+        var normalized = accountId is { } id && id != Guid.Empty ? id : (Guid?)null;
+        lock (_sync)
+        {
+            if (_isAccountScoped && _accountId == normalized)
+            {
+                return;
+            }
+
+            _isAccountScoped = true;
+            _accountId = normalized;
+            _cachedToken = null;
+            _loaded = false;
+        }
     }
 
     /// <summary>
@@ -118,10 +179,23 @@ public sealed class LuckinTokenStore
         var normalized = ValidateAndNormalizeToken(rawToken);
         lock (_sync)
         {
-            WriteProtectedFile(normalized);
+            var targetPath = ResolveActiveFilePath_NoLock();
+            if (targetPath is null)
+            {
+                throw new InvalidOperationException("当前未登录账号，无法保存瑞幸 MCP 密钥");
+            }
+
+            WriteProtectedFile(targetPath, normalized);
             _cachedToken = normalized;
             _loaded = true;
-            TryInvokeLegacyRemover();
+            if (_isAccountScoped)
+            {
+                MarkLegacyMigratedAndCleanup_NoLock();
+            }
+            else
+            {
+                TryInvokeLegacyRemover();
+            }
         }
 
         return normalized;
@@ -136,12 +210,28 @@ public sealed class LuckinTokenStore
                 return _cachedToken;
             }
 
-            var stored = TryReadProtectedFile();
+            var activePath = ResolveActiveFilePath_NoLock();
+            if (activePath is null)
+            {
+                _cachedToken = null;
+                _loaded = true;
+                return null;
+            }
+
+            var stored = TryReadProtectedFile(activePath);
             if (!string.IsNullOrWhiteSpace(stored))
             {
                 _cachedToken = stored;
                 _loaded = true;
                 return stored;
+            }
+
+            if (_isAccountScoped)
+            {
+                var migrated = TryMigrateLegacyOnce_NoLock(activePath);
+                _cachedToken = migrated;
+                _loaded = true;
+                return migrated;
             }
 
             string? legacyRaw = null;
@@ -165,7 +255,7 @@ public sealed class LuckinTokenStore
             // Transparently migrate legacy PasswordVault token into the DPAPI file.
             try
             {
-                WriteProtectedFile(legacy);
+                WriteProtectedFile(activePath, legacy);
             }
             catch
             {
@@ -184,27 +274,127 @@ public sealed class LuckinTokenStore
     {
         lock (_sync)
         {
-            try
+            var activePath = ResolveActiveFilePath_NoLock();
+            if (activePath is not null)
             {
-                if (File.Exists(_filePath))
+                try
                 {
-                    File.Delete(_filePath);
+                    if (File.Exists(activePath))
+                    {
+                        File.Delete(activePath);
+                    }
                 }
-            }
-            catch
-            {
-                // Best-effort cleanup.
+                catch
+                {
+                    // Best-effort cleanup.
+                }
             }
 
             _cachedToken = null;
             _loaded = true;
-            TryInvokeLegacyRemover();
+            if (!_isAccountScoped)
+            {
+                TryInvokeLegacyRemover();
+            }
         }
     }
 
-    private string? TryReadProtectedFile()
+    private string? ResolveActiveFilePath_NoLock()
     {
-        if (!File.Exists(_filePath))
+        if (!_isAccountScoped)
+        {
+            return _defaultFilePath;
+        }
+
+        return _accountId is { } id && id != Guid.Empty
+            ? Path.Combine(_rootDirectory, $"luckin-token-{id:N}.dat")
+            : null;
+    }
+
+    private string GetLegacyMigrationMarkerPath_NoLock()
+        => Path.Combine(_rootDirectory, "luckin-mcp-token.migrated");
+
+    private string? TryMigrateLegacyOnce_NoLock(string targetAccountPath)
+    {
+        var markerPath = GetLegacyMigrationMarkerPath_NoLock();
+        if (File.Exists(markerPath))
+        {
+            return null;
+        }
+
+        var legacyFromGlobalFile = TryReadProtectedFile(_defaultFilePath);
+        string? candidate = legacyFromGlobalFile;
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            string? legacyVaultRaw = null;
+            try
+            {
+                legacyVaultRaw = _legacyReader?.Invoke();
+            }
+            catch
+            {
+                // Ignore legacy vault read errors.
+            }
+
+            var normalizedVault = NormalizeToken(legacyVaultRaw);
+            if (!string.IsNullOrWhiteSpace(normalizedVault) && normalizedVault.IndexOfAny(['\r', '\n']) < 0)
+            {
+                candidate = normalizedVault;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return null;
+        }
+
+        try
+        {
+            WriteProtectedFile(targetAccountPath, candidate);
+        }
+        catch
+        {
+            // Still retire global legacy artifacts below so a second account cannot inherit them.
+        }
+
+        MarkLegacyMigratedAndCleanup_NoLock();
+        return candidate;
+    }
+
+    private void MarkLegacyMigratedAndCleanup_NoLock()
+    {
+        try
+        {
+            Directory.CreateDirectory(_rootDirectory);
+            var markerPath = GetLegacyMigrationMarkerPath_NoLock();
+            if (!File.Exists(markerPath))
+            {
+                File.WriteAllText(markerPath, "1", Encoding.ASCII);
+            }
+        }
+        catch
+        {
+            // Best-effort marker write.
+        }
+
+        try
+        {
+            if (File.Exists(_defaultFilePath))
+            {
+                File.Delete(_defaultFilePath);
+            }
+        }
+        catch
+        {
+            // Best-effort legacy global file removal.
+        }
+
+        TryInvokeLegacyRemover();
+    }
+
+    private string? TryReadProtectedFile(string path)
+    {
+        if (!File.Exists(path))
         {
             return null;
         }
@@ -213,7 +403,7 @@ public sealed class LuckinTokenStore
         byte[]? plaintext = null;
         try
         {
-            protectedBytes = File.ReadAllBytes(_filePath);
+            protectedBytes = File.ReadAllBytes(path);
             if (protectedBytes.Length == 0)
             {
                 return null;
@@ -237,9 +427,9 @@ public sealed class LuckinTokenStore
         }
     }
 
-    private void WriteProtectedFile(string normalizedToken)
+    private void WriteProtectedFile(string targetPath, string normalizedToken)
     {
-        var directory = Path.GetDirectoryName(_filePath);
+        var directory = Path.GetDirectoryName(targetPath);
         if (!string.IsNullOrWhiteSpace(directory))
         {
             Directory.CreateDirectory(directory);
@@ -247,7 +437,7 @@ public sealed class LuckinTokenStore
 
         var plaintext = Encoding.UTF8.GetBytes(normalizedToken);
         byte[]? protectedBytes = null;
-        var temporary = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporary = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             protectedBytes = _protect(plaintext);
@@ -263,7 +453,7 @@ public sealed class LuckinTokenStore
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(temporary, _filePath, overwrite: true);
+            File.Move(temporary, targetPath, overwrite: true);
         }
         finally
         {

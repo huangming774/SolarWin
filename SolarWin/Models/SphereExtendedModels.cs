@@ -332,14 +332,14 @@ public sealed class SnFediverseActor
     {
         get
         {
-            var u = Username ?? "?";
-            var d = Domain ?? Instance;
+            var u = !string.IsNullOrWhiteSpace(Username) ? Username : "?";
+            var d = !string.IsNullOrWhiteSpace(Domain) ? Domain : Instance;
             return string.IsNullOrWhiteSpace(d) ? u : $"{u}@{d}";
         }
     }
 
     [JsonIgnore]
-    public string DisplayTitle => DisplayName ?? Handle;
+    public string DisplayTitle => !string.IsNullOrWhiteSpace(DisplayName) ? DisplayName : Handle;
 }
 
 public sealed class FediverseRelationship

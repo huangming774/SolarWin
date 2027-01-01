@@ -23,6 +23,26 @@ public interface IChatDataCache
     // —— Room list (Phase 6: SQLite authority; L1 is projection cache) ——
     bool TryGetRooms(out IReadOnlyList<SnChatRoom> rooms);
 
+    bool TryGetRoom(Guid roomId, out SnChatRoom? room)
+    {
+        room = null;
+        if (roomId == Guid.Empty || !TryGetRooms(out var rooms))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < rooms.Count; i++)
+        {
+            if (rooms[i].Id == roomId)
+            {
+                room = rooms[i];
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Update L1 room list. When <paramref name="persistSqlite"/>, enqueue full/partial room upsert
     /// (no Offline JSON rewrite).

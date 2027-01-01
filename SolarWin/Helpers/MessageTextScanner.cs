@@ -187,54 +187,79 @@ internal static partial class MessageTextScanner
         }
 
         var ranges = FindFencedCodeRanges(span);
+        var fencedCount = ranges?.Count ?? 0;
+        var fencedIdx = 0;
         var i = 0;
         while (i < span.Length)
         {
-            if (IsInsideRanges(i, ranges))
+            while (fencedIdx < fencedCount)
             {
-                i++;
+                var fenced = ranges![fencedIdx];
+                if (i < fenced.Start)
+                {
+                    break;
+                }
+
+                if (i < fenced.Start + fenced.Length)
+                {
+                    i = fenced.Start + fenced.Length;
+                }
+
+                fencedIdx++;
+            }
+
+            if (i >= span.Length)
+            {
+                break;
+            }
+
+            var searchLimit = fencedIdx < fencedCount
+                ? Math.Min(span.Length, ranges![fencedIdx].Start)
+                : span.Length;
+            var nextBacktick = span.Slice(i, searchLimit - i).IndexOf('`');
+            if (nextBacktick < 0)
+            {
+                i = searchLimit;
                 continue;
             }
 
-            if (span[i] == '`')
+            i += nextBacktick;
+
+            // Skip runs of 3+ backticks not closed as a fenced block.
+            if (i + 2 < searchLimit && span[i + 1] == '`' && span[i + 2] == '`')
             {
-                // Skip runs of 3+ backticks not closed as a fenced block.
-                if (i + 2 < span.Length && span[i + 1] == '`' && span[i + 2] == '`')
+                while (i < searchLimit && span[i] == '`')
                 {
-                    while (i < span.Length && span[i] == '`')
-                    {
-                        i++;
-                    }
-
-                    continue;
+                    i++;
                 }
 
-                var close = -1;
-                for (var k = i + 1; k < span.Length; k++)
-                {
-                    var ch = span[k];
-                    if (ch is '\r' or '\n')
-                    {
-                        break;
-                    }
-
-                    if (ch == '`')
-                    {
-                        close = k;
-                        break;
-                    }
-                }
-
-                if (close > i)
-                {
-                    ranges ??= [];
-                    ranges.Add(new TextRange(i, close - i + 1));
-                    i = close + 1;
-                    continue;
-                }
+                continue;
             }
 
-            i++;
+            var tail = span.Slice(i + 1, searchLimit - (i + 1));
+            var stop = tail.IndexOfAny('`', '\r', '\n');
+            if (stop >= 0 && tail[stop] == '`')
+            {
+                var close = i + 1 + stop;
+                ranges ??= [];
+                ranges.Add(new TextRange(i, close - i + 1));
+                i = close + 1;
+            }
+            else if (stop >= 0)
+            {
+                // Hit \r or \n with no closing backtick on this line.
+                i = i + 1 + stop + 1;
+            }
+            else
+            {
+                // No more backticks or line breaks before searchLimit.
+                i = searchLimit;
+            }
+        }
+
+        if (ranges is { Count: > 1 } && ranges.Count > fencedCount && fencedCount > 0)
+        {
+            ranges.Sort(static (a, b) => a.Start.CompareTo(b.Start));
         }
 
         return ranges;
@@ -259,15 +284,40 @@ internal static partial class MessageTextScanner
 
     private static bool IsInsideRanges(int index, List<TextRange>? ranges)
     {
-        if (ranges is null)
+        if (ranges is null || ranges.Count == 0)
         {
             return false;
         }
 
-        for (var i = 0; i < ranges.Count; i++)
+        if (ranges.Count <= 4)
         {
-            var range = ranges[i];
-            if (index >= range.Start && index < range.Start + range.Length)
+            for (var i = 0; i < ranges.Count; i++)
+            {
+                var range = ranges[i];
+                if (index >= range.Start && index < range.Start + range.Length)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        var lo = 0;
+        var hi = ranges.Count - 1;
+        while (lo <= hi)
+        {
+            var mid = lo + ((hi - lo) >> 1);
+            var range = ranges[mid];
+            if (index < range.Start)
+            {
+                hi = mid - 1;
+            }
+            else if (index >= range.Start + range.Length)
+            {
+                lo = mid + 1;
+            }
+            else
             {
                 return true;
             }

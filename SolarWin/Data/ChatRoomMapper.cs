@@ -240,7 +240,11 @@ public static class ChatRoomMapper
         entity.EncryptionMode = (int)room.EncryptionMode;
         entity.AvatarFileId = CloudFileUrlHelper.ResolveFileId(room.Picture);
         entity.DeletedAt = room.DeletedAt;
-        entity.PayloadJson = SerializeRoomPayload(room);
+        var nextPayload = SerializeRoomPayload(room, entity.PayloadJson);
+        if (!string.Equals(entity.PayloadJson, nextPayload, StringComparison.Ordinal))
+        {
+            entity.PayloadJson = nextPayload;
+        }
 
         var activity = summary?.LastMessage?.CreatedAt
                        ?? room.UpdatedAt
@@ -281,9 +285,41 @@ public static class ChatRoomMapper
         entity.PreviewNonce = null;
     }
 
-    private static string SerializeRoomPayload(SnChatRoom room)
+    private const int MaxPersistedMemberProjections = 8;
+
+    private static string SerializeRoomPayload(SnChatRoom room, string? existingPayload = null)
     {
-        // Snapshot without rewriting large member graphs if null-heavy.
+        _ = existingPayload;
+        // Trim large member graphs (e.g. 500-member community rooms) on a shallow projection
+        // without mutating caller DTOs; DM / unnamed group resolution only needs the first few members.
+        if (room.Members is { Count: > MaxPersistedMemberProjections } members)
+        {
+            var projection = new SnChatRoom
+            {
+                CreatedAt = room.CreatedAt,
+                UpdatedAt = room.UpdatedAt,
+                DeletedAt = room.DeletedAt,
+                Id = room.Id,
+                Name = room.Name,
+                Description = room.Description,
+                Type = room.Type,
+                IsCommunity = room.IsCommunity,
+                IsPublic = room.IsPublic,
+                EncryptionMode = room.EncryptionMode,
+                MlsGroupId = room.MlsGroupId,
+                E2eePolicy = room.E2eePolicy,
+                Picture = room.Picture,
+                Background = room.Background,
+                AccountId = room.AccountId,
+                Account = room.Account,
+                RealmId = room.RealmId,
+                Realm = room.Realm,
+                Members = members.GetRange(0, MaxPersistedMemberProjections),
+                ResourceIdentifier = room.ResourceIdentifier,
+            };
+            return JsonSerializer.Serialize(projection, JsonOptions);
+        }
+
         return JsonSerializer.Serialize(room, JsonOptions);
     }
 

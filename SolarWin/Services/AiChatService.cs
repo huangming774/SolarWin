@@ -156,9 +156,9 @@ public sealed class AiChatService : IAiChatService
                 HttpCompletionOption.ResponseHeadersRead,
                 cancellationToken).ConfigureAwait(false);
         }
-        catch (TaskCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return AiChatResult.Fail("已取消");
+            throw;
         }
         catch (TaskCanceledException)
         {
@@ -292,9 +292,9 @@ public sealed class AiChatService : IAiChatService
         {
             response = await client.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
         }
-        catch (TaskCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return AiChatResult.Fail("已取消");
+            throw;
         }
         catch (TaskCanceledException)
         {
@@ -305,13 +305,16 @@ public sealed class AiChatService : IAiChatService
             return AiChatResult.Fail("网络错误：" + ex.Message);
         }
 
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        using (response)
         {
-            return FailForResponse(response.StatusCode, response.ReasonPhrase, body);
-        }
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return FailForResponse(response.StatusCode, response.ReasonPhrase, body);
+            }
 
-        return ParseCompletionJson(body);
+            return ParseCompletionJson(body);
+        }
     }
 
     private static HttpRequestMessage BuildHttpRequest(
@@ -516,22 +519,19 @@ public sealed class AiChatService : IAiChatService
             return list;
         }
 
-        // Bare host or path
+        // Bare host or path — avoid duplicating /v1 when base URL already ends with /v1
         Add(u + "/chat/completions");
-        Add(u + "/v1/chat/completions");
         if (!u.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
         {
             Add(u + "/v1/chat/completions");
         }
-        else
-        {
-            // already .../v1
-            Add(u + "/chat/completions");
-        }
 
         // Some gateways only expose /completions
         Add(u + "/completions");
-        Add(u + "/v1/completions");
+        if (!u.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
+        {
+            Add(u + "/v1/completions");
+        }
 
         return list;
     }
@@ -708,15 +708,21 @@ public sealed class AiChatService : IAiChatService
 
     private static void CollectOutputTexts(JsonElement item, List<string> texts, List<string> reasons)
     {
+        var itemTypeName = item.TryGetProperty("type", out var itemType) && itemType.ValueKind == JsonValueKind.String
+            ? itemType.GetString()
+            : null;
+
         if (item.TryGetProperty("content", out var contentArr) && contentArr.ValueKind == JsonValueKind.Array)
         {
             foreach (var c in contentArr.EnumerateArray())
             {
-                var type = c.TryGetProperty("type", out var t) ? t.GetString() : null;
+                var type = c.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String
+                    ? t.GetString()
+                    : itemTypeName;
                 if (c.TryGetProperty("text", out var tx) && tx.ValueKind == JsonValueKind.String)
                 {
                     var s = tx.GetString() ?? string.Empty;
-                    if (type is "reasoning" or "reasoning_text")
+                    if (type is "reasoning" or "reasoning_text" or "summary_text")
                     {
                         reasons.Add(s);
                     }
@@ -726,18 +732,19 @@ public sealed class AiChatService : IAiChatService
                     }
                 }
             }
+
+            return;
         }
 
-        if (item.TryGetProperty("type", out var itemType)
-            && itemType.GetString() is "message"
-            && item.TryGetProperty("content", out var msgContent)
-            && msgContent.ValueKind == JsonValueKind.Array)
+        if (itemTypeName is "reasoning"
+            && item.TryGetProperty("summary", out var summaryArr)
+            && summaryArr.ValueKind == JsonValueKind.Array)
         {
-            foreach (var c in msgContent.EnumerateArray())
+            foreach (var c in summaryArr.EnumerateArray())
             {
                 if (c.TryGetProperty("text", out var tx) && tx.ValueKind == JsonValueKind.String)
                 {
-                    texts.Add(tx.GetString() ?? string.Empty);
+                    reasons.Add(tx.GetString() ?? string.Empty);
                 }
             }
         }

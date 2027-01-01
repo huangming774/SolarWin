@@ -118,14 +118,10 @@ public sealed class Wave3PerformanceRegressionTests
         Assert.False(inbox.HasMoreForGroup("g1", e2.Id));
     }
 
-    [Fact]
+    [NativeMlsFact]
     public async Task MlsNativeEngine_BatchProcessAndCompoundSnapshot_WorkInSingleFfiCalls()
     {
-        if (RuntimeInformation.ProcessArchitecture != Architecture.X64
-            || !File.Exists(Path.Combine(AppContext.BaseDirectory, "SolarWin.Mls.Native.dll")))
-        {
-            return;
-        }
+        MlsNativeTestGuard.EnsureAvailable();
 
         var root = Path.Combine(Path.GetTempPath(), "solarwin-wave3-mls", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);

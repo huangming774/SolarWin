@@ -22,6 +22,15 @@ public partial class ProfileViewModel : ObservableObject
     private SnAccountProfile? _profile;
     private string? _currentPictureId;
     private string? _pendingPictureId;
+    private long _loadGeneration;
+    private long _profileGeneration;
+    private long _statusGeneration;
+    private long _checkInGeneration;
+    private int _busyOperations;
+
+    internal bool IsRefreshDue =>
+        RefreshOnEntry.IsDue
+        || (_authService.CurrentAccount?.Id is { } activeId && _account?.Id != activeId);
 
     public ProfileViewModel(
         ISolarApiClient api,
@@ -111,12 +120,16 @@ public partial class ProfileViewModel : ObservableObject
     public event EventHandler? LoggedOut;
     public event EventHandler? EditProfileRequested;
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAsync()
     {
+        var loadGen = Interlocked.Increment(ref _loadGeneration);
+        var profileGen = Interlocked.Increment(ref _profileGeneration);
+        var expectedAccountId = _authService.CurrentAccount?.Id;
+
+        BeginBusy();
         try
         {
-            IsBusy = true;
             ErrorMessage = null;
             InfoMessage = null;
 
@@ -130,35 +143,76 @@ public partial class ProfileViewModel : ObservableObject
                 me = await _api.GetMeAsync().ConfigureAwait(true);
             }
 
-            _account = me;
-            _profile = me.Profile;
+            if (loadGen != Volatile.Read(ref _loadGeneration) || !IsAccountCurrent(expectedAccountId))
+            {
+                return;
+            }
+
+            if (me.Id != Guid.Empty)
+            {
+                expectedAccountId = me.Id;
+                if (!IsAccountCurrent(expectedAccountId))
+                {
+                    return;
+                }
+            }
+
+            var profile = me.Profile;
             try
             {
-                _profile = await _api.GetMyProfileAsync().ConfigureAwait(true);
+                profile = await _api.GetMyProfileAsync().ConfigureAwait(true);
             }
             catch (SolarApiException)
             {
                 // keep nested
             }
 
-            ApplyAccountUi(me, _profile);
-            await LoadAvatarAsync(_profile?.Picture).ConfigureAwait(true);
-            await Task.WhenAll(LoadStatusAsync(), LoadCheckInInfoAsync()).ConfigureAwait(true);
-            RefreshOnEntry.MarkLoaded();
+            if (loadGen != Volatile.Read(ref _loadGeneration) || !IsAccountCurrent(expectedAccountId))
+            {
+                return;
+            }
+
+            if (profileGen == Volatile.Read(ref _profileGeneration))
+            {
+                _account = me;
+                _profile = profile;
+                ApplyAccountUi(me, _profile);
+                await LoadAvatarAsync(_profile?.Picture).ConfigureAwait(true);
+            }
+
+            await Task.WhenAll(
+                    LoadStatusAsync(loadGen, expectedAccountId),
+                    LoadCheckInInfoAsync(loadGen, expectedAccountId))
+                .ConfigureAwait(true);
+
+            if (loadGen == Volatile.Read(ref _loadGeneration) && IsAccountCurrent(expectedAccountId))
+            {
+                RefreshOnEntry.MarkLoaded();
+            }
         }
         catch (OperationCanceledException) { /* Account changed while loading. */ }
         catch (SolarApiException ex)
         {
-            ErrorMessage = ex.Message;
-            if (_account is null)
+            if (loadGen == Volatile.Read(ref _loadGeneration) && IsAccountCurrent(expectedAccountId))
             {
-                ApplyCachedFallback();
-                _ = LoadAvatarAsync(_authService.CurrentAccount?.Profile?.Picture);
+                ErrorMessage = ex.Message;
+                if (_account is null)
+                {
+                    ApplyCachedFallback();
+                    _ = LoadAvatarAsync(_authService.CurrentAccount?.Profile?.Picture);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (loadGen == Volatile.Read(ref _loadGeneration) && IsAccountCurrent(expectedAccountId))
+            {
+                ErrorMessage = ex.Message;
             }
         }
         finally
         {
-            IsBusy = false;
+            EndBusy();
         }
     }
 
@@ -198,6 +252,8 @@ public partial class ProfileViewModel : ObservableObject
     /// <summary>Upload avatar to DysonFS; keeps file id for profile save.</summary>
     public async Task<bool> UploadAvatarAsync(Stream stream, string fileName, string contentType, long size)
     {
+        var expectedAccountId = _account?.Id ?? _authService.CurrentAccount?.Id;
+        var profileGen = Interlocked.Increment(ref _profileGeneration);
         try
         {
             IsUploadingAvatar = true;
@@ -212,32 +268,53 @@ public partial class ProfileViewModel : ObservableObject
                 progress: null,
                 CancellationToken.None).ConfigureAwait(true);
 
+            if (!IsAccountCurrent(expectedAccountId))
+            {
+                return false;
+            }
+
             var id = file.Id ?? CloudFileUrlHelper.ResolveFileId(file);
             if (string.IsNullOrWhiteSpace(id))
             {
                 throw new SolarApiException("上传成功但未返回文件 id。");
             }
 
-            _pendingPictureId = id;
-            var url = CloudFileUrlHelper.DriveFileUrl(id);
-            EditAvatarUrl = id;
-            AvatarUrl = url;
+            if (profileGen == Volatile.Read(ref _profileGeneration))
+            {
+                _pendingPictureId = id;
+                var url = CloudFileUrlHelper.DriveFileUrl(id);
+                EditAvatarUrl = id;
+                AvatarUrl = url;
+            }
+
             _ = _imageLoader;
 
             InfoMessage = "头像已上传，保存资料后生效";
             _toast.Success("头像已上传");
             return true;
         }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
         catch (SolarApiException ex)
         {
-            ErrorMessage = ex.Message;
-            _toast.Error("头像上传失败");
+            if (IsAccountCurrent(expectedAccountId))
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error("头像上传失败");
+            }
+
             return false;
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
-            _toast.Error("头像上传失败");
+            if (IsAccountCurrent(expectedAccountId))
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error("头像上传失败");
+            }
+
             return false;
         }
         finally
@@ -254,9 +331,11 @@ public partial class ProfileViewModel : ObservableObject
         string gender,
         string? pictureId = null)
     {
+        var expectedAccountId = _account?.Id ?? _authService.CurrentAccount?.Id;
+        var profileGen = Interlocked.Increment(ref _profileGeneration);
+        BeginBusy();
         try
         {
-            IsBusy = true;
             ErrorMessage = null;
 
             var pic = NullIfWhiteSpace(pictureId) ?? NullIfWhiteSpace(_pendingPictureId);
@@ -271,7 +350,13 @@ public partial class ProfileViewModel : ObservableObject
                 PictureId = pic,
             };
 
-            _profile = await _api.UpdateMyProfileAsync(request).ConfigureAwait(true);
+            var updatedProfile = await _api.UpdateMyProfileAsync(request).ConfigureAwait(true);
+            if (!IsAccountCurrent(expectedAccountId) || profileGen != Volatile.Read(ref _profileGeneration))
+            {
+                return false;
+            }
+
+            _profile = updatedProfile;
             if (_account is not null)
             {
                 _account.Profile = _profile;
@@ -287,21 +372,41 @@ public partial class ProfileViewModel : ObservableObject
             _toast.Success("资料已更新");
             return true;
         }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
         catch (SolarApiException ex)
         {
-            ErrorMessage = ex.Message;
-            _toast.Error("资料更新失败");
+            if (IsAccountCurrent(expectedAccountId))
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error("资料更新失败");
+            }
+
+            return false;
+        }
+        catch (Exception ex)
+        {
+            if (IsAccountCurrent(expectedAccountId))
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error("资料更新失败");
+            }
+
             return false;
         }
         finally
         {
-            IsBusy = false;
+            EndBusy();
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CheckInAsync()
     {
+        var checkInGen = Interlocked.Increment(ref _checkInGeneration);
+        var expectedAccountId = _account?.Id ?? _authService.CurrentAccount?.Id;
         try
         {
             IsCheckingIn = true;
@@ -309,49 +414,83 @@ public partial class ProfileViewModel : ObservableObject
             InfoMessage = null;
 
             var result = await _api.DoCheckInAsync().ConfigureAwait(true);
-            SaveCheckInCache(result);
+            if (checkInGen != Volatile.Read(ref _checkInGeneration) || !IsAccountCurrent(expectedAccountId))
+            {
+                return;
+            }
+
+            SaveCheckInCache(result, expectedAccountId);
             ApplyCheckInResult(result, justCheckedIn: true);
             InfoMessage = "签到成功";
             _toast.Success("签到成功");
         }
+        catch (OperationCanceledException) { /* Account changed while checking in. */ }
         catch (SolarApiException ex)
         {
+            if (checkInGen != Volatile.Read(ref _checkInGeneration) || !IsAccountCurrent(expectedAccountId))
+            {
+                return;
+            }
+
             try
             {
                 var existing = await _api.GetCheckInAsync().ConfigureAwait(true);
+                if (checkInGen != Volatile.Read(ref _checkInGeneration) || !IsAccountCurrent(expectedAccountId))
+                {
+                    return;
+                }
+
                 if (existing is not null)
                 {
-                    SaveCheckInCache(existing);
+                    SaveCheckInCache(existing, expectedAccountId);
                     ApplyCheckInResult(existing, justCheckedIn: false);
                     InfoMessage = "今日已签到";
                     _toast.Warning("今日已签到");
                     return;
                 }
             }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
             catch (SolarApiException)
             {
                 // ignore
             }
 
-            ErrorMessage = ex.Message;
-            _toast.Error("签到失败");
+            if (checkInGen == Volatile.Read(ref _checkInGeneration) && IsAccountCurrent(expectedAccountId))
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error("签到失败");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (checkInGen == Volatile.Read(ref _checkInGeneration) && IsAccountCurrent(expectedAccountId))
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error("签到失败");
+            }
         }
         finally
         {
-            IsCheckingIn = false;
+            if (checkInGen == Volatile.Read(ref _checkInGeneration))
+            {
+                IsCheckingIn = false;
+            }
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SetStatusOnlineAsync() => await SetAttitudeAsync(StatusAttitude.Online).ConfigureAwait(true);
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SetStatusIdleAsync() => await SetAttitudeAsync(StatusAttitude.Idle).ConfigureAwait(true);
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SetStatusDndAsync() => await SetAttitudeAsync(StatusAttitude.DoNotDisturb).ConfigureAwait(true);
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LogoutAsync()
     {
         try
@@ -399,6 +538,8 @@ public partial class ProfileViewModel : ObservableObject
 
     private async Task SetAttitudeAsync(StatusAttitude attitude)
     {
+        var statusGen = Interlocked.Increment(ref _statusGeneration);
+        var expectedAccountId = _account?.Id ?? _authService.CurrentAccount?.Id;
         try
         {
             IsSettingStatus = true;
@@ -420,48 +561,101 @@ public partial class ProfileViewModel : ObservableObject
             };
 
             var status = await _api.SetMyStatusAsync(request).ConfigureAwait(true);
+            if (statusGen != Volatile.Read(ref _statusGeneration) || !IsAccountCurrent(expectedAccountId))
+            {
+                return;
+            }
+
             ApplyStatusUi(status);
             SelectedAttitudeIndex = (int)attitude;
             InfoMessage = $"状态已设为：{StatusText}";
             _toast.Success(InfoMessage);
         }
+        catch (OperationCanceledException) { /* Account changed while updating status. */ }
         catch (SolarApiException ex)
         {
-            ErrorMessage = ex.Message;
-            _toast.Error("状态设置失败");
+            if (statusGen == Volatile.Read(ref _statusGeneration) && IsAccountCurrent(expectedAccountId))
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error("状态设置失败");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (statusGen == Volatile.Read(ref _statusGeneration) && IsAccountCurrent(expectedAccountId))
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error("状态设置失败");
+            }
         }
         finally
         {
-            IsSettingStatus = false;
+            if (statusGen == Volatile.Read(ref _statusGeneration))
+            {
+                IsSettingStatus = false;
+            }
         }
     }
 
-    private async Task LoadStatusAsync()
+    private async Task LoadStatusAsync(long loadGen, Guid? expectedAccountId)
     {
+        var statusGen = Volatile.Read(ref _statusGeneration);
         try
         {
             var status = await _api.GetMyStatusAsync().ConfigureAwait(true);
+            if (loadGen != Volatile.Read(ref _loadGeneration)
+                || statusGen != Volatile.Read(ref _statusGeneration)
+                || !IsAccountCurrent(expectedAccountId))
+            {
+                return;
+            }
+
             ApplyStatusUi(status);
             SelectedAttitudeIndex = (int)status.Attitude;
         }
-        catch (SolarApiException)
+        catch (OperationCanceledException)
         {
+            throw;
+        }
+        catch (Exception)
+        {
+            if (loadGen != Volatile.Read(ref _loadGeneration)
+                || statusGen != Volatile.Read(ref _statusGeneration)
+                || !IsAccountCurrent(expectedAccountId))
+            {
+                return;
+            }
+
             StatusText = "状态未知";
             StatusDetail = string.Empty;
         }
     }
 
-    private async Task LoadCheckInInfoAsync()
+    private async Task LoadCheckInInfoAsync(long loadGen, Guid? expectedAccountId)
     {
-        if (TryLoadTodayCheckInCache(out var cached) && cached is not null)
+        var checkInGen = Volatile.Read(ref _checkInGeneration);
+        if (TryLoadTodayCheckInCache(expectedAccountId, out var cached) && cached is not null)
         {
-            ApplyCheckInResult(cached, justCheckedIn: false);
+            if (loadGen == Volatile.Read(ref _loadGeneration)
+                && checkInGen == Volatile.Read(ref _checkInGeneration)
+                && IsAccountCurrent(expectedAccountId))
+            {
+                ApplyCheckInResult(cached, justCheckedIn: false);
+            }
+
             return;
         }
 
         try
         {
             var result = await _api.GetCheckInAsync().ConfigureAwait(true);
+            if (loadGen != Volatile.Read(ref _loadGeneration)
+                || checkInGen != Volatile.Read(ref _checkInGeneration)
+                || !IsAccountCurrent(expectedAccountId))
+            {
+                return;
+            }
+
             if (result is null)
             {
                 CheckInSummary = "今日尚未签到";
@@ -469,11 +663,22 @@ public partial class ProfileViewModel : ObservableObject
                 return;
             }
 
-            SaveCheckInCache(result);
+            SaveCheckInCache(result, expectedAccountId);
             ApplyCheckInResult(result, justCheckedIn: false);
         }
-        catch (SolarApiException)
+        catch (OperationCanceledException)
         {
+            throw;
+        }
+        catch (Exception)
+        {
+            if (loadGen != Volatile.Read(ref _loadGeneration)
+                || checkInGen != Volatile.Read(ref _checkInGeneration)
+                || !IsAccountCurrent(expectedAccountId))
+            {
+                return;
+            }
+
             CheckInSummary = "无法获取签到信息";
             FortuneText = string.Empty;
         }
@@ -507,10 +712,10 @@ public partial class ProfileViewModel : ObservableObject
         }.Where(s => s is not null)!);
     }
 
-    private bool TryLoadTodayCheckInCache(out SnCheckInResult? result)
+    private bool TryLoadTodayCheckInCache(Guid? expectedAccountId, out SnCheckInResult? result)
     {
         result = null;
-        var accountId = _account?.Id ?? _authService.CurrentAccount?.Id ?? Guid.Empty;
+        var accountId = expectedAccountId ?? _account?.Id ?? _authService.CurrentAccount?.Id ?? Guid.Empty;
         if (accountId == Guid.Empty
             || !OfflineCache.TryGetJson<CachedDailyCheckIn>(CheckInCacheKey(accountId), out var cached)
             || cached?.Result is null
@@ -523,11 +728,11 @@ public partial class ProfileViewModel : ObservableObject
         return true;
     }
 
-    private void SaveCheckInCache(SnCheckInResult result)
+    private void SaveCheckInCache(SnCheckInResult result, Guid? fallbackAccountId = null)
     {
         var accountId = result.AccountId != Guid.Empty
             ? result.AccountId
-            : _account?.Id ?? _authService.CurrentAccount?.Id ?? Guid.Empty;
+            : fallbackAccountId ?? _account?.Id ?? _authService.CurrentAccount?.Id ?? Guid.Empty;
         if (accountId == Guid.Empty)
         {
             return;
@@ -559,7 +764,7 @@ public partial class ProfileViewModel : ObservableObject
             StatusAttitude.Online => "在线",
             StatusAttitude.Idle => "离开",
             StatusAttitude.DoNotDisturb => "请勿打扰",
-            _ => status.Label ?? "状态",
+            _ => FirstNonEmpty(status.Label) ?? "状态",
         };
 
         var parts = new List<string>();
@@ -584,14 +789,14 @@ public partial class ProfileViewModel : ObservableObject
 
     private void ApplyAccountUi(SnAccount? me, SnAccountProfile? profile)
     {
-        var nick = me?.Nick ?? me?.Name ?? "用户";
+        var nick = FirstNonEmpty(me?.Nick, me?.Name) ?? "用户";
         DisplayName = nick;
-        Handle = me?.Name is null ? "—" : $"@{me.Name}";
+        Handle = string.IsNullOrWhiteSpace(me?.Name) ? "—" : $"@{me!.Name}";
         Bio = string.IsNullOrWhiteSpace(profile?.Bio) ? "（暂无简介）" : profile!.Bio!;
         Meta = $"Lv{profile?.Level ?? 0} · 经验 {profile?.Experience ?? 0} · Perk {me?.PerkLevel ?? 0}";
         AvatarUrl = CloudFileUrlHelper.Resolve(profile?.Picture);
         _currentPictureId = CloudFileUrlHelper.ResolveFileId(profile?.Picture);
-        Initials = string.IsNullOrWhiteSpace(nick) ? "?" : nick[..1].ToUpperInvariant();
+        Initials = string.IsNullOrWhiteSpace(nick) ? "?" : nick.Trim()[..1].ToUpperInvariant();
     }
 
     private void ApplyCachedFallback()
@@ -603,6 +808,41 @@ public partial class ProfileViewModel : ObservableObject
         }
 
         ApplyAccountUi(cached, cached.Profile);
+    }
+
+    private void BeginBusy()
+        => IsBusy = Interlocked.Increment(ref _busyOperations) > 0;
+
+    private void EndBusy()
+        => IsBusy = Math.Max(0, Interlocked.Decrement(ref _busyOperations)) > 0;
+
+    private bool IsAccountCurrent(Guid? expectedAccountId)
+    {
+        if (!_authService.IsAuthenticated)
+        {
+            return false;
+        }
+
+        if (expectedAccountId is null || expectedAccountId == Guid.Empty)
+        {
+            return true;
+        }
+
+        var currentId = _authService.CurrentAccount?.Id;
+        return currentId is null || currentId == expectedAccountId;
+    }
+
+    private static string? FirstNonEmpty(params ReadOnlySpan<string?> values)
+    {
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+
+        return null;
     }
 
     private static string? NullIfWhiteSpace(string? value)

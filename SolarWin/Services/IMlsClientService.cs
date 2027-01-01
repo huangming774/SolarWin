@@ -6,6 +6,7 @@ public sealed record MlsOutgoingMessage(SendMessageRequest Request, string Clien
 
 public interface IMlsClientService
 {
+    bool IsRoomReadyLocally(SnChatRoom? room) => room is null || !MlsRoomSendPolicy.RequiresLocalMlsState(room);
     Task InitializeAsync(CancellationToken cancellationToken = default);
     Task EnsureRoomAsync(SnChatRoom room, bool addMissingMembers = false, CancellationToken cancellationToken = default);
     Task<SnChatRoom> EnableRoomAsync(Guid roomId, CancellationToken cancellationToken = default);

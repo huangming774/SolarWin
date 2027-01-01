@@ -151,6 +151,7 @@ public static class ImagePreviewHelper
         var isMulti = count > 1;
         var loadGeneration = 0;
         using var sessionCts = new CancellationTokenSource();
+        CancellationTokenSource? navCts = null;
 
         var preview = new Image
         {
@@ -277,6 +278,11 @@ public static class ImagePreviewHelper
         {
             currentIndex = ImagePreviewLayout.ClampIndex(targetIndex, count);
             var generation = ++loadGeneration;
+            try { navCts?.Cancel(); } catch { }
+            navCts?.Dispose();
+            var currentNavCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token);
+            navCts = currentNavCts;
+            var navToken = currentNavCts.Token;
             RefreshNavState();
 
             viewer.ChangeView(0, 0, 1f, disableAnimation: true);
@@ -285,9 +291,9 @@ public static class ImagePreviewHelper
             var entry = items[currentIndex];
             try
             {
-                var loaded = await LoadBestImageSourceAsync(entry.FullUrl, entry.SeedUrl, imageLoader, sessionCts.Token)
+                var loaded = await LoadBestImageSourceAsync(entry.FullUrl, entry.SeedUrl, imageLoader, navToken)
                     .ConfigureAwait(true);
-                if (generation != loadGeneration || sessionCts.IsCancellationRequested)
+                if (generation != loadGeneration || navToken.IsCancellationRequested)
                 {
                     return;
                 }
@@ -300,9 +306,9 @@ public static class ImagePreviewHelper
                 else
                 {
                     // Legacy fallback with progressive upgrade
-                    var legacySeed = await TryLoadLegacyBitmapAsync(entry.SeedUrl, DysonFileImageLoader.FeedImageDecodeWidth, imageLoader)
+                    var legacySeed = await TryLoadLegacyBitmapAsync(entry.SeedUrl, DysonFileImageLoader.FeedImageDecodeWidth, imageLoader, navToken)
                         .ConfigureAwait(true);
-                    if (generation != loadGeneration || sessionCts.IsCancellationRequested)
+                    if (generation != loadGeneration || navToken.IsCancellationRequested)
                     {
                         return;
                     }
@@ -313,15 +319,19 @@ public static class ImagePreviewHelper
                     if (!string.IsNullOrWhiteSpace(entry.FullUrl)
                         && !string.Equals(entry.FullUrl, entry.SeedUrl, StringComparison.OrdinalIgnoreCase))
                     {
-                        var upgraded = await TryLoadLegacyBitmapAsync(entry.FullUrl, DysonFileImageLoader.DetailImageDecodeWidth, imageLoader)
+                        var upgraded = await TryLoadLegacyBitmapAsync(entry.FullUrl, DysonFileImageLoader.DetailImageDecodeWidth, imageLoader, navToken)
                             .ConfigureAwait(true);
-                        if (upgraded is not null && generation == loadGeneration && !sessionCts.IsCancellationRequested)
+                        if (upgraded is not null && generation == loadGeneration && !navToken.IsCancellationRequested)
                         {
                             preview.Source = upgraded;
                             UpdateLayout();
                         }
                     }
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // Superseded by gallery switch or lightbox close.
             }
             finally
             {
@@ -402,11 +412,14 @@ public static class ImagePreviewHelper
                     XamlRoot = xamlRoot,
                 };
                 dialog.Resources["ContentDialogMaxWidth"] = MaxDisplayWidth + 2 * PreviewPadding;
-                await dialog.ShowAsync();
+                await dialog.ShowSafeAsync();
             }
         }
         finally
         {
+            try { navCts?.Cancel(); } catch { }
+            navCts?.Dispose();
+            navCts = null;
             sessionCts.Cancel();
             xamlRoot.Changed -= OnRootChanged;
             preview.ImageOpened -= OnImageOpened;
@@ -459,7 +472,8 @@ public static class ImagePreviewHelper
     private static async Task<BitmapImage?> TryLoadLegacyBitmapAsync(
         string? url,
         int decodeWidth,
-        DysonFileImageLoader imageLoader)
+        DysonFileImageLoader imageLoader,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(url))
         {
@@ -468,7 +482,7 @@ public static class ImagePreviewHelper
 
         try
         {
-            return await imageLoader.LoadSafeAsync(url, decodeWidth).ConfigureAwait(true);
+            return await imageLoader.LoadAsync(url, decodeWidth, cancellationToken).ConfigureAwait(true);
         }
         catch
         {
@@ -629,7 +643,7 @@ public static class ImagePreviewHelper
                     XamlRoot = xamlRoot,
                 };
                 dialog.Resources["ContentDialogMaxWidth"] = MaxDisplayWidth + 2 * PreviewPadding;
-                await dialog.ShowAsync();
+                await dialog.ShowSafeAsync();
             }
         }
         finally

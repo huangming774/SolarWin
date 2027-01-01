@@ -10,21 +10,38 @@ public sealed class HomeApiContractTests
     [Fact]
     public async Task CalendarRequestsNotableDaysAndSelectsTodayFromMonth()
     {
-        var today = DateTimeOffset.Now;
-        using var transport = new Transport(uri =>
+        // Retry once only if local calendar date rolled over across midnight during the call.
+        for (var attempt = 0; ; attempt++)
         {
-            Assert.Equal($"/passport/accounts/me/calendar?year={today.Year}&month={today.Month}&includeNotableDays=true",
-                uri.PathAndQuery);
-            return Json(JsonSerializer.Serialize(new[]
+            var before = DateTimeOffset.Now;
+            var anchor = new DateTimeOffset(before.Year, before.Month, before.Day, 12, 0, 0, before.Offset);
+            var otherDayInSameMonth = anchor.Day > 1 ? anchor.AddDays(-1) : anchor.AddDays(1);
+            Uri? observedUri = null;
+
+            using var transport = new Transport(uri =>
             {
-                new { date = today.AddDays(-1), notable_days = new[] { new { local_name = "Yesterday" } } },
-                new { date = today, notable_days = new[] { new { local_name = "Today" } } },
-            }));
-        });
+                observedUri = uri;
+                return Json(JsonSerializer.Serialize(new[]
+                {
+                    new { date = otherDayInSameMonth, notable_days = new[] { new { local_name = "OtherDay" } } },
+                    new { date = anchor, notable_days = new[] { new { local_name = "Today" } } },
+                }));
+            });
 
-        var day = await CreateClient(transport).GetMyCalendarDayAsync();
+            var day = await CreateClient(transport).GetMyCalendarDayAsync();
+            var after = DateTimeOffset.Now;
+            if (before.Date != after.Date && attempt == 0)
+            {
+                continue;
+            }
 
-        Assert.Equal("Today", Assert.Single(Assert.IsType<SolarWin.Models.DailyEventResponse>(day).NotableDays!).LocalName);
+            Assert.NotNull(observedUri);
+            Assert.Equal(
+                $"/passport/accounts/me/calendar?year={anchor.Year}&month={anchor.Month}&includeNotableDays=true",
+                observedUri!.PathAndQuery);
+            Assert.Equal("Today", Assert.Single(Assert.IsType<SolarWin.Models.DailyEventResponse>(day).NotableDays!).LocalName);
+            break;
+        }
     }
 
     [Fact]
@@ -33,7 +50,7 @@ public sealed class HomeApiContractTests
         var paths = new List<string>();
         using var transport = new Transport(uri =>
         {
-            paths.Add(Uri.UnescapeDataString(uri.PathAndQuery));
+            paths.Add(uri.PathAndQuery);
             return Json(uri.AbsolutePath.EndsWith("/lookup", StringComparison.Ordinal) ? "{}" : "[]");
         });
         var client = CreateClient(transport);
@@ -56,9 +73,9 @@ public sealed class HomeApiContractTests
             "/stargate/accounts/alice/board",
             "/passport/realms/public?offset=20&take=20",
             "/passport/tickets/me?offset=40&take=20",
-            "/passport/pins/nearby?locationWkt=POINT(10 20)",
-            "/passport/meets/nearby?locationWkt=POINT(10 20)",
-            "/passport/nfc/lookup?uid=demo&uid",
+            "/passport/pins/nearby?locationWkt=POINT%2810%2020%29",
+            "/passport/meets/nearby?locationWkt=POINT%2810%2020%29",
+            "/passport/nfc/lookup?uid=demo%26uid",
         }, paths);
     }
 

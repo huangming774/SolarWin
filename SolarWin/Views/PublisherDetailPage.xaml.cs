@@ -53,8 +53,15 @@ public sealed partial class PublisherDetailPage : Page
         Frame?.Navigate(typeof(PostFeedPage), args);
     }
 
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        ViewModel.Cleanup();
+        base.OnNavigatedFrom(e);
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        ViewModel.Cleanup();
         ViewModel.NavigateToFeed -= OnNavigateToFeed;
         Unloaded -= OnUnloaded;
     }

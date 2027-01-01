@@ -147,15 +147,31 @@ public static class CloudFileUrlHelper
 
     public static bool IsLikelyImage(SnCloudFile? file)
     {
-        if (file is null)
+        if (file is null || IsLikelyVideo(file))
         {
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(file.MimeType)
-            && file.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(file.MimeType))
         {
-            return true;
+            if (file.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (file.MimeType.StartsWith("video/", StringComparison.OrdinalIgnoreCase)
+                || file.MimeType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        if (string.Equals(file.ApplicationType, "video", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(file.ApplicationType, "audio", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(file.Usage, "video", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(file.Usage, "audio", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
         }
 
         var name = file.Name ?? string.Empty;
@@ -165,7 +181,7 @@ public static class CloudFileUrlHelper
             return true;
         }
 
-        // Width/height hint
+        // Width/height hint (safe only after excluding video/audio attachments above)
         if (file.Width is > 0 || file.Height is > 0)
         {
             return true;

@@ -93,7 +93,7 @@ public sealed partial class FilesPage : Page
             XamlRoot = XamlRoot,
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await dialog.ShowSafeAsync() != ContentDialogResult.Primary)
         {
             return;
         }
@@ -159,7 +159,7 @@ public sealed partial class FilesPage : Page
             XamlRoot = XamlRoot,
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await dialog.ShowSafeAsync() != ContentDialogResult.Primary)
         {
             return;
         }
@@ -232,7 +232,7 @@ public sealed partial class FilesPage : Page
             XamlRoot = XamlRoot,
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await dialog.ShowSafeAsync() != ContentDialogResult.Primary)
         {
             return;
         }
@@ -264,7 +264,7 @@ public sealed partial class FilesPage : Page
             XamlRoot = XamlRoot,
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await dialog.ShowSafeAsync() != ContentDialogResult.Primary)
         {
             return;
         }
@@ -307,7 +307,7 @@ public sealed partial class FilesPage : Page
             XamlRoot = XamlRoot,
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await dialog.ShowSafeAsync() != ContentDialogResult.Primary)
         {
             return;
         }

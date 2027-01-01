@@ -167,6 +167,10 @@ public sealed class WeatherService : IWeatherService
                 .ReadFromJsonAsync<AirQualityResponse>(JsonDefaults.Options, timeout.Token)
                 .ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch
         {
             return null;

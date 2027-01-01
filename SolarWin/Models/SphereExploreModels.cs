@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace SolarWin.Models;
@@ -327,7 +328,7 @@ public sealed class SnPostAward
     public Guid Id { get; set; }
 
     [JsonPropertyName("amount")]
-    public double Amount { get; set; }
+    public decimal Amount { get; set; }
 
     [JsonPropertyName("attitude")]
     public int Attitude { get; set; }
@@ -349,7 +350,7 @@ public sealed class SnPostAward
 public sealed class PostAwardRequest
 {
     [JsonPropertyName("amount")]
-    public double Amount { get; set; }
+    public decimal Amount { get; set; }
 
     [JsonPropertyName("attitude")]
     public int Attitude { get; set; }
@@ -369,7 +370,7 @@ public sealed class PostAwardResponse
 public sealed class PostSponsorRequest
 {
     [JsonPropertyName("amount")]
-    public double Amount { get; set; }
+    public decimal Amount { get; set; }
 }
 
 /// <summary>POST /sphere/posts/{id}/sponsor response.</summary>
@@ -379,5 +380,50 @@ public sealed class PostSponsorResponse
     public Guid OrderId { get; set; }
 
     [JsonPropertyName("amount")]
-    public double Amount { get; set; }
+    public decimal Amount { get; set; }
+}
+
+internal static class SphereAmountParser
+{
+    public const decimal MaxMonetizeAmount = 1_000_000_000m;
+
+    /// <summary>
+    /// Parses a positive, finite monetary amount independently of OS decimal separator settings.
+    /// Rejects non-finite values, negatives, zero, and values exceeding <see cref="MaxMonetizeAmount"/>.
+    /// </summary>
+    public static bool TryParsePositiveAmount(string? raw, out decimal amount)
+    {
+        amount = 0m;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var trimmed = raw.Trim();
+        const NumberStyles plainDecimalStyle = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
+
+        bool parsed;
+        if (trimmed.Contains(',') && !trimmed.Contains('.'))
+        {
+            var commaCount = 0;
+            for (var i = 0; i < trimmed.Length; i++)
+            {
+                if (trimmed[i] == ',')
+                {
+                    commaCount++;
+                }
+            }
+
+            parsed = commaCount == 1
+                ? decimal.TryParse(trimmed.Replace(',', '.'), plainDecimalStyle, CultureInfo.InvariantCulture, out amount)
+                : decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.InvariantCulture, out amount);
+        }
+        else
+        {
+            parsed = decimal.TryParse(trimmed, plainDecimalStyle, CultureInfo.InvariantCulture, out amount)
+                     || decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.InvariantCulture, out amount);
+        }
+
+        return parsed && amount > 0m && amount <= MaxMonetizeAmount;
+    }
 }

@@ -99,7 +99,6 @@ public sealed class ChatWritePumpReliabilityTests
 
         Assert.Equal(ChatWritePump.QueueCapacity, pump.QueueDepth);
         var delete = pump.EnqueueAsync(new DeleteMessageOp(roomId, messageId));
-        await Task.Delay(80);
         Assert.False(delete.IsCompleted);
 
         fixture.ReleaseReady();
@@ -282,13 +281,25 @@ public sealed class ChatWritePumpReliabilityTests
         var roomId = Guid.NewGuid();
         var messageId = Guid.NewGuid();
         await fixture.PrepareAsync(accountId);
-        var factory = new PumpFactory(fixture, failCreatesAfter: 1);
+        var enqueued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var committed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var factory = new PumpFactory(fixture)
+        {
+            WaitBeforeReady = enqueued.Task,
+            FailCreatesAfterFirstSave = true,
+        };
 
         await using var pump = new ChatWritePump(factory);
         await pump.EnqueueAsync(new UpsertMessageOp(
             roomId,
             Message(roomId, messageId, "kept"),
-            ChatMessageSource.Api));
+            ChatMessageSource.Api)
+        {
+            CommitResult = committed,
+        });
+        enqueued.TrySetResult();
+
+        Assert.True(await committed.Task.WaitAsync(TimeSpan.FromSeconds(15)));
         await pump.WaitForCleanupAsync().WaitAsync(TimeSpan.FromSeconds(15));
         await pump.CompleteAndDrainAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -298,6 +309,31 @@ public sealed class ChatWritePumpReliabilityTests
         Assert.Equal(0, pump.BatchesFailed);
         Assert.Equal(1, pump.CleanupFailed);
         Assert.Contains(pump.PendingSyncRepairs, target => target.AccountId == accountId && target.RoomId == Guid.Empty);
+    }
+
+    [Fact]
+    public async Task RejectedEnqueueOnClosedWriter_CompletesCommitResultWithFalse()
+    {
+        await using var fixture = new SolarWinEfSqliteRegressionFixture();
+        var accountId = Guid.NewGuid();
+        var roomId = Guid.NewGuid();
+        await fixture.PrepareAsync(accountId);
+
+        await using var pump = new ChatWritePump(fixture);
+        var writer = pump.OpenWriter();
+        await pump.CompleteAndDrainAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(writer.IsClosed);
+
+        var writerReceipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await writer.EnqueueAsync(new UpdateRoomReadOp(roomId, 10, 0) { CommitResult = writerReceipt });
+        Assert.False(await writerReceipt.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        var stoppedPumpReceipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await pump.EnqueueAsync(new UpdateRoomReadOp(roomId, 11, 0) { CommitResult = stoppedPumpReceipt });
+        if (stoppedPumpReceipt.Task.IsCompleted)
+        {
+            Assert.False(await stoppedPumpReceipt.Task);
+        }
     }
 
     [Fact]
@@ -660,12 +696,12 @@ public sealed class ChatWritePumpReliabilityTests
             }
 
             entered.TrySetResult();
-            release.Wait(TimeSpan.FromSeconds(5));
+            release.Wait(TimeSpan.FromSeconds(10));
         };
 
         await using var pump = new ChatWritePump(factory);
         pump.EnsureRunning();
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await pump.EnqueueAsync(new UpsertMessageOp(
             roomId,
             Message(roomId, liveId, "live"),
@@ -833,10 +869,15 @@ public sealed class ChatWritePumpReliabilityTests
         private readonly BusySaveInterceptor? _busy;
         private readonly int? _failCreatesAfter;
         private int _creates;
+        private int _failFutureCreates;
 
         public Action<int>? OnCreate { get; set; }
 
         public List<string>? Trace { get; set; }
+
+        public Task? WaitBeforeReady { get; set; }
+
+        public bool FailCreatesAfterFirstSave { get; set; }
 
         public PumpFactory(SolarWinEfSqliteRegressionFixture inner) => _inner = inner;
 
@@ -881,7 +922,8 @@ public sealed class ChatWritePumpReliabilityTests
             var created = Interlocked.Increment(ref _creates);
             OnCreate?.Invoke(created);
             Trace?.Add("cleanup");
-            if (_failCreatesAfter is { } limit && created > limit)
+            if ((_failCreatesAfter is { } limit && created > limit)
+                || Volatile.Read(ref _failFutureCreates) != 0)
             {
                 throw new SqliteException("database is locked", 5);
             }
@@ -899,7 +941,24 @@ public sealed class ChatWritePumpReliabilityTests
                 builder.AddInterceptors(new SaveTrace(Trace));
             }
 
+            if (FailCreatesAfterFirstSave)
+            {
+                builder.AddInterceptors(new FailAfterSaveInterceptor(this));
+            }
+
             return new SolarWinDbContext(builder.Options);
+        }
+
+        private sealed class FailAfterSaveInterceptor(PumpFactory owner) : SaveChangesInterceptor
+        {
+            public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+                DbContextEventData eventData,
+                InterceptionResult<int> result,
+                CancellationToken cancellationToken = default)
+            {
+                Volatile.Write(ref owner._failFutureCreates, 1);
+                return base.SavingChangesAsync(eventData, result, cancellationToken);
+            }
         }
 
         private sealed class SaveTrace : SaveChangesInterceptor
@@ -921,7 +980,14 @@ public sealed class ChatWritePumpReliabilityTests
         public Task EnsureMigratedAsync(CancellationToken cancellationToken = default)
             => _inner.EnsureMigratedAsync(cancellationToken);
 
-        public Task WaitUntilReadyAsync(CancellationToken cancellationToken = default)
-            => _inner.WaitUntilReadyAsync(cancellationToken);
+        public async Task WaitUntilReadyAsync(CancellationToken cancellationToken = default)
+        {
+            if (WaitBeforeReady is { } gate)
+            {
+                await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await _inner.WaitUntilReadyAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 }

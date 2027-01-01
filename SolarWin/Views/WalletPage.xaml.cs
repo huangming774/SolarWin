@@ -20,6 +20,7 @@ public sealed partial class WalletPage : Page
     private bool? _lastCompactPadding;
     private bool? _lastStackedFilter;
     private bool? _lastCompactHints;
+    private double _lastListViewportHeight = -1;
 
     public WalletViewModel ViewModel { get; }
 
@@ -99,6 +100,8 @@ public sealed partial class WalletPage : Page
             ActionHintExchange.Visibility = hintVisibility;
         }
 
+        UpdateWalletListViewportHeight(e.NewSize.Height);
+
         var shouldBeWide = width >= 980;
         if (shouldBeWide == _isWideLayout && DetailColumn.Width.Value > 0 == shouldBeWide)
         {
@@ -123,6 +126,29 @@ public sealed partial class WalletPage : Page
             DetailColumn.Width = new GridLength(0);
             PrimaryContentHost.MaxWidth = 860;
             WideDetailHost.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void WalletTopCardsHost_OnSizeChanged(object sender, SizeChangedEventArgs e)
+        => UpdateWalletListViewportHeight(RootHost.ActualHeight);
+
+    private void UpdateWalletListViewportHeight(double pageHeight)
+    {
+        if (pageHeight <= 0 || WalletListViewportHost is null)
+        {
+            return;
+        }
+
+        var headerHeight = HeaderContainer?.ActualHeight > 0 ? HeaderContainer.ActualHeight : 58;
+        var topCardsHeight = WalletTopCardsHost?.ActualHeight > 0 ? WalletTopCardsHost.ActualHeight : 380;
+        var remaining = pageHeight - headerHeight - topCardsHeight - 36;
+        // Finite bounded height (>= 340 DIPs) ensures ListView UI virtualization always engages,
+        // while PrimaryScrollViewer lets short windows scroll the hero balance card out of the way.
+        var target = Math.Max(340, Math.Round(remaining));
+        if (Math.Abs(target - _lastListViewportHeight) >= 6)
+        {
+            _lastListViewportHeight = target;
+            WalletListViewportHost.Height = target;
         }
     }
 
@@ -330,10 +356,17 @@ public sealed partial class WalletPage : Page
 
     private void CopyTextToClipboard(string text, string feedback)
     {
-        var pkg = new DataPackage();
-        pkg.SetText(text);
-        Clipboard.SetContent(pkg);
-        ViewModel.ActionMessage = feedback;
+        try
+        {
+            var pkg = new DataPackage();
+            pkg.SetText(text);
+            Clipboard.SetContent(pkg);
+            ViewModel.ActionMessage = feedback;
+        }
+        catch (Exception)
+        {
+            ViewModel.ErrorMessage = "剪贴板暂不可用，请稍后重试。";
+        }
     }
 
     // —— Wallet Switcher Sheet / Dialog ——
@@ -520,7 +553,7 @@ public sealed partial class WalletPage : Page
             XamlRoot = XamlRoot,
         };
 
-        await dialog.ShowAsync();
+        await dialog.ShowSafeAsync();
         if (openCreateWallet)
         {
             await ShowCreateWalletDialogAsync();
@@ -599,7 +632,7 @@ public sealed partial class WalletPage : Page
             }
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary)
         {
             var idx = Math.Clamp(ownerCombo.SelectedIndex, 0, ownerOptions.Count - 1);
             await ViewModel.CreateWalletAsync(nameBox.Text, ownerOptions[idx].RealmId);
@@ -774,13 +807,22 @@ public sealed partial class WalletPage : Page
 
         var errorText = CreateDialogErrorText();
 
+        void UnlockTransferControls()
+        {
+            lockedTransferRequestId = null;
+            amountBox.IsEnabled = true;
+            currencyBox.IsEnabled = true;
+            payeeTypeBox.IsEnabled = true;
+            publicIdBox.IsReadOnly = false;
+        }
+
         qrImportBtn.Click += async (_, _) =>
         {
             errorText.Text = string.Empty;
             var raw = qrImportBox.Text.Trim();
             if (WalletFormatting.TryParseTransferQrPayload(raw, out var qr) && qr is not null)
             {
-                lockedTransferRequestId = null;
+                UnlockTransferControls();
                 payeeTypeBox.SelectedIndex = 1;
                 publicIdBox.Text = qr.PublicId;
                 if (qr.Amount is { } amt)
@@ -808,8 +850,10 @@ public sealed partial class WalletPage : Page
 
             if (WalletFormatting.TryParseTransferRequestId(raw, out var reqId))
             {
+                var appliedLocks = false;
                 try
                 {
+                    UnlockTransferControls();
                     var reqData = await ViewModel.GetTransferRequestAsync(reqId);
                     lockedTransferRequestId = reqData.Id;
                     amountBox.Value = (double)reqData.Amount;
@@ -833,10 +877,18 @@ public sealed partial class WalletPage : Page
                     remarkBox.Text = reqData.Remark ?? string.Empty;
                     freezeBox.IsChecked = reqData.Freeze;
                     confirmationBox.IsChecked = reqData.RequireConfirmation;
+                    appliedLocks = true;
                 }
                 catch (Exception ex)
                 {
                     errorText.Text = $"无法读取转账请求：{ex.Message}";
+                }
+                finally
+                {
+                    if (!appliedLocks)
+                    {
+                        UnlockTransferControls();
+                    }
                 }
 
                 return;
@@ -894,7 +946,7 @@ public sealed partial class WalletPage : Page
             args.Cancel = !string.IsNullOrEmpty(errorText.Text);
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await dialog.ShowSafeAsync() != ContentDialogResult.Primary)
         {
             return;
         }
@@ -1277,7 +1329,7 @@ public sealed partial class WalletPage : Page
             }
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary
+        if (await dialog.ShowSafeAsync() != ContentDialogResult.Primary
             || currencyBox.SelectedItem is not SnWalletPocket selectedPocket
             || string.IsNullOrWhiteSpace(selectedPocket.Currency))
         {
@@ -1367,7 +1419,7 @@ public sealed partial class WalletPage : Page
                 CloseButtonText = "关闭",
                 XamlRoot = XamlRoot,
             };
-            await emptyDialog.ShowAsync();
+            await emptyDialog.ShowSafeAsync();
             return;
         }
 
@@ -1522,7 +1574,7 @@ public sealed partial class WalletPage : Page
             validatedAmount = amt;
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary
             && rateCombo.SelectedItem is SnWalletExchangeOption chosenOption)
         {
             await ViewModel.ExchangeCurrencyAsync(validatedAmount, chosenOption);
@@ -1735,7 +1787,7 @@ public sealed partial class WalletPage : Page
             CloseButtonText = "关闭",
             XamlRoot = XamlRoot,
         };
-        await dialog.ShowAsync();
+        await dialog.ShowSafeAsync();
     }
 
     // —— Lookup / Claim Cheque by ID or Link ——
@@ -1772,7 +1824,7 @@ public sealed partial class WalletPage : Page
             }
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await dialog.ShowSafeAsync() != ContentDialogResult.Primary)
         {
             return;
         }
@@ -1922,7 +1974,7 @@ public sealed partial class WalletPage : Page
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot,
         };
-        await modal.ShowAsync();
+        await modal.ShowSafeAsync();
     }
 
     private FrameworkElement BuildTransactionDetailView(WalletTransactionItemViewModel item, Action closeIfModal)
@@ -2059,7 +2111,7 @@ public sealed partial class WalletPage : Page
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot,
         };
-        await modal.ShowAsync();
+        await modal.ShowSafeAsync();
     }
 
     private FrameworkElement BuildFundDetailView(WalletFundItemViewModel item, Action closeIfModal)
@@ -2260,7 +2312,7 @@ public sealed partial class WalletPage : Page
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot,
         };
-        await modal.ShowAsync();
+        await modal.ShowSafeAsync();
     }
 
     private FrameworkElement BuildOrderDetailView(WalletOrderItemViewModel item, Action closeIfModal)
@@ -2474,7 +2526,7 @@ public sealed partial class WalletPage : Page
             }
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary
             && walletCombo.SelectedItem is SnWallet payerWallet)
         {
             if (await ViewModel.PayOrderAsync(
@@ -2519,7 +2571,7 @@ public sealed partial class WalletPage : Page
             }
         };
 
-        return await dialog.ShowAsync() == ContentDialogResult.Primary ? pinBox.Password : null;
+        return await dialog.ShowSafeAsync() == ContentDialogResult.Primary ? pinBox.Password : null;
     }
 
     private async Task PresentInvoiceDetailAsync(WalletInvoiceItemViewModel item)
@@ -2546,7 +2598,7 @@ public sealed partial class WalletPage : Page
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot,
         };
-        await modal.ShowAsync();
+        await modal.ShowSafeAsync();
     }
 
     private FrameworkElement BuildInvoiceDetailView(WalletInvoiceItemViewModel item, Action closeIfModal)

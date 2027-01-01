@@ -264,9 +264,22 @@ public partial class HomeViewModel : ObservableObject
     [ObservableProperty]
     public partial string SpellResultText { get; set; } = string.Empty;
 
-    public Task InitializeAsync() => Task.WhenAll(
-        LoadSectionAsync(SelectedSectionIndex),
-        _dashboardRefresh.IsDue ? LoadDashboardAsync() : Task.CompletedTask);
+    public async Task InitializeAsync()
+    {
+        try
+        {
+            await Task.WhenAll(
+                LoadSectionAsync(SelectedSectionIndex),
+                _dashboardRefresh.IsDue ? LoadDashboardAsync() : Task.CompletedTask).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+        }
+    }
 
     public async Task LoadSectionAsync(int sectionIndex)
     {
@@ -276,9 +289,10 @@ public partial class HomeViewModel : ObservableObject
         }
 
         var session = _authSession.Version;
+        EnsureCacheSession(session);
         // Show the last snapshot right away: other sections may hold the load gate for a while
         // (slow or offline network), and the live request below replaces it when it lands.
-        if (!_loadedSections.Contains(sectionIndex))
+        if (!_loadedSections.Contains(sectionIndex) && !HasLiveSectionData(sectionIndex))
         {
             await PrimeSectionFromCacheAsync(sectionIndex, session).ConfigureAwait(true);
         }
@@ -297,6 +311,9 @@ public partial class HomeViewModel : ObservableObject
 
             await LoadSectionCoreAsync(sectionIndex);
         }
+        catch (OperationCanceledException)
+        {
+        }
         finally
         {
             IsBusy = false;
@@ -304,10 +321,11 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAsync()
     {
         var session = _authSession.Version;
+        EnsureCacheSession(session);
         await _loadGate.WaitAsync().ConfigureAwait(true);
         try
         {
@@ -321,6 +339,14 @@ public partial class HomeViewModel : ObservableObject
             loads.AddRange(sections.Select(LoadSectionCoreAsync));
             await Task.WhenAll(loads);
         }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            ErrorMessage = ex.Message;
+        }
         finally
         {
             IsBusy = false;
@@ -330,6 +356,7 @@ public partial class HomeViewModel : ObservableObject
 
     private async Task LoadSectionCoreAsync(int sectionIndex)
     {
+        MarkSectionLiveStarted(sectionIndex);
         _loadedSections.Remove(sectionIndex);
         _failedSections.Remove(sectionIndex);
         try
@@ -338,6 +365,7 @@ public partial class HomeViewModel : ObservableObject
                 await load();
             if (!_failedSections.Contains(sectionIndex))
             {
+                MarkSectionLiveArrived(sectionIndex);
                 _loadedSections.Add(sectionIndex);
                 if (sectionIndex == 0) _overviewRefresh.MarkLoaded();
             }
@@ -410,23 +438,24 @@ public partial class HomeViewModel : ObservableObject
                 return await _api.GetMeAsync().ConfigureAwait(true);
             }
         });
-        if (_me is null)
+        if (_me is null && !HasLiveSectionData(0))
         {
             await TryApplyCachedAsync<HomeOverviewSnapshot>(cacheKey, session, meTask, cached =>
             {
-                if (_me is not null || cached.Me is not { } cachedMe
+                if (_me is not null || HasLiveSectionData(0) || cached.Me is not { } cachedMe
                     || cachedMe.Id != _authService.CurrentAccount?.Id) return;
                 _me = cachedMe;
                 _profile = cached.Profile ?? cachedMe.Profile;
                 ApplyOverviewHeader(cachedMe);
                 if (cached.Stats is { } cachedStats) ApplyAchievementStats(cachedStats);
                 UpdateOverviewMeta();
-            });
+            }, sectionIndex: 0);
         }
 
         var me = await meTask.ConfigureAwait(true);
 
         _authSession.ThrowIfChanged(session);
+        MarkSectionLiveArrived(0);
         var previousProfile = me.Id == _me?.Id ? _profile : null;
         var profileTask = me.Profile is { } existingProfile
             ? Task.FromResult<(SnAccountProfile? Value, SolarApiException? Error)>((existingProfile, null))
@@ -561,18 +590,20 @@ public partial class HomeViewModel : ObservableObject
         var session = _authSession.Version;
         var cacheKey = HomeCacheKey(HomeCacheKeys.RealmQuota);
         var quotaTask = StartFetch(() => _api.GetRealmQuotaAsync());
-        if (string.IsNullOrEmpty(RealmQuotaText))
+        if (string.IsNullOrEmpty(RealmQuotaText) && !HasLiveSectionData(3))
         {
             await TryApplyCachedAsync<RealmQuotaResponse>(cacheKey, session, quotaTask, cached =>
             {
-                if (string.IsNullOrEmpty(RealmQuotaText)) RealmQuotaText = FormatRealmQuota(cached);
-            });
+                if (string.IsNullOrEmpty(RealmQuotaText) && !HasLiveSectionData(3))
+                    RealmQuotaText = FormatRealmQuota(cached);
+            }, sectionIndex: 3);
         }
 
         try
         {
             var quota = await quotaTask;
             _authSession.ThrowIfChanged(session);
+            MarkSectionLiveArrived(3);
             RealmQuotaText = FormatRealmQuota(quota);
             if (quota is not null) SaveCached(cacheKey, quota);
         }
@@ -609,24 +640,25 @@ public partial class HomeViewModel : ObservableObject
         var dayKey = HomeCacheKey(HomeCacheKeys.CalendarDay);
         var eventsKey = HomeCacheKey(HomeCacheKeys.CalendarEvents);
         var dayTask = CaptureSectionAsync(() => _api.GetMyCalendarDayAsync());
-        if (NotableDays.Count == 0 && CalendarEvents.Count == 0)
+        if (NotableDays.Count == 0 && CalendarEvents.Count == 0 && !HasLiveSectionData(5))
         {
             // Notable days are date specific: only reuse a snapshot taken today.
             await TryApplyCachedAsync<DailyEventResponse>(dayKey, session, dayTask, cached =>
             {
-                if (cached.Date?.ToLocalTime().Date == DateTime.Today && NotableDays.Count == 0)
+                if (!HasLiveSectionData(5) && cached.Date?.ToLocalTime().Date == DateTime.Today && NotableDays.Count == 0)
                 {
                     ApplyCalendarDay(cached);
                     if (cached.UserEvents is { Count: > 0 } cachedEvents)
                         CalendarEvents.ReplaceAll(cachedEvents.Select(ToEventItem).ToArray());
                 }
-            });
-            if (CalendarEvents.Count == 0)
+            }, sectionIndex: 5);
+            if (CalendarEvents.Count == 0 && !HasLiveSectionData(5))
             {
                 await TryApplyCachedAsync<List<SnUserCalendarEvent>>(eventsKey, session, dayTask, cached =>
                 {
-                    if (CalendarEvents.Count == 0) CalendarEvents.ReplaceAll(cached.Select(ToEventItem).ToArray());
-                });
+                    if (!HasLiveSectionData(5) && CalendarEvents.Count == 0)
+                        CalendarEvents.ReplaceAll(cached.Select(ToEventItem).ToArray());
+                }, sectionIndex: 5);
             }
         }
 
@@ -638,6 +670,7 @@ public partial class HomeViewModel : ObservableObject
         }
         else
         {
+            MarkSectionLiveArrived(5);
             ApplyCalendarDay(day);
             if (day is not null) SaveCached(dayKey, day);
         }
@@ -725,7 +758,7 @@ public partial class HomeViewModel : ObservableObject
             : $"{f.Source} · {f.Language}";
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DrawFortuneAsync()
     {
         try
@@ -752,9 +785,16 @@ public partial class HomeViewModel : ObservableObject
 
             _toast.Success("已抽签");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
         }
         finally
         {
@@ -814,7 +854,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RefreshIpCheckAsync()
     {
         try
@@ -822,6 +862,13 @@ public partial class HomeViewModel : ObservableObject
             IsBusy = true;
             await LoadIpCheckAsync().ConfigureAwait(true);
             _toast.Success("IP 已刷新");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
         }
         finally
         {
@@ -865,7 +912,7 @@ public partial class HomeViewModel : ObservableObject
         return $"{start} ~ {end}" + (n.IsRecurring ? " · 每年" : "");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CreateNotableDayAsync()
     {
         var name = NewNotableName?.Trim() ?? string.Empty;
@@ -902,9 +949,16 @@ public partial class HomeViewModel : ObservableObject
                 created));
             _toast.Success("纪念日已添加");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
         }
         finally
         {
@@ -912,7 +966,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeleteUserNotableDayAsync(SocialListItemViewModel? item)
     {
         if (item?.Payload is not SnNotableDay day || day.Id == Guid.Empty)
@@ -929,9 +983,16 @@ public partial class HomeViewModel : ObservableObject
                 UserNotableDays.Remove(item);
                 _toast.Success("已删除");
             }
+            catch (OperationCanceledException)
+            {
+            }
             catch (SolarApiException ex)
             {
                 _toast.Error(ex.ApiMessage ?? ex.Message);
+            }
+            catch (Exception ex)
+            {
+                _toast.Error(ex.Message);
             }
 
             return;
@@ -943,9 +1004,16 @@ public partial class HomeViewModel : ObservableObject
             UserNotableDays.Remove(item);
             _toast.Success("已删除");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
         }
     }
 
@@ -989,7 +1057,7 @@ public partial class HomeViewModel : ObservableObject
             : $"分享码：{point.SharableCode}";
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task PublishRewindPublicAsync()
     {
         try
@@ -1000,9 +1068,16 @@ public partial class HomeViewModel : ObservableObject
             ApplyRewind(point);
             _toast.Success($"已生成 {year} 公开回顾");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
         }
         finally
         {
@@ -1010,7 +1085,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task PublishRewindPrivateAsync()
     {
         try
@@ -1021,9 +1096,16 @@ public partial class HomeViewModel : ObservableObject
             ApplyRewind(point);
             _toast.Success($"已生成 {year} 私密回顾");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
         }
         finally
         {
@@ -1031,7 +1113,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LookupRewindCodeAsync()
     {
         var code = RewindLookupCode?.Trim() ?? string.Empty;
@@ -1054,9 +1136,16 @@ public partial class HomeViewModel : ObservableObject
             ApplyRewind(point);
             _toast.Success("已加载分享回顾");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
         }
         finally
         {
@@ -1064,7 +1153,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LookupSpellAsync()
     {
         var word = SpellWord?.Trim() ?? string.Empty;
@@ -1088,9 +1177,17 @@ public partial class HomeViewModel : ObservableObject
             var aff = spell.AffectedAt is { } a ? a.ToLocalTime().ToString("g") : "未使用";
             SpellResultText = $"类型：{spell.Type} · Id {spell.Id:D}\n过期：{exp}\n生效：{aff}";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             SpellResultText = ex.ApiMessage ?? ex.Message;
+            _toast.Error(SpellResultText);
+        }
+        catch (Exception ex)
+        {
+            SpellResultText = ex.Message;
             _toast.Error(SpellResultText);
         }
         finally
@@ -1099,7 +1196,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ApplySpellAsync()
     {
         var word = SpellWord?.Trim() ?? string.Empty;
@@ -1121,9 +1218,17 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("咒语已应用");
             await LookupSpellAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             SpellResultText = ex.ApiMessage ?? ex.Message;
+            _toast.Error(SpellResultText);
+        }
+        catch (Exception ex)
+        {
+            SpellResultText = ex.Message;
             _toast.Error(SpellResultText);
         }
         finally
@@ -1132,7 +1237,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ResendSpellActivationAsync()
     {
         try
@@ -1141,9 +1246,16 @@ public partial class HomeViewModel : ObservableObject
             await _api.ResendSpellActivationAsync().ConfigureAwait(true);
             _toast.Success("已请求重发激活咒语");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
         }
         finally
         {
@@ -1176,7 +1288,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SearchPeopleAsync()
     {
         SearchResults.Clear();
@@ -1199,7 +1311,7 @@ public partial class HomeViewModel : ObservableObject
         catch (OperationCanceledException)
         {
         }
-        catch (Exception ex) when (ex is SolarApiException or System.Text.Json.JsonException)
+        catch (Exception ex)
         {
             ErrorMessage = ex.Message;
             _toast.Error(ex.Message);
@@ -1210,7 +1322,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private Task ViewPersonAsync(UserSearchResultItem? item)
     {
         if (item is null || string.IsNullOrWhiteSpace(item.Name))
@@ -1225,7 +1337,7 @@ public partial class HomeViewModel : ObservableObject
         return Task.CompletedTask;
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadPersonProfileAsync()
     {
         var name = ProfileLookupName?.Trim().TrimStart('@');
@@ -1340,7 +1452,7 @@ public partial class HomeViewModel : ObservableObject
         catch (OperationCanceledException)
         {
         }
-        catch (Exception ex) when (ex is SolarApiException or System.Text.Json.JsonException)
+        catch (Exception ex)
         {
             HasViewedProfile = false;
             _viewingAccountId = null;
@@ -1355,7 +1467,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SendFriendRequestAsync()
     {
         if (_viewingAccountId is not { } id)
@@ -1371,13 +1483,20 @@ public partial class HomeViewModel : ObservableObject
             RelationshipActionHint = "已发送好友请求";
             await ReloadSectionAfterActionAsync(2);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task BlockViewedAsync()
     {
         if (_viewingAccountId is not { } id)
@@ -1392,13 +1511,20 @@ public partial class HomeViewModel : ObservableObject
             RelationshipActionHint = "已拉黑";
             await ReloadSectionAfterActionAsync(2);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task UnblockViewedAsync()
     {
         if (_viewingAccountId is not { } id)
@@ -1412,13 +1538,20 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已取消拉黑");
             await ReloadSectionAfterActionAsync(2);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task MuteViewedAsync()
     {
         if (_viewingAccountId is not { } id)
@@ -1432,13 +1565,20 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已静音");
             RelationshipActionHint = "已静音";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task UnmuteViewedAsync()
     {
         if (_viewingAccountId is not { } id)
@@ -1451,13 +1591,20 @@ public partial class HomeViewModel : ObservableObject
             await _api.UnmuteAccountAsync(id).ConfigureAwait(true);
             _toast.Success("已取消静音");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task AcceptFriendAsync(SocialListItemViewModel? item)
     {
         var id = item?.Payload is SnAccountRelationship request
@@ -1475,13 +1622,20 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已接受");
             await ReloadSectionAfterActionAsync(2);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeclineFriendAsync(SocialListItemViewModel? item)
     {
         var id = item?.Payload is SnAccountRelationship request
@@ -1499,7 +1653,14 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已拒绝");
             await ReloadSectionAfterActionAsync(2);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
@@ -1517,7 +1678,7 @@ public partial class HomeViewModel : ObservableObject
         _toast.Warning("无法打开资料：缺少用户名");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task StartDirectChatWithFriendAsync(SocialListItemViewModel? item)
     {
         if (item?.AccountId is not { } id || id == Guid.Empty)
@@ -1549,7 +1710,14 @@ public partial class HomeViewModel : ObservableObject
                 NavigateToChatDetail?.Invoke(this, roomItem);
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
@@ -1559,7 +1727,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task OpenViewedProfilePageAsync()
     {
         var name = ProfileLookupName?.Trim().TrimStart('@');
@@ -1575,7 +1743,7 @@ public partial class HomeViewModel : ObservableObject
         await Task.CompletedTask.ConfigureAwait(true);
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task StartDirectChatWithViewedAsync()
     {
         if (_viewingAccountId is not { } id || id == Guid.Empty)
@@ -1601,7 +1769,14 @@ public partial class HomeViewModel : ObservableObject
                 NavigateToChatDetail?.Invoke(this, roomItem);
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
@@ -1611,7 +1786,7 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SetCloseFriendAsync(SocialListItemViewModel? item)
     {
         if (item?.AccountId is not { } id)
@@ -1625,13 +1800,20 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已设为密友");
             await ReloadSectionAfterActionAsync(2);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RemoveFriendAsync(SocialListItemViewModel? item)
     {
         if (item?.AccountId is not { } id)
@@ -1645,7 +1827,14 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已移除");
             await ReloadSectionAfterActionAsync(2);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
@@ -1664,13 +1853,13 @@ public partial class HomeViewModel : ObservableObject
         NavigateToRealmDetail?.Invoke(this, new RealmDetailNavArgs(slug, item?.Title));
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private Task SelectRealmAsync(SocialListItemViewModel? item)
     {
         return LoadRealmPreviewAsync(item?.Slug);
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CreateRealmAsync()
     {
         if (string.IsNullOrWhiteSpace(NewRealmSlug) || string.IsNullOrWhiteSpace(NewRealmName))
@@ -1693,13 +1882,20 @@ public partial class HomeViewModel : ObservableObject
             NewRealmName = string.Empty;
             await ReloadSectionAfterActionAsync(3);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task JoinRealmAsync(SocialListItemViewModel? item)
     {
         var slug = item?.Slug;
@@ -1714,13 +1910,20 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已加入");
             await ReloadSectionAfterActionAsync(3);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LeaveRealmAsync(SocialListItemViewModel? item)
     {
         var slug = item?.Slug ?? SelectedRealmSlug;
@@ -1735,13 +1938,20 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已退出");
             await ReloadSectionAfterActionAsync(3);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task AcceptRealmInviteAsync(SocialListItemViewModel? item)
     {
         try
@@ -1752,13 +1962,20 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已接受邀请");
             await ReloadSectionAfterActionAsync(3);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeclineRealmInviteAsync(SocialListItemViewModel? item)
     {
         try
@@ -1769,13 +1986,20 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已拒绝邀请");
             await ReloadSectionAfterActionAsync(3);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task InviteToSelectedRealmAsync()
     {
         if (string.IsNullOrWhiteSpace(SelectedRealmSlug))
@@ -1800,13 +2024,20 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已发送邀请");
             InviteUserId = string.Empty;
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ActivateBadgeAsync(SocialListItemViewModel? item)
     {
         if (item?.Payload is not SnAccountBadge badge)
@@ -1820,13 +2051,20 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("徽章已激活");
             await ReloadSectionAfterActionAsync(4);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CreateEventAsync()
     {
         if (string.IsNullOrWhiteSpace(NewEventTitle))
@@ -1849,13 +2087,20 @@ public partial class HomeViewModel : ObservableObject
             NewEventTitle = string.Empty;
             await ReloadSectionAfterActionAsync(5);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeleteEventAsync(SocialListItemViewModel? item)
     {
         if (!Guid.TryParse(item?.Id, out var id))
@@ -1869,13 +2114,20 @@ public partial class HomeViewModel : ObservableObject
             _toast.Success("已删除");
             await ReloadSectionAfterActionAsync(5);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CreateTicketAsync()
     {
         if (string.IsNullOrWhiteSpace(NewTicketTitle))
@@ -1900,7 +2152,14 @@ public partial class HomeViewModel : ObservableObject
             NewTicketContent = string.Empty;
             await ReloadSectionAfterActionAsync(6);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
@@ -2008,18 +2267,20 @@ public partial class HomeViewModel : ObservableObject
         var session = _authSession.Version;
         var cacheKey = cacheName is null ? null : HomeCacheKey(cacheName);
         var fetchTask = StartFetch(fetch);
-        if (target.Count == 0)
+        if (target.Count == 0 && !HasLiveSectionData(sectionIndex))
         {
             await TryApplyCachedAsync<List<T>>(cacheKey, session, fetchTask, cached =>
             {
-                if (target.Count == 0) target.ReplaceAll(cached.Select(map).ToArray());
-            });
+                if (target.Count == 0 && !HasLiveSectionData(sectionIndex))
+                    target.ReplaceAll(cached.Select(map).ToArray());
+            }, sectionIndex);
         }
 
         try
         {
             var list = await fetchTask.ConfigureAwait(true);
             _authSession.ThrowIfChanged(session);
+            MarkSectionLiveArrived(sectionIndex);
             target.ReplaceAll(list.Select(map).ToArray());
             SaveCached(cacheKey, list);
         }

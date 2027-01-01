@@ -34,6 +34,24 @@ public partial class App : Application
         }
         _services = ConfigureServices();
         Services = _services;
+
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            try
+            {
+                var logPath = Path.Combine(AppPaths.RootDirectory, "unhandled-exceptions.log");
+                File.AppendAllText(
+                    logPath,
+                    $"[{DateTimeOffset.Now:O}] [UnobservedTaskException]{Environment.NewLine}{e.Exception}{Environment.NewLine}{Environment.NewLine}");
+            }
+            catch
+            {
+                // Logging must not replace normal continuation.
+            }
+
+            e.SetObserved();
+        };
+
         UnhandledException += (_, e) =>
         {
             // A corrupted UI dispatcher must not be kept alive as a headless tray
@@ -107,12 +125,22 @@ public partial class App : Application
             return;
         }
 
-        // Capture activation URI: CLI (unpackaged) or AppLifecycle (packaged).
+        // Single-instance guard + activation redirect so duplicate launches or protocol deep links
+        // reuse the running process instead of fighting over WebView2 profile and MCP loopback port.
         try
         {
-            var activated = AppInstance.GetCurrent().GetActivatedEventArgs();
-            if (activated.Kind == ExtendedActivationKind.Protocol
-                && activated.Data is Windows.ApplicationModel.Activation.ProtocolActivatedEventArgs protocol
+            var currentActivation = AppInstance.GetCurrent().GetActivatedEventArgs();
+            var mainInstance = AppInstance.FindOrRegisterForKey("SolarWin.MainInstance");
+            if (!mainInstance.IsCurrent)
+            {
+                await mainInstance.RedirectActivationToAsync(currentActivation);
+                Environment.Exit(0);
+                return;
+            }
+
+            mainInstance.Activated += OnMainInstanceActivated;
+            if (currentActivation.Kind == ExtendedActivationKind.Protocol
+                && currentActivation.Data is Windows.ApplicationModel.Activation.ProtocolActivatedEventArgs protocol
                 && protocol.Uri is not null)
             {
                 _pendingDeepLink = protocol.Uri.AbsoluteUri;
@@ -120,7 +148,7 @@ public partial class App : Application
         }
         catch
         {
-            // ignore
+            // Older unpackaged hosts may not support AppInstance registration; continue normally.
         }
 
         try
@@ -227,6 +255,37 @@ public partial class App : Application
         }
     }
 
+    private void OnMainInstanceActivated(object? sender, AppActivationArguments args)
+    {
+        string? uri = null;
+        try
+        {
+            if (args.Kind == ExtendedActivationKind.Protocol
+                && args.Data is Windows.ApplicationModel.Activation.ProtocolActivatedEventArgs protocol
+                && protocol.Uri is not null)
+            {
+                uri = protocol.Uri.AbsoluteUri;
+            }
+        }
+        catch
+        {
+            // ignore
+        }
+
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (Window is MainWindow mw)
+            {
+                mw.ShowFromTray();
+            }
+
+            if (!string.IsNullOrWhiteSpace(uri))
+            {
+                _services.GetService<IDeepLinkService>()?.HandleUri(uri);
+            }
+        });
+    }
+
     private void OnDeepLinkReceived(object? sender, DeepLinkAction action)
     {
         if (Window is MainWindow mw)
@@ -256,9 +315,18 @@ public partial class App : Application
             case DeepLinkKind.Settings:
                 if (auth.IsAuthenticated)
                 {
-                    frame.Navigate(typeof(ShellPage));
-                    // Shell will open home; user can open settings — also try nested
-                    toast.Show("已打开应用，请从导航进入设置。");
+                    if (frame.Content is not ShellPage)
+                    {
+                        frame.Navigate(typeof(ShellPage));
+                    }
+
+                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    {
+                        if (frame.Content is ShellPage shell)
+                        {
+                            shell.NavigateToSettings();
+                        }
+                    });
                 }
                 else
                 {
@@ -328,11 +396,30 @@ public partial class App : Application
                 if (!auth.IsAuthenticated)
                 {
                     frame.Navigate(typeof(LoginPage));
+                    toast.Show("请先登录后再查看帖子。");
                     break;
                 }
 
-                frame.Navigate(typeof(ShellPage));
-                toast.Show($"帖子链接：{action.Value}");
+                if (frame.Content is not ShellPage)
+                {
+                    frame.Navigate(typeof(ShellPage));
+                }
+
+                if (Guid.TryParse(action.Value, out var postId))
+                {
+                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    {
+                        if (frame.Content is ShellPage shell)
+                        {
+                            _ = shell.NavigateToPostByIdAsync(postId);
+                        }
+                    });
+                }
+                else
+                {
+                    toast.Show($"无效的帖子链接：{action.Value}");
+                }
+
                 break;
             case DeepLinkKind.QrLogin:
                 // QR payload is for phone to scan desktop QR — if we receive as client, show login QR page.

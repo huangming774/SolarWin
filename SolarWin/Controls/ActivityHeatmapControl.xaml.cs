@@ -31,6 +31,8 @@ public sealed partial class ActivityHeatmapControl : UserControl
     private static readonly string[] HourLabels =
         Enumerable.Range(0, 24).Select(static h => h.ToString("00")).ToArray();
 
+    private static readonly ActivityHeatmapCell[,] EmptyCells = CreateEmptyCells();
+
     private readonly ActivityHeatmapCell[,] _cells = new ActivityHeatmapCell[7, 24];
     private readonly CanvasTextFormat _hourTextFormat = new()
     {
@@ -129,13 +131,14 @@ public sealed partial class ActivityHeatmapControl : UserControl
         }
     }
 
-    private void InitializeEmptyCells()
+    private static ActivityHeatmapCell[,] CreateEmptyCells()
     {
+        var cells = new ActivityHeatmapCell[7, 24];
         for (var day = 0; day < 7; day++)
         {
             for (var hour = 0; hour < 24; hour++)
             {
-                _cells[day, hour] = new ActivityHeatmapCell
+                cells[day, hour] = new ActivityHeatmapCell
                 {
                     DayOfWeekIndex = day,
                     DayLabel = DayLabels[day],
@@ -143,20 +146,44 @@ public sealed partial class ActivityHeatmapControl : UserControl
                 };
             }
         }
+
+        return cells;
     }
+
+    private void InitializeEmptyCells()
+        => Array.Copy(EmptyCells, _cells, EmptyCells.Length);
 
     private void RebuildData()
     {
-        InitializeEmptyCells();
         var hasData = false;
-        if (ItemsSource is not null)
+        var filledCount = 0;
+        if (ItemsSource is IReadOnlyList<ActivityHeatmapCell> { Count: 168 } fullList)
         {
-            foreach (var cell in ItemsSource)
+            for (var i = 0; i < 168; i++)
             {
-                if (cell.DayOfWeekIndex is >= 0 and < 7 && cell.Hour is >= 0 and < 24)
+                var cell = fullList[i];
+                if ((uint)cell.DayOfWeekIndex < 7 && (uint)cell.Hour < 24)
                 {
                     _cells[cell.DayOfWeekIndex, cell.Hour] = cell;
                     if (cell.MessageCount > 0) hasData = true;
+                    filledCount++;
+                }
+            }
+        }
+
+        if (filledCount != 168)
+        {
+            InitializeEmptyCells();
+            hasData = false;
+            if (ItemsSource is not null)
+            {
+                foreach (var cell in ItemsSource)
+                {
+                    if (cell.DayOfWeekIndex is >= 0 and < 7 && cell.Hour is >= 0 and < 24)
+                    {
+                        _cells[cell.DayOfWeekIndex, cell.Hour] = cell;
+                        if (cell.MessageCount > 0) hasData = true;
+                    }
                 }
             }
         }

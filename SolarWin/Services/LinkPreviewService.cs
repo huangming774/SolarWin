@@ -21,9 +21,10 @@ public sealed class LinkPreviewService
     private const int MaxHtmlBytes = 512 * 1024;
     private const int MaxRedirects = 3;
     private const int MaxCacheEntries = 256;
+    private static readonly TimeSpan FailureRetryTtl = TimeSpan.FromSeconds(45);
 
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly ConcurrentDictionary<string, Lazy<Task<LinkPreviewData?>>> _cache =
+    private readonly ConcurrentDictionary<string, CacheEntry> _cache =
         new(StringComparer.OrdinalIgnoreCase);
 
     public LinkPreviewService(IHttpClientFactory httpClientFactory)
@@ -38,17 +39,87 @@ public sealed class LinkPreviewService
             return Task.FromResult<LinkPreviewData?>(null);
         }
 
+        var key = uri.AbsoluteUri;
+        var now = Environment.TickCount64;
+
+        if (_cache.TryGetValue(key, out var existing))
+        {
+            if (!existing.IsExpired(now))
+            {
+                return existing.Value.Value;
+            }
+
+            _cache.TryRemove(new KeyValuePair<string, CacheEntry>(key, existing));
+        }
+
+        if (_cache.Count >= MaxCacheEntries)
+        {
+            TrimCache(now);
+        }
+
+        var entry = _cache.GetOrAdd(key, _ => new CacheEntry(() => LoadPreviewCoreAsync(uri)));
+        if (entry.IsExpired(now))
+        {
+            _cache.TryRemove(new KeyValuePair<string, CacheEntry>(key, entry));
+            entry = _cache.GetOrAdd(key, _ => new CacheEntry(() => LoadPreviewCoreAsync(uri)));
+        }
+
+        return entry.Value.Value;
+    }
+
+    private void TrimCache(long nowTick)
+    {
+        foreach (var kv in _cache)
+        {
+            if (kv.Value.IsExpired(nowTick))
+            {
+                _cache.TryRemove(kv);
+            }
+        }
+
         if (_cache.Count >= MaxCacheEntries)
         {
             _cache.Clear();
         }
+    }
 
-        var key = uri.AbsoluteUri;
-        return _cache.GetOrAdd(
-            key,
-            _ => new Lazy<Task<LinkPreviewData?>>(
-                () => LoadPreviewCoreAsync(uri),
-                LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+    private sealed class CacheEntry
+    {
+        private long _expiresAtTick = long.MaxValue;
+
+        public CacheEntry(Func<Task<LinkPreviewData?>> factory)
+        {
+            Value = new Lazy<Task<LinkPreviewData?>>(async () =>
+            {
+                try
+                {
+                    var result = await factory().ConfigureAwait(false);
+                    if (result is null)
+                    {
+                        Volatile.Write(
+                            ref _expiresAtTick,
+                            Environment.TickCount64 + (long)FailureRetryTtl.TotalMilliseconds);
+                    }
+
+                    return result;
+                }
+                catch
+                {
+                    Volatile.Write(
+                        ref _expiresAtTick,
+                        Environment.TickCount64 + (long)FailureRetryTtl.TotalMilliseconds);
+                    return null;
+                }
+            }, LazyThreadSafetyMode.ExecutionAndPublication);
+        }
+
+        public Lazy<Task<LinkPreviewData?>> Value { get; }
+
+        public bool IsExpired(long nowTick)
+        {
+            var exp = Volatile.Read(ref _expiresAtTick);
+            return exp != long.MaxValue && nowTick >= exp;
+        }
     }
 
     private async Task<LinkPreviewData?> LoadPreviewCoreAsync(Uri initialUri)

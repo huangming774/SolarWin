@@ -183,8 +183,15 @@ public static class ServiceCollectionExtensions
         services.AddTransient<NotificationsViewModel>();
         services.AddTransient<StellarProgramViewModel>();
         services.AddTransient<WalletViewModel>();
-        // 点餐状态跨导航保留：菜单/购物车/订单号；登出时由 ShellPage.OnLoggedOut 调 OrderViewModel.Reset() 清空跨账号会话。
-        services.AddSingleton<OrderViewModel>();
+        // 点餐状态跨导航保留：菜单/购物车/订单号；绑定当前账号以隔离瑞幸令牌与购物车会话。
+        services.AddSingleton(sp =>
+        {
+            var auth = sp.GetRequiredService<IAuthService>();
+            var order = ActivatorUtilities.CreateInstance<OrderViewModel>(sp);
+            order.BindAccount(auth.CurrentAccount?.Id);
+            auth.AuthenticationStateChanged += (_, _) => order.BindAccount(auth.CurrentAccount?.Id);
+            return order;
+        });
         // Posts feed keeps in-memory cache across navigations (detail page returns must not reload)
         services.AddSingleton<PostsViewModel>();
         services.AddTransient<PostDetailViewModel>();
@@ -196,8 +203,15 @@ public static class ServiceCollectionExtensions
             auth.AuthenticationStateChanged += (_, _) => weather.BindAccount(auth.CurrentAccount?.Id);
             return weather;
         });
-        // AI chat keeps history across navigations
-        services.AddSingleton<AiViewModel>();
+        // AI chat keeps history across navigations, scoped per active account
+        services.AddSingleton(sp =>
+        {
+            var auth = sp.GetRequiredService<IAuthService>();
+            var ai = ActivatorUtilities.CreateInstance<AiViewModel>(sp);
+            ai.BindAccount(auth.CurrentAccount?.Id);
+            auth.AuthenticationStateChanged += (_, _) => ai.BindAccount(auth.CurrentAccount?.Id);
+            return ai;
+        });
         services.AddTransient<ProfileViewModel>();
         services.AddTransient<UserProfileViewModel>();
         services.AddTransient<RealmDetailViewModel>();

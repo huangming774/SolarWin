@@ -45,11 +45,15 @@ public partial class RecoverViewModel : ObservableObject
 
     public event EventHandler? RecoverSucceeded;
 
-    [RelayCommand]
+    private XamlRoot? ResolveXamlRoot()
+        => XamlRoot ?? (App.Window?.Content as FrameworkElement)?.XamlRoot;
+
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SolveCaptchaAsync()
     {
         ErrorMessage = null;
-        if (XamlRoot is null)
+        var xamlRoot = ResolveXamlRoot();
+        if (xamlRoot is null)
         {
             ErrorMessage = "界面未就绪。";
             return;
@@ -58,7 +62,7 @@ public partial class RecoverViewModel : ObservableObject
         try
         {
             IsBusy = true;
-            var token = await _captcha.SolveAsync(XamlRoot).ConfigureAwait(true);
+            var token = await _captcha.SolveAsync(xamlRoot).ConfigureAwait(true);
             if (string.IsNullOrWhiteSpace(token))
             {
                 StatusMessage = "已取消验证。";
@@ -67,6 +71,10 @@ public partial class RecoverViewModel : ObservableObject
 
             CaptchaToken = token;
             StatusMessage = "验证码已完成。";
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = null;
         }
         catch (Exception ex)
         {
@@ -78,7 +86,7 @@ public partial class RecoverViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RecoverAsync()
     {
         ErrorMessage = null;
@@ -96,11 +104,17 @@ public partial class RecoverViewModel : ObservableObject
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(CaptchaToken) && XamlRoot is not null)
+        var xamlRoot = ResolveXamlRoot();
+        if (string.IsNullOrWhiteSpace(CaptchaToken) && xamlRoot is not null)
         {
             try
             {
-                CaptchaToken = await _captcha.SolveAsync(XamlRoot).ConfigureAwait(true);
+                CaptchaToken = await _captcha.SolveAsync(xamlRoot).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                StatusMessage = null;
+                return;
             }
             catch (Exception ex)
             {
@@ -135,6 +149,10 @@ public partial class RecoverViewModel : ObservableObject
             RecoveryCode = string.Empty;
             CaptchaToken = null;
             RecoverSucceeded?.Invoke(this, EventArgs.Empty);
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = null;
         }
         catch (SolarApiException ex)
         {

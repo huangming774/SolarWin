@@ -206,6 +206,7 @@
                         IsItemClickEnabled="True"
                         ItemClick="GroupList_OnItemClick"
                         ItemsSource="{x:Bind ViewModel.Groups, Mode=OneWay}"
+                        SelectedItem="{x:Bind ViewModel.SelectedGroup, Mode=TwoWay}"
                         SelectionMode="Single">
                         <ListView.ItemContainerTransitions>
                             <TransitionCollection />

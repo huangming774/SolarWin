@@ -68,8 +68,8 @@ public sealed class WalletFormattingTests
     {
         var myWallet = Guid.Parse("11111111-1111-1111-1111-111111111111");
         var otherWallet = Guid.Parse("22222222-2222-2222-2222-222222222222");
-        var day1 = new DateTimeOffset(2026, 12, 25, 14, 0, 0, TimeSpan.FromHours(8));
-        var day2 = new DateTimeOffset(2026, 12, 24, 10, 0, 0, TimeSpan.FromHours(8));
+        var day1 = new DateTimeOffset(2026, 12, 25, 14, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 25, 14, 0, 0)));
+        var day2 = new DateTimeOffset(2026, 12, 24, 10, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 24, 10, 0, 0)));
 
         var list = new List<SnWalletTransaction>
         {
@@ -83,11 +83,18 @@ public sealed class WalletFormattingTests
         Assert.True(groups.ContainsKey(0));
         Assert.False(groups.ContainsKey(1));
         Assert.True(groups.ContainsKey(2));
+        Assert.Equal(new DateOnly(2026, 12, 25), groups[0].Date);
+        Assert.Equal(new DateOnly(2026, 12, 24), groups[2].Date);
 
         var firstDayNet = Assert.Single(groups[0].ByCurrency);
         Assert.Equal("points", firstDayNet.Currency);
         Assert.Equal(100m, firstDayNet.InAmount);
         Assert.Equal(40m, firstDayNet.OutAmount);
+
+        var secondDayNet = Assert.Single(groups[2].ByCurrency);
+        Assert.Equal("golds", secondDayNet.Currency);
+        Assert.Equal(5m, secondDayNet.InAmount);
+        Assert.Equal(0m, secondDayNet.OutAmount);
     }
 
     [Fact]

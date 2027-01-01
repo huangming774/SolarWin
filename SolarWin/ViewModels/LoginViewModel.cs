@@ -358,7 +358,7 @@ public partial class LoginViewModel : ObservableObject
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             if (!OwnsOperation(cts)) return;
-            await UiDispatcher.RunAsync(() =>
+            RunOnUi(() =>
             {
                 ErrorMessage = "已取消扫码登录。";
                 StatusMessage = null;
@@ -368,7 +368,7 @@ public partial class LoginViewModel : ObservableObject
         catch (SolarApiException ex)
         {
             if (!OwnsOperation(cts)) return;
-            await UiDispatcher.RunAsync(() =>
+            RunOnUi(() =>
             {
                 ErrorMessage = MapApiError(ex);
                 StatusMessage = null;
@@ -378,7 +378,7 @@ public partial class LoginViewModel : ObservableObject
         catch (Exception ex)
         {
             if (!OwnsOperation(cts)) return;
-            await UiDispatcher.RunAsync(() =>
+            RunOnUi(() =>
             {
                 ErrorMessage = string.IsNullOrWhiteSpace(ex.Message) ? "扫码登录失败。" : ex.Message;
                 StatusMessage = null;

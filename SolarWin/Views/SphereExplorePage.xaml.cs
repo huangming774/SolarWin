@@ -9,6 +9,8 @@ namespace SolarWin.Views;
 
 public sealed partial class SphereExplorePage : Page
 {
+    private int _layoutBucket = -1;
+
     public SphereExploreViewModel ViewModel { get; }
 
     public SphereExplorePage()
@@ -24,6 +26,9 @@ public sealed partial class SphereExplorePage : Page
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        ViewModel.NavigateToPublisher -= OnNavigateToPublisher;
+        ViewModel.NavigateToPost -= OnNavigateToPost;
+        ViewModel.NavigateToFeed -= OnNavigateToFeed;
         ViewModel.NavigateToPublisher += OnNavigateToPublisher;
         ViewModel.NavigateToPost += OnNavigateToPost;
         ViewModel.NavigateToFeed += OnNavigateToFeed;
@@ -49,7 +54,21 @@ public sealed partial class SphereExplorePage : Page
             return;
         }
 
-        var compact = width < 640;
+        var widthBucket = width < 640 ? 0 : width < 660 ? 1 : width < 720 ? 2 : width < 780 ? 3 : 4;
+        var realizedMask = (PublishersContent is not null ? 1 : 0)
+                           | (StickersContent is not null ? 2 : 0)
+                           | (LibraryContent is not null ? 4 : 0)
+                           | (SupportContent is not null ? 8 : 0)
+                           | (MonetizeGrid is not null ? 16 : 0)
+                           | (CreatePublisherGrid is not null ? 32 : 0);
+        var stateKey = (widthBucket << 6) | realizedMask;
+        if (_layoutBucket == stateKey)
+        {
+            return;
+        }
+
+        _layoutBucket = stateKey;
+        var compact = widthBucket == 0;
         var horizontal = compact ? 14 : 24;
         HeaderContainer.Padding = new Thickness(horizontal, compact ? 12 : 16, horizontal, 10);
         var panelPadding = new Thickness(horizontal, 4, horizontal, 32);
@@ -59,11 +78,11 @@ public sealed partial class SphereExplorePage : Page
         if (LibraryContent is not null) LibraryContent.Padding = panelPadding;
         if (SupportContent is not null) SupportContent.Padding = panelPadding;
 
-        SetTwoColumnGrid(TagsCategoriesGrid, TagsCol, CategoriesCol, CategoriesCard, stack: width < 780);
-        if (MonetizeGrid is not null) SetTwoColumnGrid(MonetizeGrid, AwardCol, SponsorCol, SponsorCard, stack: width < 720);
+        SetTwoColumnGrid(TagsCategoriesGrid, TagsCol, CategoriesCol, CategoriesCard, stack: widthBucket < 4);
+        if (MonetizeGrid is not null) SetTwoColumnGrid(MonetizeGrid, AwardCol, SponsorCol, SponsorCard, stack: widthBucket < 3);
 
         if (CreatePublisherGrid is null) return;
-        if (width < 660)
+        if (widthBucket < 2)
         {
             CreatePublisherGrid.ColumnSpacing = 0;
             CreatePubCol1.Width = new GridLength(0);

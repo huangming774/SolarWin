@@ -163,6 +163,7 @@ public partial class PostFeedViewModel : ObservableObject
         {
             _window = saved.Window;
             Items.ReplaceAll(_window.Rows);
+            _window.NotifyClearOrReplace();
             RefreshAiAvailability();
             _offset = _window.Offset;
             _hasMore = _window.HasMore;
@@ -176,7 +177,12 @@ public partial class PostFeedViewModel : ObservableObject
         _window = new();
         _offset = 0;
         _hasMore = true;
-        if (Items.Count > 0) Items.Clear();
+        if (Items.Count > 0)
+        {
+            Items.Clear();
+            _window.NotifyClearOrReplace();
+        }
+
         _ = LoadAsync();
     }
 
@@ -232,7 +238,7 @@ public partial class PostFeedViewModel : ObservableObject
         StatusText = Items.Count > 0 ? $"{Items.Count} 条" : string.Empty;
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAsync()
     {
         if (IsBusy || IsLoadingMore) return;
@@ -242,6 +248,7 @@ public partial class PostFeedViewModel : ObservableObject
         }
 
         var ct = SessionToken;
+        var fetchStartMutationVersion = _window.MutationVersion;
         try
         {
             IsBusy = true;
@@ -261,7 +268,7 @@ public partial class PostFeedViewModel : ObservableObject
                 priority: WorkPriority.High,
                 cancellationToken: ct).ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
-            await PostFeedWindow.RefreshAsync(Items, prepared, ct);
+            await _window.RefreshAsync(Items, prepared, ct, fetchStartMutationVersion);
             ct.ThrowIfCancellationRequested();
             _session.ThrowIfChanged(_version);
             CommitPage(list.Count, more, initial: true);
@@ -279,6 +286,21 @@ public partial class PostFeedViewModel : ObservableObject
             }
 
             ErrorMessage = ex.ApiMessage ?? ex.Message;
+            if (Items.Count == 0)
+            {
+                StatusText = "加载失败";
+            }
+
+            _toast.Error(ErrorMessage);
+        }
+        catch (Exception ex)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            ErrorMessage = ex.Message;
             if (Items.Count == 0)
             {
                 StatusText = "加载失败";
@@ -305,10 +327,28 @@ public partial class PostFeedViewModel : ObservableObject
         }
     }
 
-    public Task ToggleTranslateAsync(PostItemViewModel? item, bool forceRefresh = false)
-        => item is null
-            ? Task.CompletedTask
-            : item.TranslateOrToggleAsync(_translator, forceRefresh, SessionToken);
+    public async Task ToggleTranslateAsync(PostItemViewModel? item, bool forceRefresh = false)
+    {
+        if (item is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await item.TranslateOrToggleAsync(_translator, forceRefresh, SessionToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!SessionToken.IsCancellationRequested)
+            {
+                _toast.Error($"翻译失败：{ex.Message}");
+            }
+        }
+    }
 
     public async Task ToggleLikeAsync(PostItemViewModel? item)
     {
@@ -351,6 +391,10 @@ public partial class PostFeedViewModel : ObservableObject
         {
             _toast.Error($"点赞失败：{ex.ApiMessage ?? ex.Message}");
         }
+        catch (Exception ex)
+        {
+            _toast.Error($"点赞失败：{ex.Message}");
+        }
         finally
         {
             item.IsInteractionBusy = false;
@@ -392,6 +436,10 @@ public partial class PostFeedViewModel : ObservableObject
         {
             _toast.Error($"收藏失败：{ex.ApiMessage ?? ex.Message}");
         }
+        catch (Exception ex)
+        {
+            _toast.Error($"收藏失败：{ex.Message}");
+        }
         finally
         {
             item.IsInteractionBusy = false;
@@ -412,7 +460,7 @@ public partial class PostFeedViewModel : ObservableObject
         OnPropertyChanged(nameof(CanRefresh));
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadMoreAsync()
     {
         if (_args is null || IsLoadingMore || IsBusy || !_hasMore)
@@ -438,6 +486,7 @@ public partial class PostFeedViewModel : ObservableObject
             ct.ThrowIfCancellationRequested();
             var added = MaterializeFeedItems(prepared).ToList();
             await Items.AppendWindowAsync(added, MaxFeedItems, ct);
+            _window.BumpMutationVersion();
             ct.ThrowIfCancellationRequested();
             _session.ThrowIfChanged(_version);
             CommitPage(_offset + list.Count, more, initial: false);
@@ -448,6 +497,13 @@ public partial class PostFeedViewModel : ObservableObject
         {
         }
         catch (SolarApiException ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error(ex.Message);
+            }
+        }
+        catch (Exception ex)
         {
             if (!ct.IsCancellationRequested)
             {
@@ -481,7 +537,7 @@ public partial class PostFeedViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ToggleSubscribeAsync()
     {
         if (_args is null || !CanSubscribe)
@@ -522,6 +578,13 @@ public partial class PostFeedViewModel : ObservableObject
         {
         }
         catch (SolarApiException ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error(ex.Message);
+            }
+        }
+        catch (Exception ex)
         {
             if (!ct.IsCancellationRequested)
             {

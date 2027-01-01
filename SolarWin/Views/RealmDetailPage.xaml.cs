@@ -16,7 +16,20 @@ public sealed partial class RealmDetailPage : Page
         ViewModel = App.Services.GetRequiredService<RealmDetailViewModel>();
         InitializeComponent();
         ViewModel.OpenUserProfile += OnOpenUserProfile;
-        Unloaded += (_, _) => ViewModel.OpenUserProfile -= OnOpenUserProfile;
+        Unloaded += OnUnloaded;
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        ViewModel.Cleanup();
+        base.OnNavigatedFrom(e);
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        ViewModel.Cleanup();
+        ViewModel.OpenUserProfile -= OnOpenUserProfile;
+        Unloaded -= OnUnloaded;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)

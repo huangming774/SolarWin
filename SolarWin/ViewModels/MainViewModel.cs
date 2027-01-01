@@ -88,7 +88,7 @@ public partial class MainViewModel : ObservableObject
                 UnreadNotificationCount = Math.Max(0, unread);
         }
         catch (OperationCanceledException) { /* session changed */ }
-        catch (SolarApiException)
+        catch (Exception)
         {
             // Keep previous badge value on transient failure.
         }
@@ -172,13 +172,22 @@ public partial class MainViewModel : ObservableObject
         {
             StatusText = ex.Message;
         }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            StatusText = "同步失败";
+        }
     }
 
     private void ApplyAccount(SnAccount account)
     {
-        var displayName = account.Nick ?? account.Name ?? "用户";
+        var displayName = !string.IsNullOrWhiteSpace(account.Nick)
+            ? account.Nick
+            : !string.IsNullOrWhiteSpace(account.Name)
+                ? account.Name
+                : "用户";
         UserDisplayName = displayName;
-        UserHandle = account.Name is null ? null : $"@{account.Name}";
+        UserHandle = string.IsNullOrWhiteSpace(account.Name) ? null : $"@{account.Name}";
         UserInitials = displayName.Length > 0 ? displayName[..1].ToUpperInvariant() : "?";
         UserAvatarUrl = CloudFileUrlHelper.ResolveAccountAvatar(account);
         StatusText = $"Perk {account.PerkLevel}";

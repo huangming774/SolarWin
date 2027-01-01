@@ -20,6 +20,7 @@ public sealed class LuckinAuthException : InvalidOperationException
 
 public interface ILuckinMcpService
 {
+    void BindAccount(Guid? accountId);
     Task<JsonElement> CallAsync(string tool, IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken = default);
     Task SaveTokenAsync(string token, CancellationToken cancellationToken = default);
     Task<string?> GetTokenAsync(CancellationToken cancellationToken = default);
@@ -40,6 +41,9 @@ public sealed class LuckinMcpService : ILuckinMcpService, IAsyncDisposable
     private McpClient? _client;
     private string? _clientEndpoint;
     private string? _clientToken;
+    private Guid? _clientAccountId;
+    private Guid? _boundAccountId;
+    private bool _hasAccountScope;
 
     public LuckinMcpService(ILoggerFactory loggerFactory)
         : this(loggerFactory, new LuckinTokenStore(
@@ -54,6 +58,20 @@ public sealed class LuckinMcpService : ILuckinMcpService, IAsyncDisposable
     {
         _loggerFactory = loggerFactory;
         _tokenStore = tokenStore;
+    }
+
+    public void BindAccount(Guid? accountId)
+    {
+        var normalized = accountId is { } id && id != Guid.Empty ? id : (Guid?)null;
+        if (_hasAccountScope && _boundAccountId == normalized)
+        {
+            return;
+        }
+
+        _hasAccountScope = true;
+        _boundAccountId = normalized;
+        _tokenStore.BindAccount(normalized);
+        _ = DisposeClientAsync();
     }
 
     public async Task SaveTokenAsync(string token, CancellationToken cancellationToken = default)
@@ -156,6 +174,13 @@ public sealed class LuckinMcpService : ILuckinMcpService, IAsyncDisposable
 
     private async Task<McpClient> GetClientAsync(CancellationToken cancellationToken)
     {
+        var expectedAccount = _boundAccountId;
+        var hasScope = _hasAccountScope;
+        if (hasScope && expectedAccount is null)
+        {
+            throw new LuckinAuthException("当前未登录账号，无法调用瑞幸点餐服务");
+        }
+
         var token = _tokenStore.GetToken();
         if (string.IsNullOrWhiteSpace(token))
         {
@@ -168,6 +193,7 @@ public sealed class LuckinMcpService : ILuckinMcpService, IAsyncDisposable
         }
 
         if (_client is { } existing
+            && (!hasScope || _clientAccountId == expectedAccount)
             && string.Equals(_clientEndpoint, endpoint, StringComparison.Ordinal)
             && string.Equals(_clientToken, token, StringComparison.Ordinal))
         {
@@ -177,7 +203,13 @@ public sealed class LuckinMcpService : ILuckinMcpService, IAsyncDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (hasScope && _boundAccountId != expectedAccount)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+
             if (_client is { } current
+                && (!hasScope || _clientAccountId == expectedAccount)
                 && string.Equals(_clientEndpoint, endpoint, StringComparison.Ordinal)
                 && string.Equals(_clientToken, token, StringComparison.Ordinal))
             {
@@ -190,6 +222,7 @@ public sealed class LuckinMcpService : ILuckinMcpService, IAsyncDisposable
                 _client = null;
                 _clientEndpoint = null;
                 _clientToken = null;
+                _clientAccountId = null;
             }
 
             var options = new HttpClientTransportOptions
@@ -204,6 +237,7 @@ public sealed class LuckinMcpService : ILuckinMcpService, IAsyncDisposable
                 _client = await McpClient.CreateAsync(transport, new McpClientOptions(), _loggerFactory, cancellationToken).ConfigureAwait(false);
                 _clientEndpoint = endpoint;
                 _clientToken = token;
+                _clientAccountId = expectedAccount;
                 return _client;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
@@ -261,6 +295,7 @@ public sealed class LuckinMcpService : ILuckinMcpService, IAsyncDisposable
                 _client = null;
                 _clientEndpoint = null;
                 _clientToken = null;
+                _clientAccountId = null;
             }
         }
         finally
@@ -282,6 +317,7 @@ public sealed class LuckinMcpService : ILuckinMcpService, IAsyncDisposable
             _client = null;
             _clientEndpoint = null;
             _clientToken = null;
+            _clientAccountId = null;
         }
         finally
         {

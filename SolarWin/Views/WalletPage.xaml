@@ -293,29 +293,30 @@
                     <ColumnDefinition x:Name="DetailColumn" Width="0" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Left / Main Wallet Column -->
+                <!-- Left / Main Wallet Column: outer ScrollViewer handles short windows while WalletListViewportHost keeps an explicit finite Height so active ListView always virtualizes natively -->
                 <ScrollViewer
-                    HorizontalContentAlignment="Stretch"
+                    x:Name="PrimaryScrollViewer"
+                    Grid.Column="0"
                     HorizontalScrollBarVisibility="Disabled"
-                    HorizontalScrollMode="Disabled"
-                    VerticalScrollBarVisibility="Auto"
-                    VerticalScrollMode="Auto">
-                    <Grid
-                        x:Name="PrimaryContentHost"
-                        MaxWidth="860"
-                        Padding="0,0,4,12"
-                        HorizontalAlignment="Stretch"
-                        RowSpacing="14">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
+                    VerticalScrollBarVisibility="Auto">
+                <Grid
+                    x:Name="PrimaryContentHost"
+                    MaxWidth="860"
+                    Padding="0,0,4,0"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Top"
+                    RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                        <!-- Empty Wallet Onboarding Card -->
-                        <Border
-                            Padding="36,32"
-                            Style="{StaticResource WalletCardStyle}"
-                            Visibility="{x:Bind ViewModel.NoWalletVisibility, Mode=OneWay}">
+                    <!-- Empty Wallet Onboarding Card -->
+                    <Border
+                        Padding="36,32"
+                        VerticalAlignment="Top"
+                        Style="{StaticResource WalletCardStyle}"
+                        Visibility="{x:Bind ViewModel.NoWalletVisibility, Mode=OneWay}">
                             <StackPanel HorizontalAlignment="Center" Spacing="12">
                                 <Border
                                     Width="56"
@@ -355,10 +356,20 @@
                         </Border>
 
                         <!-- Active Wallet Content -->
-                        <StackPanel
+                        <Grid
                             Grid.Row="1"
-                            Spacing="14"
+                            RowSpacing="12"
                             Visibility="{x:Bind ViewModel.WalletContentVisibility, Mode=OneWay}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <StackPanel
+                                x:Name="WalletTopCardsHost"
+                                Grid.Row="0"
+                                SizeChanged="WalletTopCardsHost_OnSizeChanged"
+                                Spacing="12">
 
                             <!-- 1. Fluent Aurora Hero Balance Card -->
                             <Border
@@ -993,10 +1004,18 @@
                                     </Grid>
                                 </Grid>
                             </Border>
+                            </StackPanel>
+
+                            <Grid
+                                x:Name="WalletListViewportHost"
+                                Grid.Row="1"
+                                Height="460"
+                                MinHeight="340">
 
                             <!-- 5A. Tab 0: 交易记录 (Transactions) -->
-                            <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.TransactionsTabVisibility, Mode=OneWay}">
+                            <Grid Visibility="{x:Bind ViewModel.TransactionsTabVisibility, Mode=OneWay}">
                                 <ListView
+                                    Padding="0,0,0,12"
                                     Background="Transparent"
                                     IsItemClickEnabled="True"
                                     ItemClick="Transactions_OnItemClick"
@@ -1137,6 +1156,7 @@
                                 <!-- Empty Transactions -->
                                 <Border
                                     Padding="28,26"
+                                    VerticalAlignment="Top"
                                     Style="{StaticResource WalletCardStyle}"
                                     Visibility="{x:Bind ViewModel.TransactionsEmptyVisibility, Mode=OneWay}">
                                     <StackPanel HorizontalAlignment="Center" Spacing="10">
@@ -1175,11 +1195,17 @@
                                         </Button>
                                     </StackPanel>
                                 </Border>
-                            </StackPanel>
+                            </Grid>
 
                             <!-- 5B. Tab 1: 我的支票 (My Cheques / Funds) -->
-                            <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.FundsTabVisibility, Mode=OneWay}">
+                            <Grid RowSpacing="8" Visibility="{x:Bind ViewModel.FundsTabVisibility, Mode=OneWay}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
                                 <ProgressRing
+                                    Grid.Row="0"
                                     Width="24"
                                     Height="24"
                                     HorizontalAlignment="Center"
@@ -1187,6 +1213,8 @@
                                     Visibility="{x:Bind ViewModel.IsLoadingFunds, Mode=OneWay}" />
 
                                 <ListView
+                                    Grid.Row="1"
+                                    Padding="0,0,0,12"
                                     Background="Transparent"
                                     IsItemClickEnabled="True"
                                     ItemClick="Funds_OnItemClick"
@@ -1300,7 +1328,9 @@
 
                                 <!-- Empty Funds -->
                                 <Border
+                                    Grid.Row="1"
                                     Padding="28,26"
+                                    VerticalAlignment="Top"
                                     Style="{StaticResource WalletCardStyle}"
                                     Visibility="{x:Bind ViewModel.FundsEmptyVisibility, Mode=OneWay}">
                                     <StackPanel HorizontalAlignment="Center" Spacing="10">
@@ -1343,13 +1373,19 @@
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
-                            </StackPanel>
+                            </Grid>
 
                             <!-- 5C. Tab 2: 订单与账单 (Orders & Invoices) -->
-                            <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.OrdersTabVisibility, Mode=OneWay}">
+                            <Grid Visibility="{x:Bind ViewModel.OrdersTabVisibility, Mode=OneWay}">
                                 <!-- Purchase Orders Sub-list -->
-                                <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.PurchaseOrdersVisibility, Mode=OneWay}">
+                                <Grid RowSpacing="8" Visibility="{x:Bind ViewModel.PurchaseOrdersVisibility, Mode=OneWay}">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+
                                     <ProgressRing
+                                        Grid.Row="0"
                                         Width="24"
                                         Height="24"
                                         HorizontalAlignment="Center"
@@ -1357,6 +1393,8 @@
                                         Visibility="{x:Bind ViewModel.IsLoadingOrders, Mode=OneWay}" />
 
                                     <ListView
+                                        Grid.Row="1"
+                                        Padding="0,0,0,12"
                                         Background="Transparent"
                                         IsItemClickEnabled="True"
                                         ItemClick="Orders_OnItemClick"
@@ -1447,7 +1485,9 @@
                                     </ListView>
 
                                     <Border
+                                        Grid.Row="1"
                                         Padding="28,26"
+                                        VerticalAlignment="Top"
                                         Style="{StaticResource WalletCardStyle}"
                                         Visibility="{x:Bind ViewModel.OrdersEmptyVisibility, Mode=OneWay}">
                                         <StackPanel HorizontalAlignment="Center" Spacing="8">
@@ -1475,11 +1515,17 @@
                                                 Text="应用内购买与钱包支付订单会显示在这里。" />
                                         </StackPanel>
                                     </Border>
-                                </StackPanel>
+                                </Grid>
 
                                 <!-- Invoices Sub-list -->
-                                <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.InvoicesVisibility, Mode=OneWay}">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Grid RowSpacing="8" Visibility="{x:Bind ViewModel.InvoicesVisibility, Mode=OneWay}">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+
+                                    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6">
                                         <Button
                                             x:Name="InvoiceFilterAllButton"
                                             MinHeight="30"
@@ -1533,6 +1579,7 @@
                                     </StackPanel>
 
                                     <ProgressRing
+                                        Grid.Row="1"
                                         Width="24"
                                         Height="24"
                                         HorizontalAlignment="Center"
@@ -1540,6 +1587,8 @@
                                         Visibility="{x:Bind ViewModel.IsLoadingInvoices, Mode=OneWay}" />
 
                                     <ListView
+                                        Grid.Row="2"
+                                        Padding="0,0,0,12"
                                         Background="Transparent"
                                         IsItemClickEnabled="True"
                                         ItemClick="Invoices_OnItemClick"
@@ -1630,7 +1679,9 @@
                                     </ListView>
 
                                     <Border
+                                        Grid.Row="2"
                                         Padding="28,26"
+                                        VerticalAlignment="Top"
                                         Style="{StaticResource WalletCardStyle}"
                                         Visibility="{x:Bind ViewModel.InvoicesEmptyVisibility, Mode=OneWay}">
                                         <StackPanel HorizontalAlignment="Center" Spacing="8">
@@ -1658,10 +1709,11 @@
                                                 Text="授权应用签发的待结账单会显示在这里。" />
                                         </StackPanel>
                                     </Border>
-                                </StackPanel>
-                            </StackPanel>
-                        </StackPanel>
-                    </Grid>
+                                </Grid>
+                            </Grid>
+                            </Grid>
+                        </Grid>
+                </Grid>
                 </ScrollViewer>
 
                 <!-- Right / Wide-Screen Fluent Detail Inspector Card -->

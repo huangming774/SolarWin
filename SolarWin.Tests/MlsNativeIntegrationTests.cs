@@ -7,10 +7,10 @@ namespace SolarWin.Tests;
 
 public sealed class MlsNativeIntegrationTests
 {
-    [Fact]
+    [NativeMlsFact]
     public async Task TwoDevices_CanJoinExchangeMessagesAndReopenEncryptedState()
     {
-        if (!NativeEngineAvailable()) return;
+        MlsNativeTestGuard.EnsureAvailable();
 
         var root = Path.Combine(Path.GetTempPath(), "solarwin-mls-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -65,10 +65,10 @@ public sealed class MlsNativeIntegrationTests
         }
     }
 
-    [Fact]
+    [NativeMlsFact]
     public async Task MemberAddOutboxReopensWithCommittedEpochAndTheSamePayload()
     {
-        if (!NativeEngineAvailable()) return;
+        MlsNativeTestGuard.EnsureAvailable();
         var root = Path.Combine(Path.GetTempPath(), "solarwin-mls-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var alicePath = Path.Combine(root, "alice.db");
@@ -113,18 +113,7 @@ public sealed class MlsNativeIntegrationTests
         {
             CryptographicOperations.ZeroMemory(aliceKey);
             CryptographicOperations.ZeroMemory(bobKey);
-            Directory.Delete(root, recursive: true);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
-    }
-
-    private static bool NativeEngineAvailable()
-    {
-        var available = RuntimeInformation.ProcessArchitecture == Architecture.X64
-            && File.Exists(Path.Combine(AppContext.BaseDirectory, "SolarWin.Mls.Native.dll"));
-        if (Environment.GetEnvironmentVariable("SOLARWIN_REQUIRE_NATIVE_MLS_TESTS") == "1")
-        {
-            Assert.True(available, "CI must run the MLS integration tests with the x64 native DLL.");
-        }
-        return available;
     }
 }

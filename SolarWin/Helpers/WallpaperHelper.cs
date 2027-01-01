@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.UI.Xaml;
@@ -6,6 +7,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
+using Windows.Graphics.DirectX;
+using Windows.Graphics.Imaging;
 using Windows.UI;
 
 namespace SolarWin.Helpers;
@@ -36,13 +39,19 @@ public static class WallpaperHelper
     private const string EffectKey = "WallpaperEffect";
     private const string EnabledKey = "WallpaperEnabled";
 
-    /// <summary>Max long edge for full-window wallpaper (keeps VRAM reasonable for 4K sources).</summary>
+    /// <summary>Max long edge for full-window wallpaper (keeps VRAM reasonable for 4K/8K sources).</summary>
     private const int FullMaxEdge = 2560;
+
+    /// <summary>Hard upper bound on decoded pixel dimensions even if callers request larger.</summary>
+    private const int HardDecodeMaxEdge = 3840;
 
     /// <summary>Settings page thumbnail long edge.</summary>
     private const int PreviewMaxEdge = 480;
 
+    private readonly record struct LoadKey(string Path, DateTime WriteUtc, int MaxEdge, bool IsPreview, int BlurKey);
+
     private static readonly object CacheGate = new();
+    private static readonly Dictionary<LoadKey, Task<ImageSource?>> InflightLoads = new();
     private static string? _cachedPath;
     private static DateTime _cachedWriteUtc;
     private static CanvasImageSource? _fullImageSource;
@@ -153,17 +162,46 @@ public static class WallpaperHelper
         }
 
         Directory.CreateDirectory(WallpaperDirectory);
-        var ext = Path.GetExtension(sourcePath);
+        var fullSource = Path.GetFullPath(sourcePath);
+        var ext = Path.GetExtension(fullSource);
         if (string.IsNullOrWhiteSpace(ext) || ext.Length > 8)
         {
             ext = ".jpg";
         }
 
-        // Single active wallpaper file; wipe previous variants.
+        var dest = Path.GetFullPath(Path.Combine(WallpaperDirectory, "current" + ext.ToLowerInvariant()));
+        var tempPath = Path.Combine(WallpaperDirectory, $"current.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            // Copy to a temporary file and atomically replace destination BEFORE cleaning up any
+            // previous current.* variants, so a failed copy (or re-picking current.*) never loses the wallpaper.
+            File.Copy(fullSource, tempPath, overwrite: true);
+            File.Move(tempPath, dest, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+                // ignore temp cleanup failure
+            }
+        }
+
         try
         {
             foreach (var old in Directory.EnumerateFiles(WallpaperDirectory, "current.*"))
             {
+                if (string.Equals(Path.GetFullPath(old), dest, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 try
                 {
                     File.Delete(old);
@@ -179,8 +217,6 @@ public static class WallpaperHelper
             // ignore
         }
 
-        var dest = Path.Combine(WallpaperDirectory, "current" + ext.ToLowerInvariant());
-        File.Copy(sourcePath, dest, overwrite: true);
         ResetGpuCache();
         ImagePath = dest;
         IsEnabled = true;
@@ -355,30 +391,41 @@ public static class WallpaperHelper
         }
     }
 
-    private static async Task<ImageSource?> GetOrCreateImageSourceAsync(int maxEdge, bool isPreview, float blurAmount)
+    private static Task<ImageSource?> GetOrCreateImageSourceAsync(int maxEdge, bool isPreview, float blurAmount)
     {
         if (!HasImage)
         {
-            return null;
+            return Task.FromResult<ImageSource?>(null);
         }
 
+        var boundedEdge = Math.Clamp(maxEdge, 64, HardDecodeMaxEdge);
         var path = ImagePath!;
-        var writeUtc = File.GetLastWriteTimeUtc(path);
+        DateTime writeUtc;
+        try
+        {
+            writeUtc = File.GetLastWriteTimeUtc(path);
+        }
+        catch
+        {
+            return Task.FromResult<ImageSource?>(null);
+        }
+
         var blurKey = (int)Math.Round(Math.Clamp(blurAmount, 0f, 32f) * 2f);
+        var loadKey = new LoadKey(path.ToUpperInvariant(), writeUtc, boundedEdge, isPreview, blurKey);
 
         lock (CacheGate)
         {
             if (string.Equals(_cachedPath, path, StringComparison.OrdinalIgnoreCase)
                 && _cachedWriteUtc == writeUtc)
             {
-                if (isPreview && _previewImageSource is not null && _previewEdge == maxEdge && _previewBlurKey == blurKey)
+                if (isPreview && _previewImageSource is not null && _previewEdge == boundedEdge && _previewBlurKey == blurKey)
                 {
-                    return _previewImageSource;
+                    return Task.FromResult<ImageSource?>(_previewImageSource);
                 }
 
-                if (!isPreview && _fullImageSource is not null && _fullEdge == maxEdge && _fullBlurKey == blurKey)
+                if (!isPreview && _fullImageSource is not null && _fullEdge == boundedEdge && _fullBlurKey == blurKey)
                 {
-                    return _fullImageSource;
+                    return Task.FromResult<ImageSource?>(_fullImageSource);
                 }
             }
             else
@@ -391,41 +438,91 @@ public static class WallpaperHelper
                 _previewEdge = 0;
                 _previewBlurKey = -1;
             }
-        }
 
-        var device = CanvasDevice.GetSharedDevice();
+            if (InflightLoads.TryGetValue(loadKey, out var inflight))
+            {
+                return inflight;
+            }
+
+            var task = DecodeAndCacheImageSourceAsync(loadKey, path, writeUtc, boundedEdge, isPreview, blurAmount, blurKey);
+            InflightLoads[loadKey] = task;
+            return task;
+        }
+    }
+
+    private static async Task<ImageSource?> DecodeAndCacheImageSourceAsync(
+        LoadKey loadKey,
+        string path,
+        DateTime writeUtc,
+        int boundedEdge,
+        bool isPreview,
+        float blurAmount,
+        int blurKey)
+    {
         CanvasBitmap? bitmap = null;
         try
         {
-            bitmap = await CanvasBitmap.LoadAsync(device, path).AsTask().ConfigureAwait(true);
-            var pixelW = (double)bitmap.SizeInPixels.Width;
-            var pixelH = (double)bitmap.SizeInPixels.Height;
-            if (pixelW <= 0 || pixelH <= 0)
+            // Decode and pre-scale via WIC BitmapDecoder off the UI thread so an 8K wallpaper
+            // decodes directly to <= boundedEdge (<= 3840px) instead of allocating a 126+ MB texture.
+            var decoded = await Task.Run(async () =>
+            {
+                using var fileStream = new FileStream(
+                    path,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete,
+                    bufferSize: 32 * 1024,
+                    useAsync: true);
+                using var winrtStream = fileStream.AsRandomAccessStream();
+                var decoder = await BitmapDecoder.CreateAsync(winrtStream);
+                var srcW = decoder.OrientedPixelWidth;
+                var srcH = decoder.OrientedPixelHeight;
+                if (srcW == 0 || srcH == 0)
+                {
+                    return ((byte[]?)null, 0, 0);
+                }
+
+                var decodeScale = Math.Min(1.0, boundedEdge / (double)Math.Max(srcW, srcH));
+                var targetW = Math.Max(1u, (uint)Math.Round(srcW * decodeScale));
+                var targetH = Math.Max(1u, (uint)Math.Round(srcH * decodeScale));
+                var transform = new BitmapTransform
+                {
+                    ScaledWidth = targetW,
+                    ScaledHeight = targetH,
+                    InterpolationMode = BitmapInterpolationMode.Fant,
+                };
+                var pixelData = await decoder.GetPixelDataAsync(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Premultiplied,
+                    transform,
+                    ExifOrientationMode.RespectExifOrientation,
+                    ColorManagementMode.DoNotColorManage);
+                return (pixelData.DetachPixelData(), (int)targetW, (int)targetH);
+            }).ConfigureAwait(true);
+
+            if (decoded.Item1 is not { Length: > 0 } pixels || decoded.Item2 <= 0 || decoded.Item3 <= 0)
             {
                 return null;
             }
 
-            var scale = Math.Min(1d, maxEdge / Math.Max(pixelW, pixelH));
-            var dispW = Math.Max(1f, (float)Math.Round(pixelW * scale));
-            var dispH = Math.Max(1f, (float)Math.Round(pixelH * scale));
+            var dispW = (float)decoded.Item2;
+            var dispH = (float)decoded.Item3;
+            var device = CanvasDevice.GetSharedDevice();
+            bitmap = CanvasBitmap.CreateFromBytes(
+                device,
+                pixels,
+                decoded.Item2,
+                decoded.Item3,
+                DirectXPixelFormat.B8G8R8A8UIntNormalized);
 
             var imageSource = new CanvasImageSource(device, dispW, dispH, 96);
             if (blurAmount > 0.25f)
             {
                 // Bake Gaussian blur ONCE on the GPU into the cached surface instead of paying
                 // a full-window live AcrylicBrush blur pass on every scroll/navigation frame.
-                using var scaled = new CanvasRenderTarget(device, dispW, dispH, 96);
-                using (var scaleSession = scaled.CreateDrawingSession())
-                {
-                    scaleSession.DrawImage(
-                        bitmap,
-                        new Rect(0, 0, dispW, dispH),
-                        new Rect(0, 0, pixelW, pixelH));
-                }
-
                 using var blurEffect = new GaussianBlurEffect
                 {
-                    Source = scaled,
+                    Source = bitmap,
                     BlurAmount = blurAmount,
                     BorderMode = EffectBorderMode.Hard,
                     Optimization = EffectOptimization.Speed,
@@ -436,10 +533,7 @@ public static class WallpaperHelper
             else
             {
                 using var session = imageSource.CreateDrawingSession(Color.FromArgb(0, 0, 0, 0));
-                session.DrawImage(
-                    bitmap,
-                    new Rect(0, 0, dispW, dispH),
-                    new Rect(0, 0, pixelW, pixelH));
+                session.DrawImage(bitmap, new Rect(0, 0, dispW, dispH));
             }
 
             lock (CacheGate)
@@ -449,13 +543,13 @@ public static class WallpaperHelper
                 if (isPreview)
                 {
                     _previewImageSource = imageSource;
-                    _previewEdge = maxEdge;
+                    _previewEdge = boundedEdge;
                     _previewBlurKey = blurKey;
                 }
                 else
                 {
                     _fullImageSource = imageSource;
-                    _fullEdge = maxEdge;
+                    _fullEdge = boundedEdge;
                     _fullBlurKey = blurKey;
                 }
             }
@@ -464,7 +558,12 @@ public static class WallpaperHelper
         }
         finally
         {
-            // Surface already holds a GPU copy; free the full decoded texture.
+            lock (CacheGate)
+            {
+                InflightLoads.Remove(loadKey);
+            }
+
+            // Surface already holds a GPU copy; free the intermediate texture.
             bitmap?.Dispose();
         }
     }

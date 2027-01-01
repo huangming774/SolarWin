@@ -36,8 +36,14 @@ namespace SolarWin.Data.Migrations
                     b.Property<DateTimeOffset?>("CreatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("CreatedAtUnixMs")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTimeOffset?>("DeletedAt")
                         .HasColumnType("TEXT");
+
+                    b.Property<long>("EffectiveTimeUnixMs")
+                        .HasColumnType("INTEGER");
 
                     b.Property<long?>("EncryptionEpoch")
                         .HasColumnType("INTEGER");
@@ -69,8 +75,12 @@ namespace SolarWin.Data.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("TEXT");
 
-                    b.Property<string>("PayloadJson")
-                        .HasColumnType("TEXT");
+                    b.Property<string>("HotPayloadJson")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("PayloadJson");
+
+                    b.Property<long>("PayloadHash")
+                        .HasColumnType("INTEGER");
 
                     b.Property<Guid?>("RepliedMessageId")
                         .HasColumnType("TEXT");
@@ -80,6 +90,14 @@ namespace SolarWin.Data.Migrations
 
                     b.Property<long>("RoomSequence")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("SenderAccountId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SenderDisplayName")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
 
                     b.Property<Guid>("SenderId")
                         .HasColumnType("TEXT");
@@ -99,14 +117,13 @@ namespace SolarWin.Data.Migrations
 
                     b.HasKey("RowId");
 
+                    b.HasIndex("EffectiveTimeUnixMs")
+                        .HasDatabaseName("IX_messages_effective_time");
+
                     b.HasIndex("RoomId", "ClientMessageId")
                         .IsUnique()
                         .HasDatabaseName("UQ_messages_room_client")
                         .HasFilter("ClientMessageId IS NOT NULL AND ClientMessageId != ''");
-
-                    b.HasIndex("RoomId", "CreatedAt")
-                        .IsDescending(false, true)
-                        .HasDatabaseName("IX_messages_room_created");
 
                     b.HasIndex("RoomId", "MessageId")
                         .IsUnique()
@@ -117,7 +134,40 @@ namespace SolarWin.Data.Migrations
                         .IsDescending(false, true, true)
                         .HasDatabaseName("IX_messages_room_seq_id");
 
+                    b.HasIndex("RoomId", "Type", "CreatedAtUnixMs")
+                        .HasDatabaseName("IX_messages_analytics_room_time");
+
+                    b.HasIndex("Type", "CreatedAtUnixMs")
+                        .HasDatabaseName("IX_messages_analytics_time");
+
                     b.ToTable("chat_messages", (string)null);
+                });
+
+            modelBuilder.Entity("SolarWin.Data.Entities.ChatMessagePayloadEntity", b =>
+                {
+                    b.Property<Guid>("RowId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadJson")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RowId");
+
+                    b.ToTable("chat_message_payloads", (string)null);
+                });
+
+            modelBuilder.Entity("SolarWin.Data.Entities.ChatMessagePayloadEntity", b =>
+                {
+                    b.HasOne("SolarWin.Data.Entities.ChatMessageEntity", null)
+                        .WithOne("ColdPayload")
+                        .HasForeignKey("SolarWin.Data.Entities.ChatMessagePayloadEntity", "RowId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SolarWin.Data.Entities.ChatMessageEntity", b =>
+                {
+                    b.Navigation("ColdPayload");
                 });
 
             modelBuilder.Entity("SolarWin.Data.Entities.ChatRoomEntity", b =>

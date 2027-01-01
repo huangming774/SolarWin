@@ -11,6 +11,8 @@ public partial class SecurityViewModel : ObservableObject
 {
     private readonly ISolarApiClient _api;
     private readonly IToastService _toast;
+    private long _loadGeneration;
+    private int _busyOperations;
 
     public SecurityViewModel(ISolarApiClient api, IToastService toast)
     {
@@ -57,174 +59,285 @@ public partial class SecurityViewModel : ObservableObject
     public ObservableCollection<ConnectionRowViewModel> Connections { get; } = [];
     public ObservableCollection<PendingChallengeRowViewModel> PendingChallenges { get; } = [];
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAsync()
     {
+        var gen = Interlocked.Increment(ref _loadGeneration);
         ErrorMessage = null;
         StatusMessage = null;
-        IsBusy = true;
+        BeginBusy();
         try
         {
             // Independent sections load concurrently, capped to avoid flooding the API.
             await AsyncConcurrencyHelper.RunAsync(
                 4,
-                LoadDevicesAsync,
-                LoadSessionsAsync,
-                LoadFactorsAsync,
-                LoadContactsAsync,
-                LoadAppsAsync,
-                LoadApiKeysAsync,
-                LoadConnectionsAsync,
-                LoadPendingAsync).ConfigureAwait(true);
-            StatusMessage = "安全信息已刷新";
+                () => LoadDevicesAsync(gen),
+                () => LoadSessionsAsync(gen),
+                () => LoadFactorsAsync(gen),
+                () => LoadContactsAsync(gen),
+                () => LoadAppsAsync(gen),
+                () => LoadApiKeysAsync(gen),
+                () => LoadConnectionsAsync(gen),
+                () => LoadPendingAsync(gen)).ConfigureAwait(true);
+
+            if (gen == Volatile.Read(ref _loadGeneration))
+            {
+                StatusMessage = "安全信息已刷新";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (gen == Volatile.Read(ref _loadGeneration))
+            {
+                ErrorMessage = null;
+            }
         }
         catch (Exception ex)
         {
-            ErrorMessage = string.IsNullOrWhiteSpace(ex.Message) ? "加载失败" : ex.Message;
+            if (gen == Volatile.Read(ref _loadGeneration))
+            {
+                ErrorMessage = string.IsNullOrWhiteSpace(ex.Message) ? "加载失败" : ex.Message;
+            }
         }
         finally
         {
-            IsBusy = false;
+            EndBusy();
         }
     }
 
-    private async Task LoadDevicesAsync()
+    private async Task LoadDevicesAsync(long? expectedGen = null)
     {
         try
         {
             var list = await _api.GetDevicesAsync().ConfigureAwait(true);
+            if (expectedGen is { } gen && gen != Volatile.Read(ref _loadGeneration))
+            {
+                return;
+            }
+
             Devices.Clear();
             foreach (var d in list)
             {
                 Devices.Add(new DeviceRowViewModel(d));
             }
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            ErrorMessage = AppendError(ErrorMessage, "设备", ex);
+            if (expectedGen is null || expectedGen.Value == Volatile.Read(ref _loadGeneration))
+            {
+                ErrorMessage = AppendError(ErrorMessage, "设备", ex);
+            }
         }
     }
 
-    private async Task LoadSessionsAsync()
+    private async Task LoadSessionsAsync(long? expectedGen = null)
     {
         try
         {
             var list = await _api.GetSessionsAsync().ConfigureAwait(true);
+            if (expectedGen is { } gen && gen != Volatile.Read(ref _loadGeneration))
+            {
+                return;
+            }
+
             Sessions.Clear();
             foreach (var s in list)
             {
                 Sessions.Add(new SessionRowViewModel(s));
             }
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            ErrorMessage = AppendError(ErrorMessage, "会话", ex);
+            if (expectedGen is null || expectedGen.Value == Volatile.Read(ref _loadGeneration))
+            {
+                ErrorMessage = AppendError(ErrorMessage, "会话", ex);
+            }
         }
     }
 
-    private async Task LoadFactorsAsync()
+    private async Task LoadFactorsAsync(long? expectedGen = null)
     {
         try
         {
             var list = await _api.GetAccountFactorsAsync().ConfigureAwait(true);
+            if (expectedGen is { } gen && gen != Volatile.Read(ref _loadGeneration))
+            {
+                return;
+            }
+
             Factors.Clear();
             foreach (var f in list)
             {
                 Factors.Add(new FactorRowViewModel(f));
             }
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            ErrorMessage = AppendError(ErrorMessage, "认证因素", ex);
+            if (expectedGen is null || expectedGen.Value == Volatile.Read(ref _loadGeneration))
+            {
+                ErrorMessage = AppendError(ErrorMessage, "认证因素", ex);
+            }
         }
     }
 
-    private async Task LoadContactsAsync()
+    private async Task LoadContactsAsync(long? expectedGen = null)
     {
         try
         {
             var list = await _api.GetContactsAsync().ConfigureAwait(true);
+            if (expectedGen is { } gen && gen != Volatile.Read(ref _loadGeneration))
+            {
+                return;
+            }
+
             Contacts.Clear();
             foreach (var c in list)
             {
                 Contacts.Add(new ContactRowViewModel(c));
             }
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            ErrorMessage = AppendError(ErrorMessage, "联系方式", ex);
+            if (expectedGen is null || expectedGen.Value == Volatile.Read(ref _loadGeneration))
+            {
+                ErrorMessage = AppendError(ErrorMessage, "联系方式", ex);
+            }
         }
     }
 
-    private async Task LoadAppsAsync()
+    private async Task LoadAppsAsync(long? expectedGen = null)
     {
         try
         {
             var list = await _api.GetAuthorizedAppsAsync().ConfigureAwait(true);
+            if (expectedGen is { } gen && gen != Volatile.Read(ref _loadGeneration))
+            {
+                return;
+            }
+
             AuthorizedApps.Clear();
             foreach (var a in list)
             {
                 AuthorizedApps.Add(new AppRowViewModel(a));
             }
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            ErrorMessage = AppendError(ErrorMessage, "授权应用", ex);
+            if (expectedGen is null || expectedGen.Value == Volatile.Read(ref _loadGeneration))
+            {
+                ErrorMessage = AppendError(ErrorMessage, "授权应用", ex);
+            }
         }
     }
 
-    private async Task LoadApiKeysAsync()
+    private async Task LoadApiKeysAsync(long? expectedGen = null)
     {
         try
         {
             var list = await _api.GetApiKeysAsync().ConfigureAwait(true);
+            if (expectedGen is { } gen && gen != Volatile.Read(ref _loadGeneration))
+            {
+                return;
+            }
+
             ApiKeys.Clear();
             foreach (var k in list)
             {
                 ApiKeys.Add(new ApiKeyRowViewModel(k));
             }
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            ErrorMessage = AppendError(ErrorMessage, "API 密钥", ex);
+            if (expectedGen is null || expectedGen.Value == Volatile.Read(ref _loadGeneration))
+            {
+                ErrorMessage = AppendError(ErrorMessage, "API 密钥", ex);
+            }
         }
     }
 
-    private async Task LoadConnectionsAsync()
+    private async Task LoadConnectionsAsync(long? expectedGen = null)
     {
         try
         {
             var list = await _api.GetConnectionsAsync().ConfigureAwait(true);
+            if (expectedGen is { } gen && gen != Volatile.Read(ref _loadGeneration))
+            {
+                return;
+            }
+
             Connections.Clear();
             foreach (var c in list)
             {
                 Connections.Add(new ConnectionRowViewModel(c));
             }
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            ErrorMessage = AppendError(ErrorMessage, "第三方连接", ex);
+            if (expectedGen is null || expectedGen.Value == Volatile.Read(ref _loadGeneration))
+            {
+                ErrorMessage = AppendError(ErrorMessage, "第三方连接", ex);
+            }
         }
     }
 
-    private async Task LoadPendingAsync()
+    private async Task LoadPendingAsync(long? expectedGen = null)
     {
         try
         {
             var list = await _api.GetPendingChallengesAsync().ConfigureAwait(true);
+            if (expectedGen is { } gen && gen != Volatile.Read(ref _loadGeneration))
+            {
+                return;
+            }
+
             PendingChallenges.Clear();
             foreach (var c in list)
             {
                 PendingChallenges.Add(new PendingChallengeRowViewModel(c));
             }
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            ErrorMessage = AppendError(ErrorMessage, "待批准登录", ex);
+            if (expectedGen is null || expectedGen.Value == Volatile.Read(ref _loadGeneration))
+            {
+                ErrorMessage = AppendError(ErrorMessage, "待批准登录", ex);
+            }
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeleteDeviceAsync(DeviceRowViewModel? row)
     {
         if (row is null)
@@ -240,7 +353,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "移除设备失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SaveDeviceLabelAsync(DeviceRowViewModel? row)
     {
         if (row is null || string.IsNullOrWhiteSpace(row.LabelDraft))
@@ -256,7 +369,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "更新设备标签失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SaveCurrentDeviceLabelAsync()
     {
         if (string.IsNullOrWhiteSpace(DeviceLabelDraft))
@@ -273,7 +386,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "更新当前设备标签失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RevokeSessionAsync(SessionRowViewModel? row)
     {
         if (row is null)
@@ -289,7 +402,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "撤销会话失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task EnableFactorAsync(FactorRowViewModel? row)
     {
         if (row is null)
@@ -305,7 +418,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "启用失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DisableFactorAsync(FactorRowViewModel? row)
     {
         if (row is null)
@@ -321,7 +434,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "禁用失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeleteFactorAsync(FactorRowViewModel? row)
     {
         if (row is null)
@@ -337,7 +450,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "删除失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CreateContactAsync()
     {
         if (string.IsNullOrWhiteSpace(NewContactContent))
@@ -367,7 +480,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "添加联系方式失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeleteContactAsync(ContactRowViewModel? row)
     {
         if (row is null)
@@ -383,7 +496,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "删除联系方式失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SetPrimaryContactAsync(ContactRowViewModel? row)
     {
         if (row is null)
@@ -399,7 +512,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "设置失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RequestContactVerifyAsync(ContactRowViewModel? row)
     {
         if (row is null)
@@ -423,7 +536,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "请求验证码失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task VerifyContactCodeAsync(ContactRowViewModel? row)
     {
         if (row is null)
@@ -450,7 +563,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "验证失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RevokeAppAsync(AppRowViewModel? row)
     {
         if (row is null)
@@ -466,7 +579,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "撤销失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CreateApiKeyAsync()
     {
         var label = string.IsNullOrWhiteSpace(NewApiKeyLabel) ? "SolarWin" : NewApiKeyLabel.Trim();
@@ -482,7 +595,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "创建 API 密钥失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RotateApiKeyAsync(ApiKeyRowViewModel? row)
     {
         if (row is null)
@@ -501,7 +614,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "轮换失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeleteApiKeyAsync(ApiKeyRowViewModel? row)
     {
         if (row is null)
@@ -517,7 +630,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "删除失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeleteConnectionAsync(ConnectionRowViewModel? row)
     {
         if (row is null)
@@ -533,7 +646,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "断开失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ToggleConnectionVisibilityAsync(ConnectionRowViewModel? row)
     {
         if (row is null)
@@ -549,7 +662,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "更新可见性失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ApproveChallengeAsync(PendingChallengeRowViewModel? row)
     {
         if (row is null)
@@ -565,7 +678,7 @@ public partial class SecurityViewModel : ObservableObject
         }, "批准失败");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeclineChallengeAsync(PendingChallengeRowViewModel? row)
     {
         if (row is null)
@@ -584,10 +697,14 @@ public partial class SecurityViewModel : ObservableObject
     private async Task RunActionAsync(Func<Task> action, string failTitle)
     {
         ErrorMessage = null;
-        IsBusy = true;
+        BeginBusy();
         try
         {
             await action().ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            // Session changed while executing action.
         }
         catch (SolarApiException ex)
         {
@@ -603,8 +720,27 @@ public partial class SecurityViewModel : ObservableObject
         }
         finally
         {
-            IsBusy = false;
+            EndBusy();
         }
+    }
+
+    private void BeginBusy()
+        => IsBusy = Interlocked.Increment(ref _busyOperations) > 0;
+
+    private void EndBusy()
+        => IsBusy = Math.Max(0, Interlocked.Decrement(ref _busyOperations)) > 0;
+
+    internal static string? FirstNonEmpty(params ReadOnlySpan<string?> values)
+    {
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+
+        return null;
     }
 
     private static string AppendError(string? existing, string section, Exception ex)
@@ -622,11 +758,11 @@ public sealed partial class DeviceRowViewModel : ObservableObject
     public DeviceRowViewModel(SnAuthClientWithSessions device)
     {
         Id = device.Id;
-        Title = device.DeviceLabel ?? device.DeviceName ?? device.DeviceId ?? Id.ToString("D")[..8];
+        Title = SecurityViewModel.FirstNonEmpty(device.DeviceLabel, device.DeviceName, device.DeviceId) ?? Id.ToString("D")[..8];
         Subtitle =
             $"{device.Platform} · 会话 {device.Sessions?.Count ?? 0}"
             + (device.CreatedAt is { } c ? $" · {c.ToLocalTime():g}" : string.Empty);
-        LabelDraft = device.DeviceLabel ?? device.DeviceName ?? string.Empty;
+        LabelDraft = SecurityViewModel.FirstNonEmpty(device.DeviceLabel, device.DeviceName) ?? string.Empty;
     }
 
     public Guid Id { get; }
@@ -652,7 +788,7 @@ public sealed class SessionRowViewModel
     public SessionRowViewModel(SnAuthSession session)
     {
         Id = session.Id;
-        Title = session.Type ?? "会话";
+        Title = SecurityViewModel.FirstNonEmpty(session.Type) ?? "会话";
         Subtitle = string.Join(" · ", new[]
         {
             session.IpAddress,
@@ -690,7 +826,7 @@ public sealed partial class ContactRowViewModel : ObservableObject
     public ContactRowViewModel(SnAccountContact contact)
     {
         Id = contact.Id;
-        Title = contact.Content ?? "(空)";
+        Title = SecurityViewModel.FirstNonEmpty(contact.Content) ?? "(空)";
         IsVerified = contact.VerifiedAt is not null;
         var flags = new List<string> { contact.Type.ToString() };
         if (contact.IsPrimary)
@@ -725,7 +861,7 @@ public sealed class AppRowViewModel
     public AppRowViewModel(AuthorizedAppResponse app)
     {
         Id = app.Id;
-        Title = app.AppName ?? app.AppSlug ?? app.Id.ToString("D")[..8];
+        Title = SecurityViewModel.FirstNonEmpty(app.AppName, app.AppSlug) ?? app.Id.ToString("D")[..8];
         Subtitle = string.Join(" · ", new[]
         {
             app.Type,
@@ -747,7 +883,7 @@ public sealed class ApiKeyRowViewModel
         Title = key.DisplayLabel;
         Subtitle = string.Join(" · ", new[]
         {
-            key.Prefix ?? key.KeyPrefix,
+            SecurityViewModel.FirstNonEmpty(key.Prefix, key.KeyPrefix),
             key.CreatedAt?.ToLocalTime().ToString("g"),
             key.LastUsedAt is { } u ? $"上次 {u.ToLocalTime():g}" : null,
         }.Where(x => !string.IsNullOrWhiteSpace(x)));
@@ -779,7 +915,7 @@ public sealed class PendingChallengeRowViewModel
     public PendingChallengeRowViewModel(SnAuthChallenge challenge)
     {
         Id = challenge.Id;
-        Title = challenge.DeviceName ?? challenge.DeviceId ?? "未知设备";
+        Title = SecurityViewModel.FirstNonEmpty(challenge.DeviceName, challenge.DeviceId) ?? "未知设备";
         Subtitle = string.Join(" · ", new[]
         {
             challenge.Platform.ToString(),

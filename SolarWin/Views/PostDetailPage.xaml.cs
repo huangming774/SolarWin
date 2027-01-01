@@ -19,6 +19,8 @@ public sealed partial class PostDetailPage : Page
     private readonly IToastService _toast;
     private readonly DysonFileImageLoader _imageLoader;
     private CancellationTokenSource? _thumbnailLoadCts;
+    private int _navigationVersion;
+    private int _layoutBucket = -1;
 
     public PostDetailViewModel ViewModel { get; }
 
@@ -36,6 +38,7 @@ public sealed partial class PostDetailPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        Interlocked.Increment(ref _navigationVersion);
         ResetThumbnailLoads();
         UpdateResponsiveLayout(ActualWidth);
 
@@ -60,6 +63,7 @@ public sealed partial class PostDetailPage : Page
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        Interlocked.Increment(ref _navigationVersion);
         CancelThumbnailLoads();
         // Cancel in-flight API/image work and clear media bindings before the visual tree tears down.
         ViewModel.Cleanup();
@@ -80,6 +84,13 @@ public sealed partial class PostDetailPage : Page
         }
 
         var compact = width < 640;
+        var bucket = compact ? 0 : 1;
+        if (_layoutBucket == bucket)
+        {
+            return;
+        }
+
+        _layoutBucket = bucket;
         HeaderContainer.Padding = compact ? new Thickness(12, 10, 12, 6) : new Thickness(20, 12, 20, 8);
         DetailHeaderStack.Padding = compact ? new Thickness(12, 2, 12, 8) : new Thickness(20, 2, 20, 8);
     }
@@ -203,10 +214,15 @@ public sealed partial class PostDetailPage : Page
 
     private async void PostVideo_OnLoaded(object sender, RoutedEventArgs e)
     {
+        var sourceKey = ViewModel.VideoSourceKey;
+        var postIdText = ViewModel.PostIdText;
         if (sender is not FrameworkElement element
-            || string.IsNullOrWhiteSpace(ViewModel.VideoSourceKey)
+            || string.IsNullOrWhiteSpace(sourceKey)
             || !string.IsNullOrWhiteSpace(ViewModel.VideoThumbnailPath)) return;
 
+        var videoName = ViewModel.VideoName;
+        var videoMimeType = ViewModel.VideoMimeType;
+        var expectedNavVersion = Volatile.Read(ref _navigationVersion);
         var pageToken = _thumbnailLoadCts?.Token ?? new CancellationToken(canceled: true);
         using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(pageToken);
         void CancelRequest(object sender, RoutedEventArgs args) => requestCancellation.Cancel();
@@ -215,14 +231,17 @@ public sealed partial class PostDetailPage : Page
         {
             var cache = App.Services.GetRequiredService<VideoMediaCache>();
             var thumbnailPath = await cache.GetThumbnailAsync(
-                ViewModel.VideoSourceKey,
-                ViewModel.VideoName,
-                ViewModel.VideoMimeType,
+                sourceKey,
+                videoName,
+                videoMimeType,
                 960,
                 540,
                 requestCancellation.Token).ConfigureAwait(true);
             if (!requestCancellation.IsCancellationRequested
+                && expectedNavVersion == Volatile.Read(ref _navigationVersion)
                 && XamlRoot is not null
+                && string.Equals(ViewModel.PostIdText, postIdText, StringComparison.Ordinal)
+                && string.Equals(ViewModel.VideoSourceKey, sourceKey, StringComparison.Ordinal)
                 && !string.IsNullOrWhiteSpace(thumbnailPath))
             {
                 ViewModel.VideoThumbnailPath = thumbnailPath;

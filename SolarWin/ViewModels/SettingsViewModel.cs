@@ -54,6 +54,9 @@ public partial class SettingsViewModel : ObservableObject
     private bool _wallpaperReady;
     private bool _mcpReady;
     private int _cacheStatsVersion;
+    private long _notificationGeneration;
+    private long? _loadingNotificationSessionVersion;
+    private Guid? _loadingNotificationAccountId;
     private Guid? _lastLoadedAccountId;
     private bool _notificationsLoaded;
     private bool _cacheStatsLoaded;
@@ -134,11 +137,10 @@ public partial class SettingsViewModel : ObservableObject
 
         RefreshMcpStatus();
         RefreshAccounts();
-        var accountId = _authService.CurrentAccount?.Id;
+        var accountId = _authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId;
         if (_lastLoadedAccountId != accountId)
         {
-            _lastLoadedAccountId = accountId;
-            _notificationsLoaded = false;
+            ResetNotificationSettingsState(accountId);
             _cacheStatsLoaded = false;
         }
     }
@@ -152,7 +154,16 @@ public partial class SettingsViewModel : ObservableObject
 
     public void EnsureNotificationsLoaded()
     {
-        if (_notificationsLoaded || IsLoadingNotificationSettings)
+        var accountId = _authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId;
+        if (_lastLoadedAccountId != accountId)
+        {
+            ResetNotificationSettingsState(accountId);
+        }
+
+        if (_notificationsLoaded
+            || (IsLoadingNotificationSettings
+                && _loadingNotificationSessionVersion == _authSession.Version
+                && _loadingNotificationAccountId == accountId))
         {
             return;
         }
@@ -593,7 +604,7 @@ public partial class SettingsViewModel : ObservableObject
         finally { if (ReferenceEquals(_wallpaperSliderCts, cts)) _wallpaperSliderCts = null; }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task PickWallpaperAsync()
     {
         try
@@ -627,6 +638,10 @@ public partial class SettingsViewModel : ObservableObject
             PersistWallpaperAndApply();
             _toast.Success("背景壁纸已更新");
         }
+        catch (OperationCanceledException)
+        {
+            // Picker or operation cancelled.
+        }
         catch (Exception ex)
         {
             _toast.Error("选择壁纸失败：" + ex.Message);
@@ -658,23 +673,72 @@ public partial class SettingsViewModel : ObservableObject
         _toast.Success($"主题已切换为{ThemeLabel}");
     }
 
-    [RelayCommand]
+    private void ResetNotificationSettingsState(Guid? currentAccountId)
+    {
+        Interlocked.Increment(ref _notificationGeneration);
+        _lastLoadedAccountId = currentAccountId;
+        _loadingNotificationSessionVersion = null;
+        _loadingNotificationAccountId = null;
+        _notificationsLoaded = false;
+        IsLoadingNotificationSettings = false;
+        NotificationPreferences.ReplaceAll([]);
+        PostWatchPreferences.ReplaceAll([]);
+        PushSubscriptions.ReplaceAll([]);
+        NotificationSettingsStatus = string.Empty;
+        NotifyNotificationCollectionVisibility();
+    }
+
+    private bool IsStaleNotificationContext(long sessionVersion, Guid accountId)
+    {
+        var currentAccountId = _authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId;
+        return _authSession.Version != sessionVersion
+               || _authSession.IsTransitioning
+               || !_authService.IsAuthenticated
+               || currentAccountId != accountId;
+    }
+
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadNotificationSettingsAsync()
     {
-        if (IsLoadingNotificationSettings)
+        var sessionVersion = _authSession.Version;
+        var accountId = _authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId;
+        if (!_authService.IsAuthenticated || accountId is not { } activeAccountId || activeAccountId == Guid.Empty)
+        {
+            ResetNotificationSettingsState(null);
+            return;
+        }
+
+        if (_lastLoadedAccountId != activeAccountId)
+        {
+            ResetNotificationSettingsState(activeAccountId);
+        }
+
+        if (IsLoadingNotificationSettings
+            && _loadingNotificationSessionVersion == sessionVersion
+            && _loadingNotificationAccountId == activeAccountId)
         {
             return;
         }
 
-        var ct = _pageCts?.Token ?? CancellationToken.None;
+        var gen = Interlocked.Increment(ref _notificationGeneration);
+        _loadingNotificationSessionVersion = sessionVersion;
+        _loadingNotificationAccountId = activeAccountId;
         IsLoadingNotificationSettings = true;
+
+        using var linkedCts = _authSession.LinkCancellation(sessionVersion, _pageCts?.Token ?? CancellationToken.None);
+        var ct = linkedCts.Token;
         try
         {
             var preferenceTask = _api.GetNotificationPreferencesAsync(ct);
             var watchTask = _api.GetPostWatchPreferencesAsync(ct);
             var pushTask = _api.GetNotificationPushSubscriptionsAsync(ct);
             await Task.WhenAll(preferenceTask, watchTask, pushTask).ConfigureAwait(true);
-            ct.ThrowIfCancellationRequested();
+
+            if (gen != Interlocked.Read(ref _notificationGeneration)
+                || IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                return;
+            }
 
             var custom = (await preferenceTask.ConfigureAwait(true))
                 .ToDictionary(x => x.Topic, StringComparer.OrdinalIgnoreCase);
@@ -709,28 +773,48 @@ public partial class SettingsViewModel : ObservableObject
 
             PushSubscriptions.ReplaceAll(pushRows);
 
+            _lastLoadedAccountId = activeAccountId;
             _notificationsLoaded = true;
             NotificationSettingsStatus = string.Empty;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-            // Left settings page before cloud settings returned.
+            // Left settings page or switched account before cloud settings returned.
         }
         catch (Exception ex)
         {
-            NotificationSettingsStatus = "无法同步云端通知设置：" + ex.Message;
+            if (gen == Interlocked.Read(ref _notificationGeneration)
+                && !IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                NotificationSettingsStatus = "无法同步云端通知设置：" + ex.Message;
+            }
         }
         finally
         {
-            IsLoadingNotificationSettings = false;
-            NotifyNotificationCollectionVisibility();
+            if (gen == Interlocked.Read(ref _notificationGeneration))
+            {
+                _loadingNotificationSessionVersion = null;
+                _loadingNotificationAccountId = null;
+                IsLoadingNotificationSettings = false;
+                NotifyNotificationCollectionVisibility();
+            }
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SaveNotificationPreferenceAsync(NotificationPreferenceRowViewModel? row)
     {
         if (row is null || IsLoadingNotificationSettings)
+        {
+            return;
+        }
+
+        var sessionVersion = _authSession.Version;
+        var accountId = _authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId;
+        if (!_authService.IsAuthenticated
+            || accountId is not { } activeAccountId
+            || activeAccountId == Guid.Empty
+            || _lastLoadedAccountId != activeAccountId)
         {
             return;
         }
@@ -741,24 +825,61 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
 
+        using var linkedCts = _authSession.LinkCancellation(sessionVersion, _pageCts?.Token ?? CancellationToken.None);
         try
         {
             await _api.SetNotificationPreferenceAsync(
                 row.Topic,
-                (NotificationPreferenceLevel)nextLevel).ConfigureAwait(true);
+                (NotificationPreferenceLevel)nextLevel,
+                linkedCts.Token).ConfigureAwait(true);
+
+            if (IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                return;
+            }
+
             row.LastSavedLevelIndex = nextLevel;
             NotificationSettingsStatus = $"已保存“{row.Description}”提醒方式";
         }
+        catch (OperationCanceledException)
+        {
+            if (!IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                row.LevelIndex = row.LastSavedLevelIndex;
+            }
+        }
         catch (SolarApiException ex)
         {
-            row.LevelIndex = row.LastSavedLevelIndex;
-            _toast.Error($"保存失败：{ex.ApiMessage ?? ex.Message}");
+            if (!IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                row.LevelIndex = row.LastSavedLevelIndex;
+                _toast.Error($"保存失败：{ex.ApiMessage ?? ex.Message}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                row.LevelIndex = row.LastSavedLevelIndex;
+                _toast.Error($"保存失败：{ex.Message}");
+            }
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SavePostWatchPreferencesAsync()
     {
+        var sessionVersion = _authSession.Version;
+        var accountId = _authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId;
+        if (!_authService.IsAuthenticated
+            || accountId is not { } activeAccountId
+            || activeAccountId == Guid.Empty
+            || _lastLoadedAccountId != activeAccountId)
+        {
+            return;
+        }
+
+        using var linkedCts = _authSession.LinkCancellation(sessionVersion, _pageCts?.Token ?? CancellationToken.None);
         try
         {
             var request = new PostWatchPreferencesRequest();
@@ -780,32 +901,83 @@ public partial class SettingsViewModel : ObservableObject
                 }
             }
 
-            await _api.UpdatePostWatchPreferencesAsync(request).ConfigureAwait(true);
+            await _api.UpdatePostWatchPreferencesAsync(request, linkedCts.Token).ConfigureAwait(true);
+            if (IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                return;
+            }
+
             _toast.Success("帖子互动提醒设置已保存");
             NotificationSettingsStatus = string.Empty;
         }
+        catch (OperationCanceledException)
+        {
+            // Account switched or page left.
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error($"保存失败：{ex.ApiMessage ?? ex.Message}");
+            if (!IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                _toast.Error($"保存失败：{ex.ApiMessage ?? ex.Message}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                _toast.Error($"保存失败：{ex.Message}");
+            }
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RegisterSopPushAsync()
     {
+        var sessionVersion = _authSession.Version;
+        var accountId = _authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId;
+        if (!_authService.IsAuthenticated || accountId is not { } activeAccountId || activeAccountId == Guid.Empty)
+        {
+            return;
+        }
+
+        using var linkedCts = _authSession.LinkCancellation(sessionVersion, _pageCts?.Token ?? CancellationToken.None);
         try
         {
-            await _api.RegisterSopNotificationSubscriptionAsync().ConfigureAwait(true);
+            await _api.RegisterSopNotificationSubscriptionAsync(linkedCts.Token).ConfigureAwait(true);
+            if (IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                return;
+            }
+
             await LoadNotificationSettingsAsync().ConfigureAwait(true);
+            if (IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                return;
+            }
+
             _toast.Success("桌面实时推送已启用");
+        }
+        catch (OperationCanceledException)
+        {
+            // Account switched or page left.
         }
         catch (SolarApiException ex)
         {
-            _toast.Error($"启用推送失败：{ex.ApiMessage ?? ex.Message}");
+            if (!IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                _toast.Error($"启用推送失败：{ex.ApiMessage ?? ex.Message}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                _toast.Error($"启用推送失败：{ex.Message}");
+            }
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeletePushSubscriptionAsync(NotificationPushSubscriptionRowViewModel? row)
     {
         if (row is null)
@@ -813,16 +985,46 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
 
+        var sessionVersion = _authSession.Version;
+        var accountId = _authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId;
+        if (!_authService.IsAuthenticated
+            || accountId is not { } activeAccountId
+            || activeAccountId == Guid.Empty
+            || _lastLoadedAccountId != activeAccountId)
+        {
+            return;
+        }
+
+        using var linkedCts = _authSession.LinkCancellation(sessionVersion, _pageCts?.Token ?? CancellationToken.None);
         try
         {
-            await _api.DeleteNotificationPushSubscriptionAsync(row.Id).ConfigureAwait(true);
+            await _api.DeleteNotificationPushSubscriptionAsync(row.Id, linkedCts.Token).ConfigureAwait(true);
+            if (IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                return;
+            }
+
             PushSubscriptions.Remove(row);
             NotifyNotificationCollectionVisibility();
             _toast.Success("已移除推送设备");
         }
+        catch (OperationCanceledException)
+        {
+            // Account switched or page left.
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error($"移除失败：{ex.ApiMessage ?? ex.Message}");
+            if (!IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                _toast.Error($"移除失败：{ex.ApiMessage ?? ex.Message}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!IsStaleNotificationContext(sessionVersion, activeAccountId))
+            {
+                _toast.Error($"移除失败：{ex.Message}");
+            }
         }
     }
 
@@ -831,10 +1033,10 @@ public partial class SettingsViewModel : ObservableObject
     {
         var activeId = _authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId;
         var current = _authService.CurrentAccount;
-        CurrentAccountSummary = current is not null
+        CurrentAccountSummary = current is not null && _authService.IsAuthenticated
             ? (!string.IsNullOrWhiteSpace(current.Nick) && !string.IsNullOrWhiteSpace(current.Name)
                 ? $"{current.Nick} (@{current.Name})"
-                : current.Nick ?? current.Name ?? "已登录")
+                : FirstNonEmpty(current.Nick, current.Name) ?? "已登录")
             : "当前未登录";
 
         var profiles = _sessions.GetProfiles();
@@ -850,7 +1052,7 @@ public partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(SavedAccountsEmptyVisibility));
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SwitchAccountAsync(SavedAccountProfile? profile)
     {
         if (profile is null)
@@ -860,9 +1062,13 @@ public partial class SettingsViewModel : ObservableObject
 
         try
         {
+            ResetNotificationSettingsState(null);
+            _cacheStatsLoaded = false;
+
             await _authService.SwitchAccountAsync(profile.AccountId).ConfigureAwait(true);
             if (_authService.IsAuthenticated)
             {
+                ResetNotificationSettingsState(_authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId);
                 _toast.Success($"已切换到 {profile.DisplayLabel}");
                 _systemNotifications.Show("账号已切换", profile.DisplayLabel);
                 RefreshAccounts();
@@ -875,13 +1081,17 @@ public partial class SettingsViewModel : ObservableObject
                 LoggedOut?.Invoke(this, EventArgs.Empty);
             }
         }
+        catch (OperationCanceledException)
+        {
+            // Superseded by another session transition.
+        }
         catch (Exception ex)
         {
             _toast.Error("切换账户失败：" + ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RemoveAccountAsync(SavedAccountProfile? profile)
     {
         if (profile is null)
@@ -892,12 +1102,28 @@ public partial class SettingsViewModel : ObservableObject
         try
         {
             await _sessions.RemoveAsync(profile.AccountId).ConfigureAwait(true);
+            var currentId = _authService.CurrentAccount?.Id ?? _sessions.ActiveAccountId;
+            if (_lastLoadedAccountId != currentId)
+            {
+                ResetNotificationSettingsState(currentId);
+            }
+
             RefreshAccounts();
             _toast.Show($"已移除本地账户 {profile.DisplayLabel}");
             if (_sessions.ActiveAccountId is null && !_authService.IsAuthenticated)
             {
+                try { App.Services.GetService<IChatMessageNotifier>()?.Stop(); } catch { }
+                if (App.Window is MainWindow mainWindow)
+                {
+                    mainWindow.NavigateToLogin();
+                }
+
                 LoggedOut?.Invoke(this, EventArgs.Empty);
             }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled during session transition.
         }
         catch (Exception ex)
         {
@@ -914,7 +1140,7 @@ public partial class SettingsViewModel : ObservableObject
         _toast.Success("已注册 solian:// 链接协议");
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ClearOfflineCacheAsync()
     {
         if (IsBusyCache)
@@ -935,6 +1161,10 @@ public partial class SettingsViewModel : ObservableObject
                 _toast.Warning($"已清理大部分缓存，有 {failed} 个文件正被占用");
             }
         }
+        catch (OperationCanceledException)
+        {
+            // Cancelled.
+        }
         catch (Exception ex)
         {
             _toast.Error($"清理缓存失败：{ex.Message}");
@@ -946,7 +1176,7 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ClearMediaCacheAsync()
     {
         if (IsBusyCache)
@@ -990,6 +1220,10 @@ public partial class SettingsViewModel : ObservableObject
                 _toast.Warning($"已清理大部分媒体缓存，有 {failed} 个文件正被占用");
             }
         }
+        catch (OperationCanceledException)
+        {
+            // Cancelled.
+        }
         catch (Exception ex)
         {
             _toast.Error($"清理媒体缓存失败：{ex.Message}");
@@ -1001,7 +1235,7 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanClearLocalChatData))]
+    [RelayCommand(CanExecute = nameof(CanClearLocalChatData), FlowExceptionsToTaskScheduler = true)]
     private async Task ClearLocalChatDataAsync()
     {
         var accountId = _authService.CurrentAccount?.Id
@@ -1050,6 +1284,10 @@ public partial class SettingsViewModel : ObservableObject
             await RefreshCacheStatsAsync();
             _toast.Success("已清除本地聊天记录缓存");
         }
+        catch (OperationCanceledException)
+        {
+            // Cancelled during session transition.
+        }
         catch (Exception ex)
         {
             _toast.Error("清除本地聊天记录失败：" + ex.Message);
@@ -1061,7 +1299,7 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RefreshCacheStatsAsync()
     {
         var version = ++_cacheStatsVersion;
@@ -1085,7 +1323,12 @@ public partial class SettingsViewModel : ObservableObject
                 return (json, media, dbSize);
             }, ct);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException)
+        {
+            _cacheStatsLoaded = false;
+            return;
+        }
+        catch (Exception)
         {
             _cacheStatsLoaded = false;
             return;
@@ -1132,7 +1375,7 @@ public partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(PushSubscriptionsEmptyVisibility));
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LogoutAsync()
     {
         try
@@ -1183,7 +1426,7 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CheckForUpdatesAsync()
     {
         if (IsCheckingUpdates)
@@ -1216,6 +1459,10 @@ public partial class SettingsViewModel : ObservableObject
                 _toast.Success(UpdateStatusText);
             }
         }
+        catch (OperationCanceledException)
+        {
+            // Cancelled.
+        }
         catch (Exception ex)
         {
             UpdateStatusText = "检查更新失败：" + ex.Message;
@@ -1225,6 +1472,19 @@ public partial class SettingsViewModel : ObservableObject
         {
             IsCheckingUpdates = false;
         }
+    }
+
+    private static string? FirstNonEmpty(params ReadOnlySpan<string?> values)
+    {
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+
+        return null;
     }
 
     private static string FormatInitialUpdateStatus(GitHubUpdateCheckResult? last, string currentVersion)

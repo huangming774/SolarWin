@@ -15,13 +15,26 @@ public sealed partial class RegisterPage : Page
         ViewModel = App.Services.GetRequiredService<RegisterViewModel>();
         InitializeComponent();
         ViewModel.Registered += OnRegistered;
-        Unloaded += (_, _) => ViewModel.Registered -= OnRegistered;
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        ViewModel.XamlRoot = XamlRoot;
+        ViewModel.Registered -= OnRegistered;
+        ViewModel.Registered += OnRegistered;
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        ViewModel.Registered -= OnRegistered;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        ViewModel.XamlRoot = XamlRoot;
+        ViewModel.XamlRoot = XamlRoot ?? (App.Window?.Content as FrameworkElement)?.XamlRoot;
     }
 
     private void Back_OnClick(object sender, RoutedEventArgs e)

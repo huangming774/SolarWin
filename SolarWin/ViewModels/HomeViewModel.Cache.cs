@@ -9,21 +9,81 @@ namespace SolarWin.ViewModels;
 /// </summary>
 public partial class HomeViewModel
 {
+    private readonly int[] _sectionLiveEpoch = new int[7];
+    private readonly bool[] _sectionHasLiveData = new bool[7];
+    private long _cacheSessionVersion = -1;
+
+    private void EnsureCacheSession(long session)
+    {
+        if (_cacheSessionVersion == session)
+        {
+            return;
+        }
+
+        _cacheSessionVersion = session;
+        Array.Clear(_sectionHasLiveData);
+        for (var i = 0; i < _sectionLiveEpoch.Length; i++)
+        {
+            Interlocked.Increment(ref _sectionLiveEpoch[i]);
+        }
+    }
+
+    private void MarkSectionLiveStarted(int sectionIndex)
+    {
+        if ((uint)sectionIndex < (uint)_sectionLiveEpoch.Length)
+        {
+            Interlocked.Increment(ref _sectionLiveEpoch[sectionIndex]);
+        }
+    }
+
+    private void MarkSectionLiveArrived(int sectionIndex)
+    {
+        if ((uint)sectionIndex < (uint)_sectionLiveEpoch.Length)
+        {
+            _sectionHasLiveData[sectionIndex] = true;
+            Interlocked.Increment(ref _sectionLiveEpoch[sectionIndex]);
+        }
+    }
+
+    private bool HasLiveSectionData(int sectionIndex)
+        => (uint)sectionIndex < (uint)_sectionHasLiveData.Length && _sectionHasLiveData[sectionIndex];
+
     private string? HomeCacheKey(string name)
         => _authService.CurrentAccount?.Id is { } accountId ? HomeCacheKeys.For(accountId, name) : null;
 
     /// <summary>
     /// Reads a snapshot off the UI thread and applies it only while the network request has not
-    /// succeeded yet and the auth session is unchanged.
+    /// succeeded yet, no fresh live data has arrived for the section, and the auth session is unchanged.
     /// </summary>
-    private async Task TryApplyCachedAsync<T>(string? key, long session, Task pending, Action<T> apply)
+    private async Task TryApplyCachedAsync<T>(
+        string? key,
+        long session,
+        Task pending,
+        Action<T> apply,
+        int? sectionIndex = null)
     {
         if (key is null) return;
+        EnsureCacheSession(session);
+        if (sectionIndex is { } idx && HasLiveSectionData(idx))
+        {
+            return;
+        }
+
+        var expectedEpoch = sectionIndex is { } s && (uint)s < (uint)_sectionLiveEpoch.Length
+            ? Volatile.Read(ref _sectionLiveEpoch[s])
+            : 0;
+
         try
         {
             var (found, cached) = await OfflineCache.TryGetJsonAsync<T>(key).ConfigureAwait(true);
             if (!found || cached is null || pending.IsCompletedSuccessfully
                 || session != _authSession.Version || _authSession.IsTransitioning)
+            {
+                return;
+            }
+
+            if (sectionIndex is { } sec && (uint)sec < (uint)_sectionLiveEpoch.Length
+                && (_sectionHasLiveData[sec] || Volatile.Read(ref _sectionLiveEpoch[sec]) != expectedEpoch))
             {
                 return;
             }
@@ -56,48 +116,55 @@ public partial class HomeViewModel
 
     /// <summary>
     /// Fills a not-yet-loaded section from disk before the (gated) network load runs.
-    /// Each list is only written while still empty and the section has not loaded fresh data.
+    /// Each list is only written while still empty and the section has not started or completed a live load.
     /// </summary>
     private async Task PrimeSectionFromCacheAsync(int sectionIndex, long session)
     {
         if (_authService.CurrentAccount?.Id is null) return;
+        EnsureCacheSession(session);
+        if ((uint)sectionIndex >= (uint)_sectionLiveEpoch.Length || _sectionHasLiveData[sectionIndex])
+        {
+            return;
+        }
+
+        var expectedEpoch = Volatile.Read(ref _sectionLiveEpoch[sectionIndex]);
         try
         {
             switch (sectionIndex)
             {
                 case 2:
                     await Task.WhenAll(
-                        PrimeListAsync<SnAccountRelationship>(2, session, HomeCacheKeys.FriendRequests, FriendRequests, MapFriendRequest),
-                        PrimeListAsync<HomeFriendCacheEntry>(2, session, HomeCacheKeys.Friends, Friends, MapFriend),
-                        PrimeListAsync<SnAccount>(2, session, HomeCacheKeys.CloseFriends, CloseFriends, MapCloseFriend)).ConfigureAwait(true);
-                    if (Friends.Count + FriendRequests.Count + CloseFriends.Count > 0 && !_loadedSections.Contains(2))
+                        PrimeListAsync<SnAccountRelationship>(2, session, expectedEpoch, HomeCacheKeys.FriendRequests, FriendRequests, MapFriendRequest),
+                        PrimeListAsync<HomeFriendCacheEntry>(2, session, expectedEpoch, HomeCacheKeys.Friends, Friends, MapFriend),
+                        PrimeListAsync<SnAccount>(2, session, expectedEpoch, HomeCacheKeys.CloseFriends, CloseFriends, MapCloseFriend)).ConfigureAwait(true);
+                    if (Friends.Count + FriendRequests.Count + CloseFriends.Count > 0 && CanApplyPrimed(2, session, expectedEpoch))
                         UpdateFriendsSummary();
                     break;
                 case 3:
                     await Task.WhenAll(
-                        PrimeListAsync<SnRealm>(3, session, HomeCacheKeys.MyRealms, MyRealms, MapMyRealm),
-                        PrimeListAsync<SnRealmMember>(3, session, HomeCacheKeys.RealmInvites, RealmInvites, MapRealmInvite),
-                        PrimeListAsync<SnRealm>(3, session, HomeCacheKeys.PublicRealms, PublicRealms, MapPublicRealm),
-                        PrimeValueAsync<RealmQuotaResponse>(3, session, HomeCacheKeys.RealmQuota, quota =>
+                        PrimeListAsync<SnRealm>(3, session, expectedEpoch, HomeCacheKeys.MyRealms, MyRealms, MapMyRealm),
+                        PrimeListAsync<SnRealmMember>(3, session, expectedEpoch, HomeCacheKeys.RealmInvites, RealmInvites, MapRealmInvite),
+                        PrimeListAsync<SnRealm>(3, session, expectedEpoch, HomeCacheKeys.PublicRealms, PublicRealms, MapPublicRealm),
+                        PrimeValueAsync<RealmQuotaResponse>(3, session, expectedEpoch, HomeCacheKeys.RealmQuota, quota =>
                         {
                             if (string.IsNullOrEmpty(RealmQuotaText)) RealmQuotaText = FormatRealmQuota(quota);
                         })).ConfigureAwait(true);
                     break;
                 case 4:
                     await Task.WhenAll(
-                        PrimeListAsync<SnAccountBadge>(4, session, HomeCacheKeys.Badges, Badges, MapBadge),
-                        PrimeListAsync<SnAccountBoardItem>(4, session, HomeCacheKeys.Board, BoardItems, MapBoardItem),
-                        PrimeListAsync<SnExperienceRecord>(4, session, HomeCacheKeys.Leveling, LevelingRecords, MapLevelingRecord),
-                        PrimeListAsync<SnSocialCreditRecord>(4, session, HomeCacheKeys.Credits, CreditRecords, MapCreditRecord),
-                        PrimeListAsync<ProgressionAchievementState>(4, session, HomeCacheKeys.Achievements, Achievements, MapAchievement),
-                        PrimeListAsync<ProgressionQuestState>(4, session, HomeCacheKeys.Quests, Quests, MapQuest),
-                        PrimeListAsync<SnProgressRewardGrant>(4, session, HomeCacheKeys.Grants, Grants, MapGrant),
-                        PrimeListAsync<SnActionLog>(4, session, HomeCacheKeys.Actions, ActionLogs, MapActionLog)).ConfigureAwait(true);
+                        PrimeListAsync<SnAccountBadge>(4, session, expectedEpoch, HomeCacheKeys.Badges, Badges, MapBadge),
+                        PrimeListAsync<SnAccountBoardItem>(4, session, expectedEpoch, HomeCacheKeys.Board, BoardItems, MapBoardItem),
+                        PrimeListAsync<SnExperienceRecord>(4, session, expectedEpoch, HomeCacheKeys.Leveling, LevelingRecords, MapLevelingRecord),
+                        PrimeListAsync<SnSocialCreditRecord>(4, session, expectedEpoch, HomeCacheKeys.Credits, CreditRecords, MapCreditRecord),
+                        PrimeListAsync<ProgressionAchievementState>(4, session, expectedEpoch, HomeCacheKeys.Achievements, Achievements, MapAchievement),
+                        PrimeListAsync<ProgressionQuestState>(4, session, expectedEpoch, HomeCacheKeys.Quests, Quests, MapQuest),
+                        PrimeListAsync<SnProgressRewardGrant>(4, session, expectedEpoch, HomeCacheKeys.Grants, Grants, MapGrant),
+                        PrimeListAsync<SnActionLog>(4, session, expectedEpoch, HomeCacheKeys.Actions, ActionLogs, MapActionLog)).ConfigureAwait(true);
                     break;
                 case 5:
                     await Task.WhenAll(
-                        PrimeListAsync<EventCountdownItem>(5, session, HomeCacheKeys.Countdown, CountdownItems, MapCountdown),
-                        PrimeValueAsync<DailyEventResponse>(5, session, HomeCacheKeys.CalendarDay, day =>
+                        PrimeListAsync<EventCountdownItem>(5, session, expectedEpoch, HomeCacheKeys.Countdown, CountdownItems, MapCountdown),
+                        PrimeValueAsync<DailyEventResponse>(5, session, expectedEpoch, HomeCacheKeys.CalendarDay, day =>
                         {
                             // Notable days are date specific: only reuse a snapshot taken today.
                             if (day.Date?.ToLocalTime().Date != DateTime.Today || NotableDays.Count > 0) return;
@@ -105,10 +172,10 @@ public partial class HomeViewModel
                             if (day.UserEvents is { Count: > 0 } events && CalendarEvents.Count == 0)
                                 CalendarEvents.ReplaceAll(events.Select(ToEventItem).ToArray());
                         })).ConfigureAwait(true);
-                    await PrimeListAsync<SnUserCalendarEvent>(5, session, HomeCacheKeys.CalendarEvents, CalendarEvents, ToEventItem).ConfigureAwait(true);
+                    await PrimeListAsync<SnUserCalendarEvent>(5, session, expectedEpoch, HomeCacheKeys.CalendarEvents, CalendarEvents, ToEventItem).ConfigureAwait(true);
                     break;
                 case 6:
-                    await PrimeListAsync<SnTicket>(6, session, HomeCacheKeys.Tickets, Tickets, MapTicket).ConfigureAwait(true);
+                    await PrimeListAsync<SnTicket>(6, session, expectedEpoch, HomeCacheKeys.Tickets, Tickets, MapTicket).ConfigureAwait(true);
                     break;
             }
         }
@@ -118,29 +185,46 @@ public partial class HomeViewModel
         }
     }
 
-    private bool CanApplyPrimed(int sectionIndex, long session)
-        => !_loadedSections.Contains(sectionIndex) && session == _authSession.Version && !_authSession.IsTransitioning;
+    private bool CanApplyPrimed(int sectionIndex, long session, int expectedEpoch)
+        => !_loadedSections.Contains(sectionIndex)
+           && !HasLiveSectionData(sectionIndex)
+           && (uint)sectionIndex < (uint)_sectionLiveEpoch.Length
+           && Volatile.Read(ref _sectionLiveEpoch[sectionIndex]) == expectedEpoch
+           && session == _authSession.Version
+           && !_authSession.IsTransitioning;
 
     private async Task PrimeListAsync<T>(
         int sectionIndex,
         long session,
+        int expectedEpoch,
         string name,
         RangeObservableCollection<SocialListItemViewModel> target,
         Func<T, SocialListItemViewModel> map)
     {
-        if (target.Count > 0 || HomeCacheKey(name) is not { } key) return;
+        if (target.Count > 0 || !CanApplyPrimed(sectionIndex, session, expectedEpoch) || HomeCacheKey(name) is not { } key)
+        {
+            return;
+        }
+
         var (found, cached) = await OfflineCache.TryGetJsonAsync<List<T>>(key).ConfigureAwait(true);
-        if (found && cached is { Count: > 0 } && target.Count == 0 && CanApplyPrimed(sectionIndex, session))
+        if (found && cached is { Count: > 0 } && target.Count == 0 && CanApplyPrimed(sectionIndex, session, expectedEpoch))
         {
             target.ReplaceAll(cached.Select(map).ToArray());
         }
     }
 
-    private async Task PrimeValueAsync<T>(int sectionIndex, long session, string name, Action<T> apply)
+    private async Task PrimeValueAsync<T>(int sectionIndex, long session, int expectedEpoch, string name, Action<T> apply)
     {
-        if (HomeCacheKey(name) is not { } key) return;
+        if (!CanApplyPrimed(sectionIndex, session, expectedEpoch) || HomeCacheKey(name) is not { } key)
+        {
+            return;
+        }
+
         var (found, cached) = await OfflineCache.TryGetJsonAsync<T>(key).ConfigureAwait(true);
-        if (found && cached is not null && CanApplyPrimed(sectionIndex, session)) apply(cached);
+        if (found && cached is not null && CanApplyPrimed(sectionIndex, session, expectedEpoch))
+        {
+            apply(cached);
+        }
     }
 
     // ---- Row mappers shared by live loads and cache priming ----

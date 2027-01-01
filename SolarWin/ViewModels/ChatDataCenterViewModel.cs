@@ -211,7 +211,7 @@ public partial class ChatDataCenterViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task InitializeAsync()
     {
         if (_disposed || IsLoading || !_refreshOnEntry.IsDue) return;
@@ -234,20 +234,27 @@ public partial class ChatDataCenterViewModel : ObservableObject
             }, token).ConfigureAwait(false);
             await RefreshCoreAsync().ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             // Navigation disposed this page while initialization was still running.
         }
         catch (Exception ex)
         {
-            if (!_disposed)
+            if (!_disposed && !token.IsCancellationRequested)
             {
-                await RunOnUiAsync(() => ErrorMessage = FriendlyError(ex), token).ConfigureAwait(false);
+                try
+                {
+                    await RunOnUiAsync(() => ErrorMessage = FriendlyError(ex), token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Page closed while posting error message.
+                }
             }
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private Task RefreshAsync() => RefreshCoreAsync();
 
     [RelayCommand]
@@ -280,10 +287,10 @@ public partial class ChatDataCenterViewModel : ObservableObject
     {
         SetWordCloudViewport(width, height);
         if (_wordFrequencies.Count == 0 || _disposed) return;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var next = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token, timeout.Token);
+        var next = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        next.CancelAfter(TimeSpan.FromSeconds(10));
         var previous = Interlocked.Exchange(ref _wordLayoutCts, next);
-        previous?.Cancel();
+        CancelQuietly(previous);
         try
         {
             var items = await _analytics.LayoutWordCloudAsync(_wordFrequencies, width, height, next.Token).ConfigureAwait(false);
@@ -299,10 +306,13 @@ public partial class ChatDataCenterViewModel : ObservableObject
     }
 
     // A cached tab may finish its current query. Its hidden word cloud needs no layout.
-    public void SuspendLayout()
+    public void SuspendLayout() => CancelQuietly(Volatile.Read(ref _wordLayoutCts));
+
+    private static void CancelQuietly(CancellationTokenSource? cts)
     {
-        try { Volatile.Read(ref _wordLayoutCts)?.Cancel(); }
-        catch (ObjectDisposedException) { /* A worker finished the layout concurrently. */ }
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { /* Owning task finished and disposed its local CTS concurrently. */ }
     }
 
     public void Close()
@@ -310,7 +320,7 @@ public partial class ChatDataCenterViewModel : ObservableObject
         if (_disposed) return;
         _disposed = true;
         // The query and layout both link their cancellation tokens to this lifetime.
-        _lifetimeCts.Cancel();
+        CancelQuietly(_lifetimeCts);
     }
 
     private async Task RefreshCoreAsync()
@@ -318,10 +328,11 @@ public partial class ChatDataCenterViewModel : ObservableObject
         if (_disposed) return;
         var next = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         var previous = Interlocked.Exchange(ref _refreshCts, next);
-        previous?.Cancel();
+        CancelQuietly(previous);
         var token = next.Token;
         var version = Interlocked.Increment(ref _refreshVersion);
         AnalyticsFilter? filter = null;
+        Task<ModuleResult<IReadOnlyList<WordFrequencyItem>>>? wordsTask = null;
 
         try
         {
@@ -338,37 +349,28 @@ public partial class ChatDataCenterViewModel : ObservableObject
             // tokenization off the UI thread, and publish fast aggregate charts before the
             // slower 100k-message word-frequency tokenization finishes.
             var activeFilter = filter!;
-            var wordsTask = Task.Run(
+            wordsTask = Task.Run(
                 () => CaptureAsync(() => _analytics.GetWordFrequenciesAsync(activeFilter with { TopN = 50 }, token)),
                 token);
 
-            var fast = await Task.Run(async () =>
-            {
-                var heatTask = CaptureAsync(() => _analytics.GetActivityHeatmapAsync(activeFilter, token));
-                var trendTask = CaptureAsync(() => _analytics.GetMessageTrendAsync(activeFilter, token));
-                await Task.WhenAll(heatTask, trendTask).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
-                var heat = await heatTask.ConfigureAwait(false);
-                var trend = await trendTask.ConfigureAwait(false);
-                var hourly = heat.Value is not null
-                    ? DeriveHourlyFromHeatmap(heat.Value)
-                    : Array.Empty<HourlyActivityPoint>();
-                var summary = _analytics.CalculateSummary(activeFilter, heat.Value ?? [], hourly);
-                return (Heat: heat, Trend: trend, Hourly: hourly, Summary: summary);
-            }, token).ConfigureAwait(false);
+            var fastResult = await Task.Run(
+                () => CaptureAsync(() => _analytics.GetDashboardChartsAsync(activeFilter, token)),
+                token).ConfigureAwait(false);
 
             token.ThrowIfCancellationRequested();
             if (version != Volatile.Read(ref _refreshVersion) || _disposed) return;
 
-            var fastErrors = new[] { fast.Heat.Error, fast.Trend.Error }
-                .Where(static x => !string.IsNullOrWhiteSpace(x)).ToArray();
+            var fastErrors = string.IsNullOrWhiteSpace(fastResult.Error)
+                ? Array.Empty<string>()
+                : [fastResult.Error];
+            var charts = fastResult.Value;
 
             await RunOnUiAsync(() =>
             {
-                ApplyHeatmap(fast.Heat.Value ?? []);
-                ApplyTrend(fast.Trend.Value ?? []);
-                ApplyHourly(fast.Hourly);
-                ApplySummary(fast.Summary, activeFilter);
+                ApplyHeatmap(charts?.Heatmap ?? []);
+                ApplyTrend(charts?.Trend ?? []);
+                ApplyHourly(charts?.Hourly ?? []);
+                ApplySummary(charts?.Summary ?? _analytics.CalculateSummary(activeFilter, [], []), activeFilter);
                 ErrorMessage = fastErrors.Length == 0 ? null : string.Join("；", fastErrors.Distinct());
                 HasData = HasHeatmapData || HasTrendData || HasHourlyData || HasWordCloudData;
                 IsLoading = false;
@@ -403,28 +405,49 @@ public partial class ChatDataCenterViewModel : ObservableObject
                 if (string.IsNullOrWhiteSpace(ErrorMessage) || HasData) _refreshOnEntry.MarkLoaded();
             }, token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             // A newer refresh or navigation cleanup superseded this request.
         }
         catch (Exception ex)
         {
-            if (version == Volatile.Read(ref _refreshVersion) && !_disposed)
+            if (version == Volatile.Read(ref _refreshVersion) && !_disposed && !_lifetimeCts.IsCancellationRequested)
             {
-                await RunOnUiAsync(() => ErrorMessage = FriendlyError(ex), _lifetimeCts.Token).ConfigureAwait(false);
+                try
+                {
+                    await RunOnUiAsync(() => ErrorMessage = FriendlyError(ex), _lifetimeCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Page closed concurrently.
+                }
             }
         }
         finally
         {
             var isCurrent = ReferenceEquals(Interlocked.CompareExchange(ref _refreshCts, null, next), next);
-            next.Dispose();
-            if (isCurrent && !_disposed)
+            if (wordsTask is { IsCompleted: false })
             {
-                await RunOnUiAsync(() =>
+                CancelQuietly(next);
+                try { await wordsTask.ConfigureAwait(false); }
+                catch { /* Drain background reader before disposing its linked CTS. */ }
+            }
+
+            next.Dispose();
+            if (isCurrent && !_disposed && !_lifetimeCts.IsCancellationRequested)
+            {
+                try
                 {
-                    IsLoading = false;
-                    IsWordCloudLoading = false;
-                }, _lifetimeCts.Token).ConfigureAwait(false);
+                    await RunOnUiAsync(() =>
+                    {
+                        IsLoading = false;
+                        IsWordCloudLoading = false;
+                    }, _lifetimeCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Page closed concurrently.
+                }
             }
         }
     }

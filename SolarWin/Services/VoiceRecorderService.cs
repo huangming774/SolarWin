@@ -46,29 +46,40 @@ public sealed class VoiceRecorderService : IVoiceRecorderService, IDisposable
                 return Task.CompletedTask;
             }
 
-            _pcm = new MemoryStream();
-            _pcmBytesWritten = 0;
-            var format = new WaveFormat(SampleRate, BitsPerSample, Channels);
-            _writer = new WaveFileWriter(new IgnoreDisposeStream(_pcm), format);
-            _waveIn = new WaveInEvent
+            try
             {
-                WaveFormat = format,
-                BufferMilliseconds = 50,
-            };
-            _waveIn.DataAvailable += OnDataAvailable;
-            _waveIn.RecordingStopped += OnRecordingStopped;
-            _waveIn.StartRecording();
-            _clock = Stopwatch.StartNew();
-            IsRecording = true;
-
-            _tick = new DispatcherTimerProxy(TimeSpan.FromMilliseconds(200), () =>
-            {
-                if (IsRecording)
+                _pcm = new MemoryStream();
+                _pcmBytesWritten = 0;
+                var format = new WaveFormat(SampleRate, BitsPerSample, Channels);
+                _writer = new WaveFileWriter(new IgnoreDisposeStream(_pcm), format);
+                _waveIn = new WaveInEvent
                 {
-                    ElapsedChanged?.Invoke(this, Elapsed);
-                }
-            });
-            _tick.Start();
+                    WaveFormat = format,
+                    BufferMilliseconds = 50,
+                };
+                _waveIn.DataAvailable += OnDataAvailable;
+                _waveIn.RecordingStopped += OnRecordingStopped;
+                _waveIn.StartRecording();
+                _clock = Stopwatch.StartNew();
+                IsRecording = true;
+
+                _tick = new DispatcherTimerProxy(TimeSpan.FromMilliseconds(200), () =>
+                {
+                    if (IsRecording)
+                    {
+                        ElapsedChanged?.Invoke(this, Elapsed);
+                    }
+                });
+                _tick.Start();
+            }
+            catch
+            {
+                _tick?.Stop();
+                _tick = null;
+                IsRecording = false;
+                CleanupRecordingState();
+                throw;
+            }
         }
 
         return Task.CompletedTask;

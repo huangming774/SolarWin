@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SolarWin.Helpers;
 
 namespace SolarWin.Models;
 
@@ -16,6 +17,7 @@ public sealed class SnExperienceRecord
     public Guid Id { get; set; }
 
     [JsonPropertyName("reason_type")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? ReasonType { get; set; }
 
     [JsonPropertyName("reason")]
@@ -44,6 +46,7 @@ public sealed class SnSocialCreditRecord
     public Guid Id { get; set; }
 
     [JsonPropertyName("reason_type")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? ReasonType { get; set; }
 
     [JsonPropertyName("reason")]
@@ -75,6 +78,7 @@ public sealed class SnActionLog
     public Guid Id { get; set; }
 
     [JsonPropertyName("action")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? Action { get; set; }
 
     [JsonPropertyName("meta")]
@@ -90,6 +94,7 @@ public sealed class SnActionLog
     public Guid AccountId { get; set; }
 
     [JsonPropertyName("session_id")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? SessionId { get; set; }
 }
 
@@ -104,6 +109,10 @@ public sealed class SnUserCalendarEvent
 
     [JsonPropertyName("id")]
     public Guid Id { get; set; }
+
+    [JsonPropertyName("type")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
+    public string? Type { get; set; }
 
     [JsonPropertyName("title")]
     public string? Title { get; set; }
@@ -187,6 +196,7 @@ public sealed class EventCountdownItem
     public Guid? EventId { get; set; }
 
     [JsonPropertyName("event_type")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? EventType { get; set; }
 
     [JsonPropertyName("title")]
@@ -347,6 +357,7 @@ public sealed class SnProgressRewardGrant
     public Guid AccountId { get; set; }
 
     [JsonPropertyName("definition_type")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? DefinitionType { get; set; }
 
     [JsonPropertyName("definition_identifier")]
@@ -487,9 +498,11 @@ public sealed class FriendOverviewItem
 public sealed class PublicAccountConnectionResponse
 {
     [JsonPropertyName("provider")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? Provider { get; set; }
 
     [JsonPropertyName("provided_identifier")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? ProvidedIdentifier { get; set; }
 
     [JsonPropertyName("url")]
@@ -669,6 +682,7 @@ public sealed class SnMeet
 public sealed class NfcResolveResponse
 {
     [JsonPropertyName("id")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? Id { get; set; }
 
     [JsonPropertyName("account")]

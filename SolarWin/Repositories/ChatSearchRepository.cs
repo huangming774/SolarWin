@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
@@ -17,6 +18,7 @@ namespace SolarWin.Repositories;
 /// </summary>
 public sealed class ChatSearchRepository : IChatSearchRepository
 {
+    private static readonly ConcurrentDictionary<string, bool> HotSchemaCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly IDbConnectionFactory _connectionFactory;
 
     public ChatSearchRepository(IDbConnectionFactory connectionFactory)
@@ -81,6 +83,16 @@ public sealed class ChatSearchRepository : IChatSearchRepository
             '私聊'
         )";
 
+    private const string HotSenderNameExpr = @"
+        COALESCE(
+            NULLIF(m.SenderDisplayName, ''),
+            NULLIF(json_extract(COALESCE(p.PayloadJson, m.PayloadJson), '$.sender.nick'), ''),
+            NULLIF(json_extract(COALESCE(p.PayloadJson, m.PayloadJson), '$.sender.username'), ''),
+            NULLIF(json_extract(COALESCE(p.PayloadJson, m.PayloadJson), '$.sender.account.nick'), ''),
+            NULLIF(json_extract(COALESCE(p.PayloadJson, m.PayloadJson), '$.sender.account.name'), ''),
+            NULLIF(json_extract(COALESCE(p.PayloadJson, m.PayloadJson), '$.sender.account.username'), '')
+        )";
+
     private const string SelectColumns = @"
         m.MessageId           AS MessageId,
         m.RoomId              AS RoomId,
@@ -89,6 +101,16 @@ public sealed class ChatSearchRepository : IChatSearchRepository
         m.SenderId            AS SenderId,
         " + SenderNameExpr + @" AS SenderName,
         " + RoomNameExpr + @"    AS RoomName,
+        m.Content             AS Content";
+
+    private const string HotSelectColumns = @"
+        m.MessageId           AS MessageId,
+        m.RoomId              AS RoomId,
+        m.RoomSequence        AS RoomSequence,
+        m.CreatedAt           AS CreatedAt,
+        m.SenderId            AS SenderId,
+        " + HotSenderNameExpr + @" AS SenderName,
+        " + RoomNameExpr + @"       AS RoomName,
         m.Content             AS Content";
 
     /// <summary>
@@ -119,9 +141,14 @@ JOIN chat_messages AS m ON m._rowid_ = matched.RowKey
 LEFT JOIN chat_rooms AS r ON r.RoomId = m.RoomId
 ORDER BY matched.SortTime DESC, matched.SortSeq DESC, matched.SortRoom, matched.SortMsg, matched.SortRow;";
 
+    private const int MaxFtsTake = 200;
+    private const int MaxLikeTake = 100;
+    private const int MaxSearchOffset = 10_000;
+    private const int MaxLikeOffset = 1_000;
+
     /// <summary>The statement issued by <see cref="SearchByLikeAsync"/>. See <see cref="BuildFtsQuery"/>.</summary>
     public static string BuildLikeQuery(bool filterByRoom = false) => @"
-WITH matched AS (
+WITH recent_candidates AS (
     SELECT m._rowid_ AS RowKey,
            julianday(m.CreatedAt) AS SortTime,
            m.RoomSequence AS SortSeq,
@@ -132,6 +159,12 @@ WITH matched AS (
     WHERE m.Content LIKE @pattern ESCAPE '\'
       AND " + SearchablePredicate + @"
     " + (filterByRoom ? " AND m.RoomId = @roomId" : "") + @"
+    ORDER BY " + (filterByRoom ? "m.RoomSequence DESC, m.MessageId DESC" : "m._rowid_ DESC") + @"
+    LIMIT MIN(2000, MAX(250, @take + @offset))
+),
+matched AS (
+    SELECT RowKey, SortTime, SortSeq, SortRoom, SortMsg, SortRow
+    FROM recent_candidates
     ORDER BY SortTime DESC, SortSeq DESC, SortRoom, SortMsg, SortRow
     LIMIT @take OFFSET @offset
 )
@@ -141,7 +174,58 @@ JOIN chat_messages AS m ON m._rowid_ = matched.RowKey
 LEFT JOIN chat_rooms AS r ON r.RoomId = m.RoomId
 ORDER BY matched.SortTime DESC, matched.SortSeq DESC, matched.SortRoom, matched.SortMsg, matched.SortRow;";
 
-    public async Task<IReadOnlyList<ChatSearchRow>> SearchByFtsAsync(
+    public static string BuildHotFtsQuery(bool filterByRoom = false) => @"
+WITH matched AS (
+    SELECT m._rowid_ AS RowKey,
+           COALESCE(m.CreatedAtUnixMs, CAST(ROUND((julianday(m.CreatedAt) - 2440587.5) * 86400000.0) AS INTEGER)) AS SortTime,
+           m.RoomSequence AS SortSeq,
+           m.RoomId AS SortRoom,
+           m.MessageId AS SortMsg,
+           m.RowId AS SortRow
+    FROM chat_messages_fts AS fts
+    JOIN chat_messages AS m ON fts.rowid = m._rowid_
+    WHERE chat_messages_fts MATCH @phrase
+      AND " + SearchablePredicate + @"
+    " + (filterByRoom ? " AND m.RoomId = @roomId" : "") + @"
+    ORDER BY SortTime DESC, SortSeq DESC, SortRoom, SortMsg, SortRow
+    LIMIT @take OFFSET @offset
+)
+SELECT " + HotSelectColumns + @"
+FROM matched
+JOIN chat_messages AS m ON m._rowid_ = matched.RowKey
+LEFT JOIN chat_message_payloads AS p ON m.SenderDisplayName IS NULL AND p.RowId = m.RowId
+LEFT JOIN chat_rooms AS r ON r.RoomId = m.RoomId
+ORDER BY matched.SortTime DESC, matched.SortSeq DESC, matched.SortRoom, matched.SortMsg, matched.SortRow;";
+
+    public static string BuildHotLikeQuery(bool filterByRoom = false) => @"
+WITH recent_candidates AS (
+    SELECT m._rowid_ AS RowKey,
+           COALESCE(m.CreatedAtUnixMs, CAST(ROUND((julianday(m.CreatedAt) - 2440587.5) * 86400000.0) AS INTEGER)) AS SortTime,
+           m.RoomSequence AS SortSeq,
+           m.RoomId AS SortRoom,
+           m.MessageId AS SortMsg,
+           m.RowId AS SortRow
+    FROM chat_messages AS m
+    WHERE m.Content LIKE @pattern ESCAPE '\'
+      AND " + SearchablePredicate + @"
+    " + (filterByRoom ? " AND m.RoomId = @roomId" : "") + @"
+    ORDER BY " + (filterByRoom ? "m.RoomSequence DESC, m.MessageId DESC" : "m._rowid_ DESC") + @"
+    LIMIT MIN(2000, MAX(250, @take + @offset))
+),
+matched AS (
+    SELECT RowKey, SortTime, SortSeq, SortRoom, SortMsg, SortRow
+    FROM recent_candidates
+    ORDER BY SortTime DESC, SortSeq DESC, SortRoom, SortMsg, SortRow
+    LIMIT @take OFFSET @offset
+)
+SELECT " + HotSelectColumns + @"
+FROM matched
+JOIN chat_messages AS m ON m._rowid_ = matched.RowKey
+LEFT JOIN chat_message_payloads AS p ON m.SenderDisplayName IS NULL AND p.RowId = m.RowId
+LEFT JOIN chat_rooms AS r ON r.RoomId = m.RoomId
+ORDER BY matched.SortTime DESC, matched.SortSeq DESC, matched.SortRoom, matched.SortMsg, matched.SortRow;";
+
+    public Task<IReadOnlyList<ChatSearchRow>> SearchByFtsAsync(
         string phrase,
         Guid? roomId,
         int take,
@@ -150,28 +234,30 @@ ORDER BY matched.SortTime DESC, matched.SortSeq DESC, matched.SortRoom, matched.
     {
         ArgumentException.ThrowIfNullOrEmpty(phrase);
 
+        var clampedTake = Math.Clamp(take, 1, MaxFtsTake);
+        var clampedOffset = Math.Clamp(offset, 0, MaxSearchOffset);
         // Join on _rowid_, not rowid: the entity's Guid RowId column shadows SQLite's implicit
         // rowid (see ChatMessagesFtsDdl for the full explanation).
-        var sql = BuildFtsQuery(roomId.HasValue);
 
-        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.Parameters.Add(new SqliteParameter("@phrase", SqliteType.Text) { Value = phrase });
-        if (roomId is { } room)
+        return ExecuteSearchAsync(async (connection, ct) =>
         {
-            command.Parameters.Add(new SqliteParameter("@roomId", SqliteType.Text) { Value = NormaliseGuid(room) });
-        }
+            var hasHot = await HasHotSplitSchemaAsync(connection, ct).ConfigureAwait(false);
+            var sql = hasHot ? BuildHotFtsQuery(roomId.HasValue) : BuildFtsQuery(roomId.HasValue);
+            var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.Parameters.Add(new SqliteParameter("@phrase", SqliteType.Text) { Value = phrase });
+            if (roomId is { } room)
+            {
+                command.Parameters.Add(new SqliteParameter("@roomId", SqliteType.Text) { Value = NormaliseGuid(room) });
+            }
 
-        command.Parameters.Add(new SqliteParameter("@take", SqliteType.Integer) { Value = take });
-        command.Parameters.Add(new SqliteParameter("@offset", SqliteType.Integer) { Value = offset });
-
-        var rows = await ReadRowsAsync(command, cancellationToken).ConfigureAwait(false);
-        _connectionFactory.EnsureCurrentConnection(connection);
-        return rows;
+            command.Parameters.Add(new SqliteParameter("@take", SqliteType.Integer) { Value = clampedTake });
+            command.Parameters.Add(new SqliteParameter("@offset", SqliteType.Integer) { Value = clampedOffset });
+            return command;
+        }, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<ChatSearchRow>> SearchByLikeAsync(
+    public Task<IReadOnlyList<ChatSearchRow>> SearchByLikeAsync(
         string likePattern,
         Guid? roomId,
         int take,
@@ -180,41 +266,56 @@ ORDER BY matched.SortTime DESC, matched.SortSeq DESC, matched.SortRoom, matched.
     {
         ArgumentException.ThrowIfNullOrEmpty(likePattern);
 
-        var sql = BuildLikeQuery(roomId.HasValue);
+        var clampedTake = Math.Clamp(take, 1, MaxLikeTake);
+        var clampedOffset = Math.Clamp(offset, 0, MaxLikeOffset);
 
-        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.Parameters.Add(new SqliteParameter("@pattern", SqliteType.Text) { Value = likePattern });
-        if (roomId is { } room)
+        return ExecuteSearchAsync(async (connection, ct) =>
         {
-            command.Parameters.Add(new SqliteParameter("@roomId", SqliteType.Text) { Value = NormaliseGuid(room) });
-        }
+            var hasHot = await HasHotSplitSchemaAsync(connection, ct).ConfigureAwait(false);
+            var sql = hasHot ? BuildHotLikeQuery(roomId.HasValue) : BuildLikeQuery(roomId.HasValue);
+            var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.Parameters.Add(new SqliteParameter("@pattern", SqliteType.Text) { Value = likePattern });
+            if (roomId is { } room)
+            {
+                command.Parameters.Add(new SqliteParameter("@roomId", SqliteType.Text) { Value = NormaliseGuid(room) });
+            }
 
-        command.Parameters.Add(new SqliteParameter("@take", SqliteType.Integer) { Value = take });
-        command.Parameters.Add(new SqliteParameter("@offset", SqliteType.Integer) { Value = offset });
-
-        var rows = await ReadRowsAsync(command, cancellationToken).ConfigureAwait(false);
-        _connectionFactory.EnsureCurrentConnection(connection);
-        return rows;
+            command.Parameters.Add(new SqliteParameter("@take", SqliteType.Integer) { Value = clampedTake });
+            command.Parameters.Add(new SqliteParameter("@offset", SqliteType.Integer) { Value = clampedOffset });
+            return command;
+        }, cancellationToken);
     }
 
-    private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<ChatSearchRow>> ExecuteSearchAsync(
+        Func<SqliteConnection, CancellationToken, Task<SqliteCommand>> commandFactory,
+        CancellationToken cancellationToken)
     {
         try
         {
-            return await _connectionFactory
+            await using var connection = await _connectionFactory
                 .OpenReadOnlyConnectionAsync(cancellationToken)
                 .ConfigureAwait(false);
+            await using var command = await commandFactory(connection, cancellationToken).ConfigureAwait(false);
+            var rows = await ReadRowsAsync(command, cancellationToken).ConfigureAwait(false);
+            _connectionFactory.EnsureCurrentConnection(connection);
+            return rows;
         }
-        catch (SqliteException ex)
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 1
+                                         && ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase))
         {
             // chat_messages_fts may not exist yet on a brand-new account that just got bound
             // before the migration ran, or on a database mid-upgrade. Surface a friendly hint
             // rather than the raw "no such table" text.
             throw new InvalidOperationException(
-                "搜索索引不可用 —— 聊天全文搜索虚表不存在。请确认已完成数据库迁移后重试。",
+                ex.Message.Contains("chat_messages_fts", StringComparison.OrdinalIgnoreCase)
+                    ? "搜索索引不可用 —— 聊天全文搜索虚表不存在。请确认已完成数据库迁移后重试。"
+                    : "本地聊天数据库结构不完整，请先完成聊天数据迁移。",
                 ex);
+        }
+        catch (SqliteException ex)
+        {
+            throw new InvalidOperationException($"读取本地聊天搜索失败（SQLite {ex.SqliteErrorCode}）。", ex);
         }
     }
 
@@ -251,6 +352,27 @@ ORDER BY matched.SortTime DESC, matched.SortSeq DESC, matched.SortRoom, matched.
         }
 
         return rows;
+    }
+
+    private static async Task<bool> HasHotSplitSchemaAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var key = connection.DataSource;
+        if (!string.IsNullOrEmpty(key) && HotSchemaCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_message_payloads' LIMIT 1;";
+        var exists = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null and not DBNull;
+        if (!string.IsNullOrEmpty(key))
+        {
+            HotSchemaCache[key] = exists;
+        }
+
+        return exists;
     }
 
     // EF Core's SQLite provider persists Guid as TEXT in UPPER-case "D" format, and the column

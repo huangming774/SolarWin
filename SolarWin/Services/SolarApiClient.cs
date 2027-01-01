@@ -1301,7 +1301,7 @@ public sealed class SolarApiClient : ISolarApiClient
             return await PostAsync<CreateFolderRequest, SnCloudFile>("/drive/folders", request, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
             return await PostAsync<CreateFolderRequest, SnCloudFile>("/folders", request, cancellationToken)
                 .ConfigureAwait(false);
@@ -1620,44 +1620,74 @@ public sealed class SolarApiClient : ISolarApiClient
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
         ArgumentNullException.ThrowIfNull(destination);
 
+        var sessionVersion = _session.Version;
         var client = _httpClientFactory.CreateClient(HttpClientName);
-        using var request = HttpClientTransportDefaults.CreateRequest(client, HttpMethod.Get, url);
-        var target = request.RequestUri!.IsAbsoluteUri ? request.RequestUri : new Uri(client.BaseAddress!, request.RequestUri);
-        if (TrustedMediaOrigin.IsTrusted(target.AbsoluteUri))
-            await AttachBearerAsync(request, cancellationToken).ConfigureAwait(false);
+        using var initialRequest = HttpClientTransportDefaults.CreateRequest(client, HttpMethod.Get, url);
+        var target = initialRequest.RequestUri!.IsAbsoluteUri
+            ? initialRequest.RequestUri
+            : new Uri(client.BaseAddress!, initialRequest.RequestUri);
+        var isTrusted = TrustedMediaOrigin.IsTrusted(target.AbsoluteUri);
+        if (isTrusted)
+        {
+            await AttachBearerAsync(initialRequest, cancellationToken).ConfigureAwait(false);
+        }
 
-        using var response = await client
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+        var response = await client
+            .SendAsync(initialRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
-        await EnsureSuccessAsync(response).ConfigureAwait(false);
-
-        var total = response.Content.Headers.ContentLength ?? -1;
-        await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-
-        var buffer = ArrayPool<byte>.Shared.Rent(81920);
         try
         {
-            long readTotal = 0;
-            long lastReportTick = 0;
-            int read;
-            while ((read = await source.ReadAsync(buffer.AsMemory(0, 81920), cancellationToken).ConfigureAwait(false)) > 0)
+            if (isTrusted && response.StatusCode == HttpStatusCode.Unauthorized)
             {
-                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                readTotal += read;
-                if (total > 0 && progress is not null)
+                var rejectedToken = initialRequest.Headers.Authorization?.Parameter;
+                response.Dispose();
+                var refreshed = await TryRefreshAccessTokenAsync(rejectedToken, sessionVersion, cancellationToken).ConfigureAwait(false);
+                if (!refreshed)
                 {
-                    var now = Environment.TickCount64;
-                    if (lastReportTick == 0 || now - lastReportTick >= 50 || readTotal >= total)
+                    throw new SolarApiException("未授权，且刷新 token 失败。", HttpStatusCode.Unauthorized);
+                }
+
+                using var retryRequest = HttpClientTransportDefaults.CreateRequest(client, HttpMethod.Get, url);
+                await AttachBearerAsync(retryRequest, cancellationToken).ConfigureAwait(false);
+                response = await client
+                    .SendAsync(retryRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            await EnsureSuccessAsync(response).ConfigureAwait(false);
+
+            var total = response.Content.Headers.ContentLength ?? -1;
+            await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+
+            var buffer = ArrayPool<byte>.Shared.Rent(81920);
+            try
+            {
+                long readTotal = 0;
+                long lastReportTick = 0;
+                int read;
+                while ((read = await source.ReadAsync(buffer.AsMemory(0, 81920), cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    readTotal += read;
+                    if (total > 0 && progress is not null)
                     {
-                        lastReportTick = now;
-                        progress.Report(Math.Clamp((double)readTotal / total, 0, 1));
+                        var now = Environment.TickCount64;
+                        if (lastReportTick == 0 || now - lastReportTick >= 50 || readTotal >= total)
+                        {
+                            lastReportTick = now;
+                            progress.Report(Math.Clamp((double)readTotal / total, 0, 1));
+                        }
                     }
                 }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
             }
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            response.Dispose();
         }
 
         progress?.Report(1);
@@ -2098,6 +2128,9 @@ public sealed class SolarApiClient : ISolarApiClient
         take = take <= 0 ? 40 : take;
         offset = Math.Max(0, offset);
 
+        static bool CanFallbackFeedRoute(SolarApiException ex)
+            => ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.BadRequest;
+
         try
         {
             var publicPosts = await GetPostsAsync(offset, take, cancellationToken).ConfigureAwait(false);
@@ -2106,7 +2139,7 @@ public sealed class SolarApiClient : ISolarApiClient
                 return publicPosts;
             }
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex) when (CanFallbackFeedRoute(ex))
         {
             // try timeline paths below
         }
@@ -2125,7 +2158,7 @@ public sealed class SolarApiClient : ISolarApiClient
                     return list;
                 }
             }
-            catch (SolarApiException)
+            catch (SolarApiException ex) when (CanFallbackFeedRoute(ex))
             {
                 // try next
             }
@@ -2156,7 +2189,7 @@ public sealed class SolarApiClient : ISolarApiClient
                 return bare;
             }
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex) when (CanFallbackFeedRoute(ex))
         {
             // fall through
         }
@@ -2780,38 +2813,50 @@ public sealed class SolarApiClient : ISolarApiClient
                 }
             }
 
-            // Fall back to single lookup only for keys missing or null in batch response.
-            foreach (var key in list)
+            // Fall back to bounded parallel lookup only for keys missing or null in batch response.
+            var missing = list.Where(k => !resolvedKeys.Contains(k)).ToList();
+            if (missing.Count > 0)
             {
-                if (resolvedKeys.Contains(key))
-                {
-                    continue;
-                }
-
-                var sticker = await LookupStickerAsync(key, cancellationToken).ConfigureAwait(false);
-                if (sticker is not null)
-                {
-                    results.Add(new SnStickerBatchLookupItem { Placeholder = key, Sticker = sticker });
-                }
+                results.AddRange(await LookupStickersParallelAsync(missing, cancellationToken).ConfigureAwait(false));
             }
 
             return results;
         }
         catch (SolarApiException)
         {
-            // Fall back to single lookups when batch is unavailable.
-            var results = new List<SnStickerBatchLookupItem>();
-            foreach (var key in list)
+            // Fall back to bounded parallel lookups when batch is unavailable.
+            return await LookupStickersParallelAsync(list, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<List<SnStickerBatchLookupItem>> LookupStickersParallelAsync(
+        IReadOnlyList<string> keys,
+        CancellationToken cancellationToken)
+    {
+        if (keys.Count == 0)
+        {
+            return [];
+        }
+
+        using var throttle = new SemaphoreSlim(4, 4);
+        var tasks = keys.Select(async key =>
+        {
+            await throttle.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
                 var sticker = await LookupStickerAsync(key, cancellationToken).ConfigureAwait(false);
-                if (sticker is not null)
-                {
-                    results.Add(new SnStickerBatchLookupItem { Placeholder = key, Sticker = sticker });
-                }
+                return sticker is not null
+                    ? new SnStickerBatchLookupItem { Placeholder = key, Sticker = sticker }
+                    : null;
             }
+            finally
+            {
+                throttle.Release();
+            }
+        });
 
-            return results;
-        }
+        var items = await Task.WhenAll(tasks).ConfigureAwait(false);
+        return items.Where(static i => i is not null).Cast<SnStickerBatchLookupItem>().ToList();
     }
 
     public async Task<List<SnPostAward>> GetPostAwardsAsync(

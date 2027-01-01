@@ -18,8 +18,7 @@ public static class DeepLinkParser
         }
 
         return string.Equals(u.Scheme, ProtocolScheme, StringComparison.OrdinalIgnoreCase)
-               || (string.Equals(u.Host, "solian.app", StringComparison.OrdinalIgnoreCase)
-                   || u.Host.EndsWith(".solian.app", StringComparison.OrdinalIgnoreCase));
+               || IsTrustedSolianWebUri(u);
     }
 
     public static DeepLinkAction Parse(string? uriString)
@@ -49,7 +48,7 @@ public static class DeepLinkParser
             return ParseSegments(segs, uriString);
         }
 
-        if (uri.Host.Contains("solian.app", StringComparison.OrdinalIgnoreCase))
+        if (IsTrustedSolianWebUri(uri))
         {
             var segs = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToList();
@@ -63,6 +62,12 @@ public static class DeepLinkParser
 
         return DeepLinkAction.Unknown(uriString);
     }
+
+    private static bool IsTrustedSolianWebUri(Uri u)
+        => (string.Equals(u.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(u.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+           && (string.Equals(u.Host, "solian.app", StringComparison.OrdinalIgnoreCase)
+               || u.Host.EndsWith(".solian.app", StringComparison.OrdinalIgnoreCase));
 
     private static DeepLinkAction ParseSegments(IReadOnlyList<string> segs, string raw)
     {

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using SolarWin.Helpers;
 using SolarWin.Models;
@@ -11,6 +12,12 @@ namespace SolarWin.Services;
 public sealed class ChatMessageNotifier : IChatMessageNotifier
 {
     private const int MaxTrackedIds = 800;
+    private const int MaxBackfillEntries = 2048;
+    private const long BackfillInFlightSentinel = long.MaxValue;
+    private const long BackfillNegativeCacheMs = 5 * 60 * 1000;
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
 
     private readonly IChatWebSocketService _ws;
     private readonly IAuthService _auth;
@@ -24,7 +31,10 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
     private readonly object _sync = new();
     private readonly HashSet<Guid> _notifiedMessageIds = [];
     private readonly Queue<Guid> _notifiedOrder = new();
-    private readonly HashSet<Guid> _backfillAttempted = [];
+    private readonly Dictionary<Guid, long> _backfillAttemptedAtTick = [];
+    private Guid? _activeAccountId;
+    private string? _cachedKeywordsRaw;
+    private IReadOnlyList<string> _cachedKeywords = [];
     private bool _hooked;
 
     public ChatMessageNotifier(
@@ -58,6 +68,7 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
 
         lock (_sync)
         {
+            _activeAccountId = _auth.CurrentAccount?.Id;
             if (!_hooked)
             {
                 _hooked = true;
@@ -86,15 +97,24 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
 
     private void OnAuthChanged(object? sender, EventArgs e)
     {
+        var currentAccountId = _auth.IsAuthenticated ? _auth.CurrentAccount?.Id : null;
+        var sessionChanged = false;
         lock (_sync)
         {
-            // New session → allow fresh ids; drop old account noise.
-            _notifiedMessageIds.Clear();
-            _notifiedOrder.Clear();
-            _backfillAttempted.Clear();
+            if (!_auth.IsAuthenticated || currentAccountId != _activeAccountId)
+            {
+                _activeAccountId = currentAccountId;
+                _notifiedMessageIds.Clear();
+                _notifiedOrder.Clear();
+                _backfillAttemptedAtTick.Clear();
+                sessionChanged = true;
+            }
         }
 
-        _notifyLevels.Clear();
+        if (sessionChanged)
+        {
+            _notifyLevels.Clear();
+        }
 
         if (_auth.IsAuthenticated)
         {
@@ -118,6 +138,12 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
     {
         // Strict: only brand-new message events (not update / delete / reaction / read).
         if (!IsNewMessageEvent(packet.Type))
+        {
+            return;
+        }
+
+        // Fast-path before deserialization / cache lookups / 5x settings reads when notifications are globally disabled.
+        if (!AppSettings.ChatMessageNotifications)
         {
             return;
         }
@@ -283,28 +309,56 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
 
     private ChatNotificationDecision Evaluate(SnChatMessage msg, Guid roomId, bool isViewingRoom)
     {
+        if (!AppSettings.ChatMessageNotifications)
+        {
+            return ChatNotificationDecision.Suppress(ChatNotificationSuppressReason.GlobalOff);
+        }
+
+        if (isViewingRoom)
+        {
+            return ChatNotificationDecision.Suppress(ChatNotificationSuppressReason.ViewingRoom);
+        }
+
         var membership = ResolveMembership(msg, roomId);
-        var keywords = ChatNotificationKeywords.Parse(AppSettings.ChatNotificationKeywordsText);
+        var keywords = GetParsedKeywords();
+        var quietEnabled = AppSettings.ChatQuietHoursEnabled;
+        var quietHours = quietEnabled
+            ? new ChatQuietHours(true, AppSettings.ChatQuietHoursStart, AppSettings.ChatQuietHoursEnd)
+            : default;
 
         return ChatNotificationPolicy.Evaluate(new ChatNotificationRequest(
-            GlobalEnabled: AppSettings.ChatMessageNotifications,
-            IsViewingRoom: isViewingRoom,
+            GlobalEnabled: true,
+            IsViewingRoom: false,
             RoomNotify: membership?.Notify,
             IsMentioningMe: IsMentioningMe(msg, membership),
             IsEncrypted: msg.IsEncrypted,
             PlainText: msg.Content,
             Keywords: keywords,
-            QuietHours: new ChatQuietHours(
-                AppSettings.ChatQuietHoursEnabled,
-                AppSettings.ChatQuietHoursStart,
-                AppSettings.ChatQuietHoursEnd),
+            QuietHours: quietHours,
             LocalTimeOfDay: DateTimeOffset.Now.TimeOfDay));
+    }
+
+    private IReadOnlyList<string> GetParsedKeywords()
+    {
+        var raw = AppSettings.ChatNotificationKeywordsText;
+        lock (_sync)
+        {
+            if (string.Equals(_cachedKeywordsRaw, raw, StringComparison.Ordinal))
+            {
+                return _cachedKeywords;
+            }
+
+            var parsed = ChatNotificationKeywords.Parse(raw);
+            _cachedKeywordsRaw = raw;
+            _cachedKeywords = parsed;
+            return parsed;
+        }
     }
 
     /// <summary>
     /// Store hit wins (never re-resolve over a value the detail page just wrote);
     /// otherwise resolve from payload + caches and remember it. Unknown level → null (treated as All)
-    /// plus one background backfill per room per session.
+    /// plus one background backfill per room (deduplicated &amp; negative-cached).
     /// </summary>
     private ChatRoomMembership? ResolveMembership(SnChatMessage msg, Guid roomId)
     {
@@ -318,18 +372,9 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
             return cached;
         }
 
-        SnChatRoom? cachedRoom = null;
-        if (_cache.TryGetRooms(out var rooms))
-        {
-            foreach (var room in rooms)
-            {
-                if (room.Id == roomId)
-                {
-                    cachedRoom = room;
-                    break;
-                }
-            }
-        }
+        var epoch = _notifyLevels.Epoch;
+
+        _cache.TryGetRoom(roomId, out var cachedRoom);
 
         IReadOnlyList<SnChatMember>? cachedMembers = null;
         if (_cache.TryGetRoomMembers(roomId, out var members, out _))
@@ -353,11 +398,11 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
 
         if (resolved is { } value)
         {
-            _notifyLevels.Set(roomId, value);
-            return value;
+            _notifyLevels.TrySetFetchedDefault(roomId, value, epoch);
+            return _notifyLevels.TryGet(roomId, out var current) ? current : value;
         }
 
-        _ = BackfillNotifyLevelAsync(roomId);
+        _ = BackfillNotifyLevelAsync(roomId, epoch);
         return null;
     }
 
@@ -391,30 +436,64 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
         return false;
     }
 
-    private async Task BackfillNotifyLevelAsync(Guid roomId)
+    private async Task BackfillNotifyLevelAsync(Guid roomId, long expectedEpoch)
     {
-        lock (_sync)
+        if (_notifyLevels.Epoch != expectedEpoch)
         {
-            if (!_backfillAttempted.Add(roomId))
-            {
-                return;
-            }
+            return;
         }
 
+        var now = Environment.TickCount64;
+        lock (_sync)
+        {
+            if (_backfillAttemptedAtTick.TryGetValue(roomId, out var lastTick))
+            {
+                if (lastTick == BackfillInFlightSentinel || now - lastTick < BackfillNegativeCacheMs)
+                {
+                    return;
+                }
+            }
+            else if (_backfillAttemptedAtTick.Count >= MaxBackfillEntries)
+            {
+                _backfillAttemptedAtTick.Clear();
+            }
+
+            _backfillAttemptedAtTick[roomId] = BackfillInFlightSentinel;
+        }
+
+        var succeeded = false;
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var me = await _api.GetMyChatMembershipAsync(roomId, cts.Token).ConfigureAwait(false);
-            if (me is null)
+            if (me is null || _notifyLevels.Epoch != expectedEpoch)
             {
                 return;
             }
 
-            _notifyLevels.Set(roomId, new ChatRoomMembership(me.Notify, me.Id));
+            _notifyLevels.TrySetFetchedDefault(roomId, new ChatRoomMembership(me.Notify, me.Id), expectedEpoch);
+            succeeded = true;
         }
         catch
         {
-            // 补齐失败静默忽略：本次会话该房间不再重试，级别按未知（= 全部）处理。
+            // 补齐失败静默忽略：负缓存冷却期内不再重复请求，级别按未知（= 全部）处理。
+        }
+        finally
+        {
+            if (_notifyLevels.Epoch == expectedEpoch)
+            {
+                lock (_sync)
+                {
+                    if (succeeded)
+                    {
+                        _backfillAttemptedAtTick.Remove(roomId);
+                    }
+                    else if (_backfillAttemptedAtTick.TryGetValue(roomId, out var cur) && cur == BackfillInFlightSentinel)
+                    {
+                        _backfillAttemptedAtTick[roomId] = Environment.TickCount64;
+                    }
+                }
+            }
         }
     }
 
@@ -494,11 +573,17 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
         {
             if (App.Window is MainWindow mw)
             {
-                return mw.AppWindow.IsVisible
-                       && mw.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter
-                       {
-                           State: not Microsoft.UI.Windowing.OverlappedPresenterState.Minimized,
-                       };
+                if (!mw.AppWindow.IsVisible
+                    || mw.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter
+                    {
+                        State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized,
+                    })
+                {
+                    return false;
+                }
+
+                var hwnd = App.WindowHandle;
+                return hwnd != 0 && GetForegroundWindow() == hwnd;
             }
         }
         catch
@@ -506,6 +591,6 @@ public sealed class ChatMessageNotifier : IChatMessageNotifier
             // ignore
         }
 
-        return true;
+        return false;
     }
 }

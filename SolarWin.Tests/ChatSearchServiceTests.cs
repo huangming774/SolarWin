@@ -232,14 +232,68 @@ public class ChatSearchServiceTests
     [Fact]
     public async Task SearchAsync_CancelsSupersededCallsOnSameInstance()
     {
-        var repo = new FakeSearchRepository { FtsDelay = TimeSpan.FromMilliseconds(200) };
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var expectedRow = new ChatSearchRow(
+            MessageId: Guid.NewGuid(),
+            RoomId: Guid.NewGuid(),
+            RoomSequence: 7,
+            CreatedAt: DateTimeOffset.UtcNow,
+            SenderId: Guid.NewGuid(),
+            SenderName: "Alice",
+            RoomName: "General",
+            Content: "Learning the alphabet today");
+
+        var repo = new FakeSearchRepository
+        {
+            OnFtsSearch = async (phrase, cancellationToken) =>
+            {
+                if (phrase == "\"alpha\"")
+                {
+                    firstEntered.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+                        firstCanceled.TrySetResult(false);
+                        return Array.Empty<ChatSearchRow>();
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        firstCanceled.TrySetResult(cancellationToken.IsCancellationRequested);
+                        throw;
+                    }
+                }
+
+                return new[] { expectedRow };
+            },
+        };
         var service = new ChatSearchService(repo);
 
-        // Two back-to-back invocations should not pile up — repo returns immediately for the
-        // test, but the second call should still see the latest state.
-        var t1 = service.SearchAsync(new ChatSearchRequest("a", new ChatSearchFilter()), CancellationToken.None);
-        var t2 = service.SearchAsync(new ChatSearchRequest("ab", new ChatSearchFilter()), CancellationToken.None);
-        await Task.WhenAll(t1, t2);
+        var supersededTask = service.SearchAsync(
+            new ChatSearchRequest("alpha", new ChatSearchFilter()),
+            CancellationToken.None);
+        await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var latestTask = service.SearchAsync(
+            new ChatSearchRequest("alphabet", new ChatSearchFilter()),
+            CancellationToken.None);
+
+        var latestPage = await latestTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(
+            await firstCanceled.Task.WaitAsync(TimeSpan.FromSeconds(6)),
+            "Expected superseded in-flight search to have its repository CancellationToken canceled.");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => supersededTask.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        Assert.Equal(2, Volatile.Read(ref repo.FtsCalls));
+        Assert.Equal("alphabet", latestPage.Query);
+        Assert.Equal(ChatSearchSource.Fts, latestPage.Source);
+        Assert.Equal(1, latestPage.TotalApproximate);
+        var hit = Assert.Single(latestPage.Rows);
+        Assert.Equal(expectedRow.MessageId, hit.Row.MessageId);
+        Assert.Equal("alphabet", hit.HighlightedQuery);
+        Assert.Contains(hit.Snippet, s => s.IsMatch && s.Text == "alphabet");
     }
 
     // ----- Helpers -----
@@ -251,25 +305,29 @@ public class ChatSearchServiceTests
         public Guid? LastRoomId;
         public int LastTake;
         public int LastOffset;
-        public TimeSpan FtsDelay;
+        public Func<string, CancellationToken, Task<IReadOnlyList<ChatSearchRow>>>? OnFtsSearch { get; set; }
         public IReadOnlyList<ChatSearchRow> FtsResponse { get; set; } = Array.Empty<ChatSearchRow>();
         public IReadOnlyList<ChatSearchRow> LikeResponse { get; set; } = Array.Empty<ChatSearchRow>();
 
         public async Task<IReadOnlyList<ChatSearchRow>> SearchByFtsAsync(
             string phrase, Guid? roomId, int take, int offset, CancellationToken cancellationToken)
         {
-            FtsCalls++;
+            Interlocked.Increment(ref FtsCalls);
             LastRoomId = roomId;
             LastTake = take;
             LastOffset = offset;
-            if (FtsDelay > TimeSpan.Zero) await Task.Delay(FtsDelay, cancellationToken);
+            if (OnFtsSearch is not null)
+            {
+                return await OnFtsSearch(phrase, cancellationToken);
+            }
+
             return FtsResponse;
         }
 
         public async Task<IReadOnlyList<ChatSearchRow>> SearchByLikeAsync(
             string likePattern, Guid? roomId, int take, int offset, CancellationToken cancellationToken)
         {
-            LikeCalls++;
+            Interlocked.Increment(ref LikeCalls);
             LastRoomId = roomId;
             LastTake = take;
             LastOffset = offset;

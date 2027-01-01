@@ -8,7 +8,9 @@ public sealed class ThreadReplyItemViewModel
     {
         Message = message;
         Depth = Math.Clamp(depth, 0, 8);
-        IsMine = currentAccountId is { } id && id != Guid.Empty && message.Sender?.AccountId == id;
+        IsMine = currentAccountId is { } id
+            && id != Guid.Empty
+            && (message.Sender?.AccountId == id || message.Sender?.Account?.Id == id);
         SenderName = message.Sender?.Nick
             ?? message.Sender?.Username
             ?? message.Sender?.Account?.Nick

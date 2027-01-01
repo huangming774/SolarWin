@@ -15,8 +15,10 @@ namespace SolarWin.Helpers;
 public static class OfflineCache
 {
     private static readonly object PublicationLock = new();
-    private static long _generation;
-    internal static long Generation => Interlocked.Read(ref _generation);
+    private static readonly Dictionary<string, long> KeyRemoveWatermarks = new(StringComparer.Ordinal);
+    private static long _epoch;
+    private static long _clearWatermark;
+    internal static long Generation => Interlocked.Read(ref _epoch);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -78,7 +80,8 @@ public static class OfflineCache
 
             lock (PublicationLock)
             {
-                if (generation == _generation)
+                var keyWatermark = KeyRemoveWatermarks.TryGetValue(key, out var kw) ? kw : 0L;
+                if (generation >= _clearWatermark && generation >= keyWatermark)
                 {
                     File.Move(temporary, path, overwrite: true);
                 }
@@ -162,12 +165,21 @@ public static class OfflineCache
 
     public static void Remove(string key)
     {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return;
+        }
+
         try
         {
             var path = PathFor(key);
-            if (File.Exists(path))
+            lock (PublicationLock)
             {
-                File.Delete(path);
+                KeyRemoveWatermarks[key] = Interlocked.Increment(ref _epoch);
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
             }
         }
         catch
@@ -180,7 +192,8 @@ public static class OfflineCache
     {
         lock (PublicationLock)
         {
-            Interlocked.Increment(ref _generation);
+            KeyRemoveWatermarks.Clear();
+            _clearWatermark = Interlocked.Increment(ref _epoch);
             return ClearJsonFiles(AppPaths.CacheDirectory);
         }
     }

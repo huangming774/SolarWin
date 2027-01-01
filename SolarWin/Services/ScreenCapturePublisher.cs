@@ -147,12 +147,16 @@ internal sealed class ScreenCapturePublisher : IAsyncDisposable
                 }
 
                 // LiveKit's current FFI has no texture-handle input, so this is the sole GPU -> CPU boundary.
-                // Read into the active double-buffer slot and SIMD-compare against the last sent frame;
-                // completely static frames are throttled down to a 1 fps keepalive without re-encoding.
+                // Read into the active double-buffer slot, probe a sparse 64-point stride first so active
+                // mid-screen motion bails in nanoseconds without scanning static top chrome, and fall back
+                // to full SIMD comparison so completely static frames throttle to a 1 fps keepalive.
                 _scaledFrame.GetPixelBytes(currentBuffer);
                 Interlocked.Exchange(ref _lastFrameTick, now);
 
-                if (PcmAudioSimd.ShouldSkipStaticFrame(
+                if (_hasPreviousFrame
+                    && now - _lastSentTick < StaticFrameKeepAliveIntervalMs
+                    && HasIdenticalSampledStride(currentBytes, previousBytes)
+                    && PcmAudioSimd.ShouldSkipStaticFrame(
                         currentBytes,
                         previousBytes,
                         _hasPreviousFrame,
@@ -178,6 +182,32 @@ internal sealed class ScreenCapturePublisher : IAsyncDisposable
             frame?.Dispose();
             if (ownsProcessingGate) Interlocked.Exchange(ref _processingFrame, 0);
         }
+    }
+
+    private static bool HasIdenticalSampledStride(ReadOnlySpan<byte> current, ReadOnlySpan<byte> previous)
+    {
+        if (current.Length != previous.Length)
+        {
+            return false;
+        }
+
+        var wordsA = MemoryMarshal.Cast<byte, ulong>(current);
+        var wordsB = MemoryMarshal.Cast<byte, ulong>(previous);
+        if (wordsA.Length < 64)
+        {
+            return true;
+        }
+
+        var step = wordsA.Length / 64;
+        for (var idx = step / 2; idx < wordsA.Length; idx += step)
+        {
+            if (wordsA[idx] != wordsB[idx])
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void StopCore()

@@ -11,6 +11,8 @@ namespace SolarWin.Views;
 
 public sealed partial class WeatherPage : Page
 {
+    private int _layoutBucket = -1;
+
     public WeatherViewModel ViewModel { get; }
 
     public WeatherPage()
@@ -22,15 +24,25 @@ public sealed partial class WeatherPage : Page
         HourlyScroll.RegisterPropertyChangedCallback(ScrollViewer.ScrollableWidthProperty, OnHourlyScrollMetricsChanged);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-        SizeChanged += (_, args) => UpdateLayout(args.NewSize.Width);
+        SizeChanged += OnPageSizeChanged;
     }
+
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs args)
+        => UpdateLayout(args.NewSize.Width);
 
     private async void OnLoaded(object sender, RoutedEventArgs args)
     {
         UpdateLayout(ActualWidth);
+        ViewModel.DailyForecast.CollectionChanged -= OnDailyForecastChanged;
         ViewModel.DailyForecast.CollectionChanged += OnDailyForecastChanged;
         UpdateForecastPresentation();
-        await ViewModel.RefreshIfStaleAsync();
+        try
+        {
+            await ViewModel.RefreshIfStaleAsync();
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs args)
@@ -42,8 +54,20 @@ public sealed partial class WeatherPage : Page
 
     private void UpdateLayout(double width)
     {
-        var compact = width < 620;
-        var stackToolbar = width < 380;
+        if (width <= 0)
+        {
+            return;
+        }
+
+        var bucket = width < 380 ? 0 : width < 620 ? 1 : width < 880 ? 2 : 3;
+        if (_layoutBucket == bucket)
+        {
+            return;
+        }
+
+        _layoutBucket = bucket;
+        var compact = bucket < 2;
+        var stackToolbar = bucket == 0;
         WeatherLayout.Padding = compact ? new Thickness(16, 14, 16, 0) : new Thickness(24, 18, 24, 0);
         WeatherToolbar.RowSpacing = stackToolbar ? 10 : 0;
         Grid.SetColumn(SearchPanel, stackToolbar ? 0 : 1);
@@ -56,7 +80,7 @@ public sealed partial class WeatherPage : Page
         WeatherIllustration.Width = compact ? 126 : 172;
         WeatherIllustration.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 12, 0);
 
-        var showSideBySide = width >= 880;
+        var showSideBySide = bucket == 3;
         ForecastLayout.ColumnSpacing = showSideBySide ? 13 : 0;
         ForecastLayout.RowSpacing = showSideBySide ? 0 : 13;
         DetailsColumn.Width = showSideBySide ? new GridLength(2, GridUnitType.Star) : new GridLength(0);

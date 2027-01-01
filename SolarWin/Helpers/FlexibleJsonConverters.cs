@@ -186,7 +186,7 @@ public sealed class FlexibleBoolConverter : JsonConverter<bool>
         => writer.WriteBooleanValue(value);
 }
 
-/// <summary>Null / empty numeric strings → 0 for non-nullable ints.</summary>
+/// <summary>Null / empty numeric strings → 0 for non-nullable ints; clamps out-of-range numbers instead of wrapping.</summary>
 public sealed class FlexibleInt32Converter : JsonConverter<int>
 {
     public override int Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
@@ -196,7 +196,25 @@ public sealed class FlexibleInt32Converter : JsonConverter<int>
             case JsonTokenType.Null:
                 return 0;
             case JsonTokenType.Number:
-                return reader.TryGetInt32(out var n) ? n : (int)reader.GetDouble();
+            {
+                if (reader.TryGetInt32(out var n))
+                {
+                    return n;
+                }
+
+                if (reader.TryGetInt64(out var l))
+                {
+                    return l > int.MaxValue ? int.MaxValue : l < int.MinValue ? int.MinValue : (int)l;
+                }
+
+                var d = reader.GetDouble();
+                if (double.IsNaN(d))
+                {
+                    return 0;
+                }
+
+                return d >= int.MaxValue ? int.MaxValue : d <= int.MinValue ? int.MinValue : (int)Math.Truncate(d);
+            }
             case JsonTokenType.String:
             {
                 var s = reader.GetString();
@@ -205,7 +223,22 @@ public sealed class FlexibleInt32Converter : JsonConverter<int>
                     return 0;
                 }
 
-                return int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : 0;
+                if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
+                {
+                    return v;
+                }
+
+                if (long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var lv))
+                {
+                    return lv > int.MaxValue ? int.MaxValue : lv < int.MinValue ? int.MinValue : (int)lv;
+                }
+
+                if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var dv) && !double.IsNaN(dv))
+                {
+                    return dv >= int.MaxValue ? int.MaxValue : dv <= int.MinValue ? int.MinValue : (int)Math.Truncate(dv);
+                }
+
+                return 0;
             }
             default:
                 reader.Skip();
@@ -215,6 +248,50 @@ public sealed class FlexibleInt32Converter : JsonConverter<int>
 
     public override void Write(Utf8JsonWriter writer, int value, JsonSerializerOptions options)
         => writer.WriteNumberValue(value);
+}
+
+/// <summary>
+/// Accepts JSON string, integer/number, or boolean for fields whose OpenAPI contract uses integer enum codes
+/// while some gateway deployments return string enum names (e.g. SessionType / AuthorizedAppType / CalendarEventType).
+/// </summary>
+public sealed class FlexibleStringConverter : JsonConverter<string?>
+{
+    public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonTokenType.Null:
+                return null;
+            case JsonTokenType.String:
+                return reader.GetString();
+            case JsonTokenType.Number:
+                if (reader.TryGetInt64(out var l))
+                {
+                    return l.ToString(CultureInfo.InvariantCulture);
+                }
+
+                return reader.GetDouble().ToString(CultureInfo.InvariantCulture);
+            case JsonTokenType.True:
+                return "true";
+            case JsonTokenType.False:
+                return "false";
+            default:
+                reader.Skip();
+                return null;
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, string? value, JsonSerializerOptions options)
+    {
+        if (value is null)
+        {
+            writer.WriteNullValue();
+        }
+        else
+        {
+            writer.WriteStringValue(value);
+        }
+    }
 }
 
 /// <summary>Accept Guid as string; empty / invalid → Guid.Empty.</summary>

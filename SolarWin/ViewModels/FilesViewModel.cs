@@ -88,7 +88,7 @@ public partial class FilesViewModel : ObservableObject
         OnPropertyChanged(nameof(CurrentParentId));
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAsync()
     {
         var loadVersion = ++_folderVersion;
@@ -118,28 +118,51 @@ public partial class FilesViewModel : ObservableObject
                 return;
             }
 
-            var items = list
+            var sorted = list
                 .OrderByDescending(f => f.IsFolder)
                 .ThenByDescending(f => f.UpdatedAt ?? f.CreatedAt)
-                .ThenBy(f => f.Name)
-                .Select(file => new FileItemViewModel(file))
-                .ToList();
+                .ThenBy(f => f.Name);
 
-            if (changingFolder)
+            if (changingFolder || Files.Count == 0)
             {
-                Files.ReplaceAll(items);
+                Files.ReplaceAll(sorted.Select(static file => new FileItemViewModel(file)));
             }
             else
             {
-                ListReconciliation.Apply(Files, items, item => item.Id, (old, next) =>
-                    old.Name == next.Name && old.IsFolder == next.IsFolder && old.MimeType == next.MimeType
-                    && old.File.Size == next.File.Size && old.File.UpdatedAt == next.File.UpdatedAt
-                    && old.File.CreatedAt == next.File.CreatedAt && old.File.Hash == next.File.Hash
-                    && old.DownloadUrl == next.DownloadUrl && old.VideoSource == next.VideoSource
-                    && old.FullImageSource == next.FullImageSource
-                    && (old.ThumbnailUrl == next.ThumbnailUrl || next.IsVideo && next.ThumbnailUrl is null));
-                if (SelectedFile is { } selected && !Files.Contains(selected)) SelectedFile = null;
+                var existingById = new Dictionary<string, FileItemViewModel>(Files.Count, StringComparer.Ordinal);
+                for (var i = 0; i < Files.Count; i++)
+                {
+                    var row = Files[i];
+                    if (!string.IsNullOrEmpty(row.Id))
+                    {
+                        existingById.TryAdd(row.Id, row);
+                    }
+                }
+
+                var items = new List<FileItemViewModel>(list.Count);
+                foreach (var file in sorted)
+                {
+                    if (!string.IsNullOrEmpty(file.Id)
+                        && existingById.TryGetValue(file.Id, out var existing)
+                        && CanReuseFileItem(existing, file))
+                    {
+                        items.Add(existing);
+                    }
+                    else
+                    {
+                        items.Add(new FileItemViewModel(file));
+                    }
+                }
+
+                ListReconciliation.Apply(Files, items, static item => item.Id, static (old, next) => ReferenceEquals(old, next));
+                if (SelectedFile is { } selected && !Files.Contains(selected))
+                {
+                    SelectedFile = !string.IsNullOrEmpty(selected.Id)
+                        ? Files.FirstOrDefault(f => string.Equals(f.Id, selected.Id, StringComparison.Ordinal))
+                        : null;
+                }
             }
+
             _displayedFolder = folder;
             RefreshOnEntry.MarkLoaded();
             RebuildFolderTargets();
@@ -160,6 +183,17 @@ public partial class FilesViewModel : ObservableObject
             StatusMessage = Files.Count == 0 ? "加载失败" : "刷新失败，正在显示上次的文件列表";
             _toast.Error("文件列表加载失败");
         }
+        catch (Exception ex)
+        {
+            if (loadVersion != _folderVersion)
+            {
+                return;
+            }
+
+            ErrorMessage = ex.Message;
+            StatusMessage = Files.Count == 0 ? "加载失败" : "刷新失败，正在显示上次的文件列表";
+            _toast.Error("文件列表加载失败");
+        }
         finally
         {
             if (loadVersion == _folderVersion)
@@ -169,7 +203,34 @@ public partial class FilesViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    private static bool CanReuseFileItem(FileItemViewModel existing, SnCloudFile incoming)
+    {
+        var old = existing.File;
+        var expectedName = string.IsNullOrWhiteSpace(incoming.Name)
+            ? (incoming.IsFolder ? "文件夹" : "未命名")
+            : incoming.Name!;
+
+        if (existing.IsFolder != incoming.IsFolder
+            || !string.Equals(existing.Name, expectedName, StringComparison.Ordinal)
+            || !string.Equals(old.MimeType ?? string.Empty, incoming.MimeType ?? string.Empty, StringComparison.Ordinal)
+            || old.Size != incoming.Size
+            || old.UpdatedAt != incoming.UpdatedAt
+            || old.CreatedAt != incoming.CreatedAt
+            || !string.Equals(old.Hash, incoming.Hash, StringComparison.Ordinal)
+            || !string.Equals(old.Url, incoming.Url, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if ((old.FileMeta?.Count ?? 0) != (incoming.FileMeta?.Count ?? 0))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ToggleRecycleBinAsync()
     {
         IsRecycleBinMode = !IsRecycleBinMode;
@@ -187,7 +248,7 @@ public partial class FilesViewModel : ObservableObject
         await LoadAsync().ConfigureAwait(true);
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task OpenItemAsync(FileItemViewModel? item)
     {
         if (item is null || IsRecycleBinMode)
@@ -217,7 +278,7 @@ public partial class FilesViewModel : ObservableObject
         SelectedFile = item;
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task GoUpAsync()
     {
         if (IsRecycleBinMode || _navStack.Count <= 1)
@@ -230,7 +291,7 @@ public partial class FilesViewModel : ObservableObject
         await LoadAsync().ConfigureAwait(true);
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CreateFolderAsync(string? name)
     {
         if (IsRecycleBinMode)
@@ -253,7 +314,15 @@ public partial class FilesViewModel : ObservableObject
             _toast.Success(StatusMessage);
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            ErrorMessage = ex.Message;
+            _toast.Error("创建文件夹失败");
+        }
+        catch (Exception ex)
         {
             ErrorMessage = ex.Message;
             _toast.Error("创建文件夹失败");
@@ -316,7 +385,16 @@ public partial class FilesViewModel : ObservableObject
             _toast.Success(StatusMessage);
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            ErrorMessage = ex.Message;
+            StatusMessage = "上传失败";
+            _toast.Error("上传失败");
+        }
+        catch (Exception ex)
         {
             ErrorMessage = ex.Message;
             StatusMessage = "上传失败";
@@ -328,7 +406,7 @@ public partial class FilesViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RenameAsync(string? newName)
     {
         if (IsRecycleBinMode)
@@ -358,7 +436,15 @@ public partial class FilesViewModel : ObservableObject
             _toast.Success("已重命名");
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            ErrorMessage = ex.Message;
+            _toast.Error("重命名失败");
+        }
+        catch (Exception ex)
         {
             ErrorMessage = ex.Message;
             _toast.Error("重命名失败");
@@ -369,7 +455,7 @@ public partial class FilesViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RecycleSelectedAsync()
     {
         if (IsRecycleBinMode)
@@ -394,7 +480,15 @@ public partial class FilesViewModel : ObservableObject
             SelectedFile = null;
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            ErrorMessage = ex.Message;
+            _toast.Error("删除失败");
+        }
+        catch (Exception ex)
         {
             ErrorMessage = ex.Message;
             _toast.Error("删除失败");
@@ -405,7 +499,7 @@ public partial class FilesViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RestoreSelectedAsync()
     {
         if (!IsRecycleBinMode)
@@ -430,7 +524,15 @@ public partial class FilesViewModel : ObservableObject
             SelectedFile = null;
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            ErrorMessage = ex.Message;
+            _toast.Error("恢复失败");
+        }
+        catch (Exception ex)
         {
             ErrorMessage = ex.Message;
             _toast.Error("恢复失败");
@@ -441,7 +543,7 @@ public partial class FilesViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeletePermanentlyAsync()
     {
         if (!IsRecycleBinMode)
@@ -466,7 +568,15 @@ public partial class FilesViewModel : ObservableObject
             SelectedFile = null;
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            ErrorMessage = ex.Message;
+            _toast.Error("永久删除失败");
+        }
+        catch (Exception ex)
         {
             ErrorMessage = ex.Message;
             _toast.Error("永久删除失败");
@@ -517,7 +627,15 @@ public partial class FilesViewModel : ObservableObject
             SelectedFile = null;
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            ErrorMessage = ex.Message;
+            _toast.Error("移动失败");
+        }
+        catch (Exception ex)
         {
             ErrorMessage = ex.Message;
             _toast.Error("移动失败");

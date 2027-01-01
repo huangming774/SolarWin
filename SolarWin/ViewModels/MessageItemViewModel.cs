@@ -130,14 +130,16 @@ public partial class MessageItemViewModel : ObservableObject
             }
         }
 
+        var meta = message.Meta is { Count: > 0 } m ? m : null;
+
         // meta may contain file ids: meta.file_id / meta.attachment_ids
-        if (_attachments is null && message.Meta is { Count: > 0 })
+        if (_attachments is null && meta is not null)
         {
-            TryAddFromMeta(message.Meta, isImageType);
+            TryAddFromMeta(meta, isImageType);
         }
 
         // Rich embeds (Survey, 支票, 位置, 日程, 作品状态)
-        var parsedEmbeds = ChatComposerRules.ExtractMessageEmbeds(message);
+        var parsedEmbeds = meta is not null ? ChatComposerRules.ExtractMessageEmbeds(message) : [];
         if (parsedEmbeds.Count > 0)
         {
             _embeds = new ObservableCollection<MessageEmbedCardViewModel>();
@@ -152,14 +154,14 @@ public partial class MessageItemViewModel : ObservableObject
         // Voice message detection (POST /messages/voice or meta.voice_url)
         var isExplicitVoiceType = string.Equals(message.Type, "voice", StringComparison.OrdinalIgnoreCase)
             || string.Equals(message.Type, "audio", StringComparison.OrdinalIgnoreCase);
-        var metaVoiceUrl = TryExtractVoiceUrlFromMeta(message.Meta);
+        var metaVoiceUrl = meta is not null ? TryExtractVoiceUrlFromMeta(meta) : null;
         if (isExplicitVoiceType || !string.IsNullOrWhiteSpace(metaVoiceUrl))
         {
             VoiceMediaUrl = metaVoiceUrl
                 ?? ResolveFirstAudioAttachmentUrl(message.Attachments)
                 ?? (_attachments is { Count: > 0 } ? _attachments[0].Url : null);
             IsVoiceMessage = true;
-            VoiceDurationText = FormatVoiceDurationFromMeta(message.Meta);
+            VoiceDurationText = meta is not null ? FormatVoiceDurationFromMeta(meta) : string.Empty;
 
             // Avoid rendering both the dedicated voice player card and a duplicate generic file chip.
             if (isExplicitVoiceType
@@ -193,9 +195,9 @@ public partial class MessageItemViewModel : ObservableObject
         HasImages = hasImages;
 
         // Pre-seed stickers from meta.sticker_id when present (rare; usually markdown only).
-        if (_stickers is null && message.Meta is { Count: > 0 })
+        if (_stickers is null && meta is not null)
         {
-            TrySeedStickerFromMeta(message.Meta);
+            TrySeedStickerFromMeta(meta);
         }
 
         if (_stickers is { Count: > 0 })
@@ -550,7 +552,7 @@ public partial class MessageItemViewModel : ObservableObject
         HasCopyableText ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>Full placeholders like <c>:prefix+slug:</c> still needing image resolve.</summary>
-    public IReadOnlyList<string> StickerPlaceholders { get; }
+    public IReadOnlyList<string> StickerPlaceholders { get; private set; }
 
     /// <summary>True when the bubble is only stickers (no leftover text / file attachments).</summary>
     public bool IsStickerOnly { get; private set; }
@@ -617,16 +619,64 @@ public partial class MessageItemViewModel : ObservableObject
 
     public void ApplyEditedContent(string text)
     {
-        Message.Content = text;
-        var placeholders = ExtractStickerPlaceholders(text ?? string.Empty);
-        // StickerPlaceholders is init-only; rebuild display text only.
+        var raw = text ?? string.Empty;
+        Message.Content = raw;
+        var placeholders = ExtractStickerPlaceholders(raw);
+        StickerPlaceholders = placeholders;
         var stripped = placeholders.Count > 0
-            ? StripStickerPlaceholders(text ?? string.Empty).Trim()
-            : (text ?? string.Empty);
+            ? StripStickerPlaceholders(raw).Trim()
+            : raw;
         Content = stripped;
         HasText = !string.IsNullOrWhiteSpace(Content);
         TextOpacity = HasText ? 1.0 : 0.0;
+        IsStickerOnly = placeholders.Count > 0 && !HasText && !HasAttachments && !HasEmbeds && !IsVoiceMessage;
+
+        if (placeholders.Count == 0)
+        {
+            if (_stickers is { Count: > 0 })
+            {
+                _stickers.Clear();
+            }
+
+            RefreshStickerFlags();
+        }
+        else
+        {
+            List<(string Placeholder, string FileId)>? retained = null;
+            if (_stickers is { Count: > 0 })
+            {
+                for (var i = 0; i < _stickers.Count; i++)
+                {
+                    var old = _stickers[i];
+                    if (string.IsNullOrWhiteSpace(old.FileId)) continue;
+                    for (var j = 0; j < placeholders.Count; j++)
+                    {
+                        if (string.Equals(placeholders[j], old.Placeholder, StringComparison.OrdinalIgnoreCase))
+                        {
+                            (retained ??= []).Add((placeholders[j], old.FileId));
+                            break;
+                        }
+                    }
+                }
+
+                _stickers.Clear();
+            }
+
+            if (retained is not null)
+            {
+                var large = IsStickerOnly || placeholders.Count <= 1;
+                for (var i = 0; i < retained.Count; i++)
+                {
+                    EnsureStickerSlot(retained[i].Placeholder, retained[i].FileId, large);
+                }
+            }
+
+            RefreshStickerFlags();
+        }
+
         RefreshContentBlocks();
+        OnPropertyChanged(nameof(StickerPlaceholders));
+        OnPropertyChanged(nameof(IsStickerOnly));
         OnPropertyChanged(nameof(Content));
         OnPropertyChanged(nameof(HasText));
         OnPropertyChanged(nameof(HasPlainText));
@@ -636,6 +686,8 @@ public partial class MessageItemViewModel : ObservableObject
         OnPropertyChanged(nameof(ContentBlocksVisibility));
         OnPropertyChanged(nameof(HasCopyableText));
         OnPropertyChanged(nameof(CopyActionVisibility));
+        OnPropertyChanged(nameof(IsPlainTextMessage));
+        OnPropertyChanged(nameof(IsSingleImageMessage));
     }
 
     private void ApplyPreparedContentBlocks(

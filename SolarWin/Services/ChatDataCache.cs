@@ -36,6 +36,7 @@ public sealed class ChatDataCache : IChatDataCache
     }
 
     private List<SnChatRoom> _rooms = [];
+    private readonly Dictionary<Guid, SnChatRoom> _roomsById = [];
     private DateTimeOffset? _roomsLoadedAt;
     private Dictionary<string, ChatSummaryResponse> _summary = new(StringComparer.OrdinalIgnoreCase);
     private DateTimeOffset? _summaryLoadedAt;
@@ -117,6 +118,7 @@ public sealed class ChatDataCache : IChatDataCache
     {
         _accountVersion++;
         _rooms = [];
+        _roomsById.Clear();
         _roomsLoadedAt = null;
         _summary = new Dictionary<string, ChatSummaryResponse>(StringComparer.OrdinalIgnoreCase);
         _summaryLoadedAt = null;
@@ -151,6 +153,32 @@ public sealed class ChatDataCache : IChatDataCache
         }
     }
 
+    public bool TryGetRoom(Guid roomId, out SnChatRoom? room)
+    {
+        if (roomId == Guid.Empty)
+        {
+            room = null;
+            return false;
+        }
+
+        lock (_gate)
+        {
+            return _roomsById.TryGetValue(roomId, out room);
+        }
+    }
+
+    private void RebuildRoomIndex_NoLock()
+    {
+        _roomsById.Clear();
+        foreach (var room in _rooms)
+        {
+            if (room.Id != Guid.Empty)
+            {
+                _roomsById[room.Id] = room;
+            }
+        }
+    }
+
     public async ValueTask SetRoomsAsync(
         IReadOnlyList<SnChatRoom> rooms,
         bool persistSqlite = true,
@@ -163,6 +191,7 @@ public sealed class ChatDataCache : IChatDataCache
         {
             if (expectedWriter is not null && !ReferenceEquals(expectedWriter, CaptureWriter())) return;
             _rooms = rooms.ToList();
+            RebuildRoomIndex_NoLock();
             _roomsLoadedAt = DateTimeOffset.UtcNow;
             summarySnapshot = new Dictionary<string, ChatSummaryResponse>(_summary, StringComparer.OrdinalIgnoreCase);
         }
@@ -379,6 +408,7 @@ public sealed class ChatDataCache : IChatDataCache
                 }
 
                 _rooms = rooms;
+                RebuildRoomIndex_NoLock();
                 _summary = summary;
                 // Stale so UI soft-refreshes from network.
                 _roomsLoadedAt = DateTimeOffset.UtcNow - DefaultListTtl - TimeSpan.FromSeconds(1);

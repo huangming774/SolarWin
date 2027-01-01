@@ -20,6 +20,8 @@ public partial class AiViewModel : ObservableObject
     /// <summary>Session caps — singleton VM lives for the whole process; text is cheap but unbounded isn't.</summary>
     private const int MaxHistoryTurns = 160;
     private const int MaxBubbles = 160;
+    private const string ConversationCachePrefix = "ai_conversation_v1_";
+    private static readonly TimeSpan ConversationCacheTtl = TimeSpan.FromDays(7);
 
     private readonly AiToolOrchestrator _orchestrator;
     private readonly IRoomLocalStore _rooms;
@@ -29,6 +31,10 @@ public partial class AiViewModel : ObservableObject
     private CancellationTokenSource? _sendCts;
     private readonly List<AiChatTurn> _history = [];
     private int _chatGeneration;
+    private int _accountGeneration;
+    private int _roomsLoadGeneration;
+    private Guid? _boundAccountId;
+    private bool _hasBoundAccount;
     private AiQuickActionRequest? _queuedAction;
 
     public AiViewModel(
@@ -200,23 +206,189 @@ public partial class AiViewModel : ObservableObject
         }
     }
 
-    private void OnAuthenticationChanged()
+    public void BindAccount(Guid? accountId)
+    {
+        var effectiveAccountId = _auth.IsAuthenticated ? accountId : accountId;
+        if (_hasBoundAccount && _boundAccountId == effectiveAccountId)
+        {
+            RefreshAuthDependentUi();
+            return;
+        }
+
+        var previousAccountId = _hasBoundAccount ? _boundAccountId : null;
+        var accountGen = Interlocked.Increment(ref _accountGeneration);
+        var chatGen = Interlocked.Increment(ref _chatGeneration);
+        Interlocked.Increment(ref _roomsLoadGeneration);
+        CancelSendInternal();
+
+        void ApplyAccountSwitch()
+        {
+            if (accountGen != Volatile.Read(ref _accountGeneration))
+            {
+                return;
+            }
+
+            if (previousAccountId is { } prevId && prevId != Guid.Empty && !IsSending && _history.Count > 0)
+            {
+                SaveConversationSnapshot(prevId);
+            }
+
+            _boundAccountId = effectiveAccountId;
+            _hasBoundAccount = true;
+            _queuedAction = null;
+            IsSending = false;
+            Draft = string.Empty;
+            _history.Clear();
+            Messages.Clear();
+            Rooms.Clear();
+            SelectedRoomIndex = -1;
+            ErrorMessage = null;
+            StatusText = HasApiConfig
+                ? $"模型 {ModelName} · 就绪{(Use1MContext ? " · 1M 上下文" : string.Empty)} · 流式"
+                : "请填写 API URL、Key 与模型名称（无默认模型）";
+
+            RefreshAuthDependentUi();
+
+            if (effectiveAccountId is { } nextId && nextId != Guid.Empty)
+            {
+                _ = RestoreConversationForAccountAsync(nextId, accountGen, chatGen);
+                if (CanUseLocalChat)
+                {
+                    _ = RefreshRoomsAsync();
+                }
+            }
+        }
+
+        if (App.DispatcherQueue is { } dq && !dq.HasThreadAccess)
+        {
+            dq.TryEnqueue(ApplyAccountSwitch);
+        }
+        else
+        {
+            ApplyAccountSwitch();
+        }
+    }
+
+    private void RefreshAuthDependentUi()
     {
         OnPropertyChanged(nameof(CanUseLocalChat));
         OnPropertyChanged(nameof(LocalChatStatusText));
+        SendCommand.NotifyCanExecuteChanged();
         SummarizeRoomCommand.NotifyCanExecuteChanged();
         TranslateRoomCommand.NotifyCanExecuteChanged();
+    }
 
+    private void OnAuthenticationChanged()
+    {
+        var nextAccount = _auth.IsAuthenticated ? _auth.CurrentAccount?.Id : null;
+        if (!_hasBoundAccount || _boundAccountId != nextAccount)
+        {
+            BindAccount(nextAccount);
+            return;
+        }
+
+        RefreshAuthDependentUi();
         if (!_auth.IsAuthenticated)
         {
-            NewChat();
-            Draft = string.Empty;
             Rooms.Clear();
             SelectedRoomIndex = -1;
             return;
         }
 
-        _ = RefreshRoomsAsync();
+        if (CanUseLocalChat)
+        {
+            _ = RefreshRoomsAsync();
+        }
+    }
+
+    private static string? ConversationCacheKey(Guid? accountId)
+        => accountId is { } id && id != Guid.Empty
+            ? ConversationCachePrefix + id.ToString("N")
+            : null;
+
+    private void SaveConversationSnapshot(Guid? accountId)
+    {
+        if (ConversationCacheKey(accountId) is not { } key)
+        {
+            return;
+        }
+
+        if (_history.Count == 0 && Messages.Count == 0)
+        {
+            OfflineCache.Remove(key);
+            return;
+        }
+
+        var snapshot = new PersistedAiConversation
+        {
+            History = _history.TakeLast(MaxHistoryTurns).ToArray(),
+            Bubbles = Messages
+                .TakeLast(MaxBubbles)
+                .Select(static b => new PersistedAiBubble
+                {
+                    IsUser = b.IsUser,
+                    RoleLabel = b.RoleLabel,
+                    Content = b.Content,
+                    TimeText = b.TimeText,
+                    ModelHint = b.ModelHint,
+                    ReasoningText = b.ReasoningText,
+                    HasReasoning = b.HasReasoning,
+                    IsError = b.IsError,
+                })
+                .ToArray(),
+        };
+        OfflineCache.SetJsonInBackground(key, snapshot, ConversationCacheTtl);
+    }
+
+    private async Task RestoreConversationForAccountAsync(Guid accountId, int expectedAccountGen, int expectedChatGen)
+    {
+        if (ConversationCacheKey(accountId) is not { } key)
+        {
+            return;
+        }
+
+        try
+        {
+            var (found, snapshot) = await OfflineCache.TryGetJsonAsync<PersistedAiConversation>(key).ConfigureAwait(true);
+            if (!found
+                || snapshot is null
+                || expectedAccountGen != Volatile.Read(ref _accountGeneration)
+                || expectedChatGen != Volatile.Read(ref _chatGeneration)
+                || _boundAccountId != accountId
+                || IsSending
+                || _history.Count > 0
+                || Messages.Count > 0)
+            {
+                return;
+            }
+
+            if (snapshot.History is { Length: > 0 })
+            {
+                _history.AddRange(snapshot.History.TakeLast(MaxHistoryTurns));
+            }
+
+            if (snapshot.Bubbles is { Length: > 0 })
+            {
+                foreach (var b in snapshot.Bubbles.TakeLast(MaxBubbles))
+                {
+                    Messages.Add(new AiBubbleItem
+                    {
+                        IsUser = b.IsUser,
+                        RoleLabel = b.RoleLabel ?? (b.IsUser ? "我" : "助手"),
+                        Content = b.Content ?? string.Empty,
+                        TimeText = b.TimeText ?? string.Empty,
+                        ModelHint = b.ModelHint,
+                        ReasoningText = b.ReasoningText,
+                        HasReasoning = b.HasReasoning,
+                        IsError = b.IsError,
+                    });
+                }
+            }
+        }
+        catch
+        {
+            // Corrupt or outdated snapshot is ignored.
+        }
     }
 
     public void LoadSettingsFromStore()
@@ -273,34 +445,70 @@ public partial class AiViewModel : ObservableObject
     [RelayCommand]
     private void NewChat()
     {
-        _chatGeneration++;
-        _sendCts?.Cancel();
+        Interlocked.Increment(ref _chatGeneration);
+        CancelSendInternal();
         IsSending = false;
         _history.Clear();
         Messages.Clear();
         ErrorMessage = null;
         StatusText = "新对话";
+        if (ConversationCacheKey(_boundAccountId ?? _auth.CurrentAccount?.Id) is { } key)
+        {
+            OfflineCache.Remove(key);
+        }
     }
 
     [RelayCommand]
-    private void CancelSend() => _sendCts?.Cancel();
+    private void CancelSend() => CancelSendInternal();
 
-    [RelayCommand]
-    private async Task RefreshRoomsAsync()
+    private void CancelSendInternal()
     {
-        Rooms.Clear();
-        SelectedRoomIndex = -1;
-        if (!CanUseLocalChat)
+        var cts = Interlocked.Exchange(ref _sendCts, null);
+        if (cts is null)
         {
             return;
         }
 
         try
         {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        cts.Dispose();
+    }
+
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
+    private async Task RefreshRoomsAsync()
+    {
+        var roomsGen = Interlocked.Increment(ref _roomsLoadGeneration);
+        var accountGen = Volatile.Read(ref _accountGeneration);
+        var expectedAccount = _boundAccountId ?? (_auth.IsAuthenticated ? _auth.CurrentAccount?.Id : null);
+
+        if (!CanUseLocalChat || expectedAccount is null)
+        {
+            Rooms.Clear();
+            SelectedRoomIndex = -1;
+            return;
+        }
+
+        try
+        {
             var rooms = await _rooms
-                .GetRoomsOrderedAsync(expectedAccountId: _auth.CurrentAccount?.Id)
+                .GetRoomsOrderedAsync(expectedAccountId: expectedAccount)
                 .ConfigureAwait(true);
 
+            if (accountGen != Volatile.Read(ref _accountGeneration)
+                || roomsGen != Volatile.Read(ref _roomsLoadGeneration)
+                || (_boundAccountId ?? _auth.CurrentAccount?.Id) != expectedAccount
+                || !CanUseLocalChat)
+            {
+                return;
+            }
+
+            Rooms.Clear();
             foreach (var room in rooms.Take(AiLocalChatTools.MaxListedRooms))
             {
                 var name = string.IsNullOrWhiteSpace(room.Name) ? "（未命名会话）" : room.Name.Trim();
@@ -310,16 +518,23 @@ public partial class AiViewModel : ObservableObject
             SelectedRoomIndex = Rooms.Count > 0 ? 0 : -1;
             StatusText = Rooms.Count == 0 ? "本机没有已保存的会话" : $"已载入 {Rooms.Count} 个会话";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
-            StatusText = "读取会话列表失败：" + ex.Message;
+            if (accountGen == Volatile.Read(ref _accountGeneration)
+                && roomsGen == Volatile.Read(ref _roomsLoadGeneration))
+            {
+                StatusText = "读取会话列表失败：" + ex.Message;
+            }
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanRunRoomAction))]
+    [RelayCommand(CanExecute = nameof(CanRunRoomAction), FlowExceptionsToTaskScheduler = true)]
     private Task SummarizeRoomAsync() => RunRoomActionAsync(AiQuickActionKind.Summary);
 
-    [RelayCommand(CanExecute = nameof(CanRunRoomAction))]
+    [RelayCommand(CanExecute = nameof(CanRunRoomAction), FlowExceptionsToTaskScheduler = true)]
     private Task TranslateRoomAsync() => RunRoomActionAsync(AiQuickActionKind.Translate);
 
     private async Task RunRoomActionAsync(AiQuickActionKind kind)
@@ -378,22 +593,27 @@ public partial class AiViewModel : ObservableObject
             return;
         }
 
-        if (startNewChat)
-        {
-            NewChat();
-        }
-
         if (IsSending)
         {
-            _toast.Show("AI 正在回复，请稍后再试");
+            _toast.Show("AI 正在回复，请先等待完成或点击停止");
             return;
         }
 
         var block = LocalChatContextBuilder.Build(request.Messages);
         if (block.IncludedCount == 0)
         {
+            if (startNewChat && Messages.Count == 0)
+            {
+                NewChat();
+            }
+
             Messages.Add(AiBubbleItem.Notice("没有可读取的明文消息（可能尚未解密，或都是附件/系统消息）。"));
             return;
+        }
+
+        if (startNewChat)
+        {
+            NewChat();
         }
 
         var language = string.IsNullOrWhiteSpace(request.TargetLanguage)
@@ -416,7 +636,7 @@ public partial class AiViewModel : ObservableObject
             .ConfigureAwait(true);
     }
 
-    [RelayCommand(CanExecute = nameof(CanSend))]
+    [RelayCommand(CanExecute = nameof(CanSend), FlowExceptionsToTaskScheduler = true)]
     private Task SendAsync()
     {
         var text = Draft.Trim();
@@ -453,11 +673,18 @@ public partial class AiViewModel : ObservableObject
         assistantBubble.Content = string.Empty;
         Messages.Add(assistantBubble);
 
-        _sendCts?.Cancel();
-        _sendCts?.Dispose();
-        _sendCts = new CancellationTokenSource();
-        var ct = _sendCts.Token;
-        var sendGeneration = _chatGeneration;
+        CancelSendInternal();
+        var sendCts = new CancellationTokenSource();
+        _sendCts = sendCts;
+        var ct = sendCts.Token;
+        var sendGeneration = Volatile.Read(ref _chatGeneration);
+        var sendAccountGen = Volatile.Read(ref _accountGeneration);
+        var sendAccountId = _boundAccountId ?? (_auth.IsAuthenticated ? _auth.CurrentAccount?.Id : null);
+
+        bool OwnsTurn() =>
+            sendAccountGen == Volatile.Read(ref _accountGeneration)
+            && (_boundAccountId ?? (_auth.IsAuthenticated ? _auth.CurrentAccount?.Id : null)) == sendAccountId
+            && ViewModelRaceOwnership.OwnsConversation(sendGeneration, Volatile.Read(ref _chatGeneration));
 
         var bufGate = new object();
         var contentBuf = new StringBuilder();
@@ -486,7 +713,7 @@ public partial class AiViewModel : ObservableObject
                 request,
                 delta =>
                 {
-                    if (!ViewModelRaceOwnership.OwnsConversation(sendGeneration, _chatGeneration))
+                    if (!OwnsTurn())
                     {
                         return Task.CompletedTask;
                     }
@@ -529,7 +756,7 @@ public partial class AiViewModel : ObservableObject
                     if (dq is null || !dq.TryEnqueue(() =>
                     {
                         Volatile.Write(ref uiFlushPending, 0);
-                        if (!ViewModelRaceOwnership.OwnsConversation(sendGeneration, _chatGeneration))
+                        if (!OwnsTurn())
                         {
                             return;
                         }
@@ -577,13 +804,19 @@ public partial class AiViewModel : ObservableObject
                 activity =>
                 {
                     // Tool lines are appended to the conversation flow on the UI thread.
-                    App.DispatcherQueue?.TryEnqueue(() => AppendToolActivity(activity, sendGeneration));
+                    App.DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        if (OwnsTurn())
+                        {
+                            AppendToolActivity(activity, sendGeneration);
+                        }
+                    });
                     return Task.CompletedTask;
                 },
                 ct).ConfigureAwait(true);
 
             // Final paint
-            if (!ViewModelRaceOwnership.OwnsConversation(sendGeneration, _chatGeneration))
+            if (!OwnsTurn())
             {
                 return;
             }
@@ -621,6 +854,7 @@ public partial class AiViewModel : ObservableObject
                     _toast.Error(result.Error ?? "AI 请求失败");
                 }
 
+                SaveConversationSnapshot(sendAccountId);
                 return;
             }
 
@@ -654,10 +888,11 @@ public partial class AiViewModel : ObservableObject
             StatusText = effort is null
                 ? $"完成 · {ModelName.Trim()} · {mode}{(Use1MContext ? " · 1M" : string.Empty)}"
                 : $"完成 · {ModelName.Trim()} · 推理 {effort} · {mode}{(Use1MContext ? " · 1M" : string.Empty)}";
+            SaveConversationSnapshot(sendAccountId);
         }
         catch (OperationCanceledException)
         {
-            if (!ViewModelRaceOwnership.OwnsConversation(sendGeneration, _chatGeneration))
+            if (!OwnsTurn())
             {
                 return;
             }
@@ -669,16 +904,18 @@ public partial class AiViewModel : ObservableObject
             }
             else
             {
-                assistantBubble.Content = "（已取消）";
+                assistantBubble.Content = "（已停止）";
             }
 
-            assistantBubble.IsError = true;
-            assistantBubble.RoleLabel = "取消";
-            StatusText = "已取消";
+            assistantBubble.IsError = false;
+            ErrorMessage = null;
+            assistantBubble.RoleLabel = "已停止";
+            StatusText = "已停止";
+            SaveConversationSnapshot(sendAccountId);
         }
         catch (Exception ex)
         {
-            if (!ViewModelRaceOwnership.OwnsConversation(sendGeneration, _chatGeneration))
+            if (!OwnsTurn())
             {
                 return;
             }
@@ -691,10 +928,18 @@ public partial class AiViewModel : ObservableObject
             ErrorMessage = ex.Message;
             StatusText = "发送失败";
             _toast.Error(ex.Message);
+            SaveConversationSnapshot(sendAccountId);
         }
         finally
         {
-            if (ViewModelRaceOwnership.OwnsConversation(sendGeneration, _chatGeneration))
+            if (ReferenceEquals(_sendCts, sendCts))
+            {
+                _sendCts = null;
+            }
+
+            sendCts.Dispose();
+
+            if (OwnsTurn())
             {
                 IsSending = false;
                 TrimHistory();
@@ -738,6 +983,32 @@ public partial class AiViewModel : ObservableObject
         }
 
         return EffortValues[SelectedEffortIndex];
+    }
+
+    internal sealed class PersistedAiConversation
+    {
+        public AiChatTurn[]? History { get; set; }
+
+        public PersistedAiBubble[]? Bubbles { get; set; }
+    }
+
+    internal sealed class PersistedAiBubble
+    {
+        public bool IsUser { get; set; }
+
+        public string? RoleLabel { get; set; }
+
+        public string? Content { get; set; }
+
+        public string? TimeText { get; set; }
+
+        public string? ModelHint { get; set; }
+
+        public string? ReasoningText { get; set; }
+
+        public bool HasReasoning { get; set; }
+
+        public bool IsError { get; set; }
     }
 }
 

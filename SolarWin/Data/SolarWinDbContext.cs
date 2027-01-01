@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using SolarWin.Data.Entities;
 
 namespace SolarWin.Data;
@@ -11,13 +12,22 @@ public sealed class SolarWinDbContext : DbContext
     {
     }
 
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        base.OnConfiguring(optionsBuilder);
+        optionsBuilder.ConfigureWarnings(static w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
+    }
+
     public DbSet<ChatMessageEntity> Messages => Set<ChatMessageEntity>();
+
+    public DbSet<ChatMessagePayloadEntity> MessagePayloads => Set<ChatMessagePayloadEntity>();
 
     public DbSet<ChatRoomEntity> Rooms => Set<ChatRoomEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ConfigureMessages(modelBuilder);
+        ConfigureMessagePayloads(modelBuilder);
         ConfigureRooms(modelBuilder);
     }
 
@@ -33,9 +43,13 @@ public sealed class SolarWinDbContext : DbContext
         e.Property(x => x.MessageId).IsRequired();
         e.Property(x => x.RoomId).IsRequired();
         e.Property(x => x.RoomSequence).IsRequired();
+        e.Property(x => x.CreatedAtUnixMs);
+        e.Property(x => x.EffectiveTimeUnixMs).IsRequired();
         e.Property(x => x.Type).HasMaxLength(64);
         e.Property(x => x.Content);
         e.Property(x => x.SenderId).IsRequired();
+        e.Property(x => x.SenderAccountId).HasMaxLength(64);
+        e.Property(x => x.SenderDisplayName).HasMaxLength(128);
         e.Property(x => x.ClientMessageId).HasMaxLength(128);
         e.Property(x => x.IsEncrypted).IsRequired();
         e.Property(x => x.RepliedMessageId);
@@ -47,9 +61,17 @@ public sealed class SolarWinDbContext : DbContext
         e.Property(x => x.EncryptionEpoch);
         e.Property(x => x.EncryptionMessageType).HasMaxLength(64);
         e.Property(x => x.Nonce).HasMaxLength(128);
-        e.Property(x => x.PayloadJson);
+        e.Property(x => x.PayloadHash).IsRequired();
+        e.Property(x => x.HotPayloadJson).HasColumnName("PayloadJson");
+        e.Ignore(x => x.PayloadJson);
         e.Property(x => x.SyncedAt).IsRequired();
         e.Property(x => x.Source).IsRequired().HasConversion<int>();
+
+        e.HasOne(x => x.ColdPayload)
+            .WithOne()
+            .HasForeignKey<ChatMessagePayloadEntity>(p => p.RowId)
+            .OnDelete(DeleteBehavior.Cascade);
+        e.Navigation(x => x.ColdPayload).AutoInclude();
 
         // 1) Keyset pagination (design v1.0 §2)
         e.HasIndex(x => new { x.RoomId, x.RoomSequence, x.MessageId })
@@ -69,10 +91,24 @@ public sealed class SolarWinDbContext : DbContext
             .HasDatabaseName("UQ_messages_room_client")
             .HasFilter("ClientMessageId IS NOT NULL AND ClientMessageId != ''");
 
-        // 4) Eviction / age scans (design v1.0 §1.7)
-        e.HasIndex(x => new { x.RoomId, x.CreatedAt })
-            .HasDatabaseName("IX_messages_room_created")
-            .IsDescending(false, true);
+        // 4) Hot integer Unix-ms indexes for analytics (covering RoomId + Type + CreatedAtUnixMs) & retention
+        e.HasIndex(x => new { x.RoomId, x.Type, x.CreatedAtUnixMs })
+            .HasDatabaseName("IX_messages_analytics_room_time");
+
+        e.HasIndex(x => new { x.Type, x.CreatedAtUnixMs })
+            .HasDatabaseName("IX_messages_analytics_time");
+
+        e.HasIndex(x => x.EffectiveTimeUnixMs)
+            .HasDatabaseName("IX_messages_effective_time");
+    }
+
+    private static void ConfigureMessagePayloads(ModelBuilder modelBuilder)
+    {
+        var e = modelBuilder.Entity<ChatMessagePayloadEntity>();
+        e.ToTable("chat_message_payloads");
+        e.HasKey(x => x.RowId);
+        e.Property(x => x.RowId).IsRequired().ValueGeneratedNever();
+        e.Property(x => x.PayloadJson);
     }
 
     private static void ConfigureRooms(ModelBuilder modelBuilder)

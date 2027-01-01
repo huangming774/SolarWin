@@ -82,7 +82,7 @@ public partial class ChatDetailViewModel
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanSend), AllowConcurrentExecutions = true)]
+    [RelayCommand(CanExecute = nameof(CanSend), AllowConcurrentExecutions = true, FlowExceptionsToTaskScheduler = true)]
     private Task SendAsync()
     {
         if (!CanSend || RoomId == Guid.Empty)
@@ -112,7 +112,7 @@ public partial class ChatDetailViewModel
         return QueueOutgoingAsync(message, clearComposer: true);
     }
 
-    [RelayCommand(AllowConcurrentExecutions = true)]
+    [RelayCommand(AllowConcurrentExecutions = true, FlowExceptionsToTaskScheduler = true)]
     private Task RetryMessageAsync(MessageItemViewModel? item)
     {
         if (item is not { IsPending: true, IsSendFailed: true } || !Messages.Contains(item)
@@ -225,6 +225,11 @@ public partial class ChatDetailViewModel
         try
         {
             await completion;
+        }
+        catch (OperationCanceledException)
+        {
+            if (!Current()) return;
+            tracker.Publish(entry, ChatSendTracker.Status.Failed);
         }
         catch (Exception ex)
         {

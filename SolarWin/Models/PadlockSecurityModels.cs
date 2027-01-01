@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SolarWin.Helpers;
 
 namespace SolarWin.Models;
 
@@ -49,6 +50,7 @@ public sealed class SnAuthSession
     public Guid Id { get; set; }
 
     [JsonPropertyName("type")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? Type { get; set; }
 
     [JsonPropertyName("last_granted_at")]
@@ -120,6 +122,7 @@ public sealed class AuthorizedAppResponse
     public Guid? AppId { get; set; }
 
     [JsonPropertyName("type")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? Type { get; set; }
 
     [JsonPropertyName("app_slug")]
@@ -181,10 +184,23 @@ public sealed class SnApiKey
     public string? Key { get; set; }
 
     [JsonIgnore]
-    public string DisplaySecret => Secret ?? Token ?? Key ?? string.Empty;
+    public string DisplaySecret => FirstNonEmpty(Secret, Token, Key) ?? string.Empty;
 
     [JsonIgnore]
-    public string DisplayLabel => Label ?? Name ?? Prefix ?? KeyPrefix ?? Id.ToString("D")[..8];
+    public string DisplayLabel => FirstNonEmpty(Label, Name, Prefix, KeyPrefix) ?? Id.ToString("D")[..8];
+
+    private static string? FirstNonEmpty(params ReadOnlySpan<string?> values)
+    {
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
 }
 
 public sealed class CreateApiKeyRequest
@@ -214,9 +230,11 @@ public sealed class SnAccountConnection
     public Guid Id { get; set; }
 
     [JsonPropertyName("provider")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? Provider { get; set; }
 
     [JsonPropertyName("provided_identifier")]
+    [JsonConverter(typeof(FlexibleStringConverter))]
     public string? ProvidedIdentifier { get; set; }
 
     [JsonPropertyName("last_used_at")]

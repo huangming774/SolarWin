@@ -301,50 +301,80 @@ public sealed class Phase1MemoryAndQueueTests
     [Fact]
     public async Task BoundedPriorityWorkQueueThrottlesLowDuringBurstAndReservesHighSlots()
     {
-        using var queue = new BoundedPriorityWorkQueue(
-            maxConcurrency: 3,
-            maxQueueCapacity: 32,
-            maxLowPriorityConcurrency: 3,
-            burstLowPriorityConcurrency: 1);
+        var durationMs = 600;
+        var verified = false;
 
-        queue.NotifyBurstActivity(durationMs: 140);
-        Assert.True(queue.IsBurstThrottled);
-
-        var low1Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var lowRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runningLow = 0;
-        var peakLowDuringBurst = 0;
-
-        Task<int> StartLow() => queue.RunAsync(WorkPriority.Low, async _ =>
+        for (var attempt = 0; attempt < 4 && !verified; attempt++, durationMs *= 2)
         {
-            var current = Interlocked.Increment(ref runningLow);
-            if (queue.IsBurstThrottled)
+            using var queue = new BoundedPriorityWorkQueue(
+                maxConcurrency: 3,
+                maxQueueCapacity: 32,
+                maxLowPriorityConcurrency: 3,
+                burstLowPriorityConcurrency: 1);
+
+            // Warm up a worker slot before starting the burst window so cold thread-pool creation cannot race.
+            Assert.Equal(7, await queue.RunAsync(WorkPriority.High, static () => 7).WaitAsync(TimeSpan.FromSeconds(5)));
+
+            var low1Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var allThreeLowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var lowRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var startedLow = 0;
+            var runningLow = 0;
+            var peakLowDuringBurst = 0;
+
+            queue.NotifyBurstActivity(durationMs);
+
+            Task<int> StartLow() => queue.RunAsync(WorkPriority.Low, async _ =>
             {
-                int prev;
-                do { prev = Volatile.Read(ref peakLowDuringBurst); }
-                while (current > prev && Interlocked.CompareExchange(ref peakLowDuringBurst, current, prev) != prev);
+                var current = Interlocked.Increment(ref runningLow);
+                if (queue.IsBurstThrottled)
+                {
+                    int prev;
+                    do { prev = Volatile.Read(ref peakLowDuringBurst); }
+                    while (current > prev && Interlocked.CompareExchange(ref peakLowDuringBurst, current, prev) != prev);
+                }
+
+                var started = Interlocked.Increment(ref startedLow);
+                low1Started.TrySetResult();
+                if (started == 3)
+                {
+                    allThreeLowStarted.TrySetResult();
+                }
+
+                await lowRelease.Task.ConfigureAwait(false);
+                Interlocked.Decrement(ref runningLow);
+                return 1;
+            });
+
+            var l1 = StartLow();
+            var l2 = StartLow();
+            var l3 = StartLow();
+
+            await low1Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // If an extreme OS pause expired the burst window before Low1 entered, retry with a wider window.
+            if (!queue.IsBurstThrottled)
+            {
+                lowRelease.TrySetResult();
+                await Task.WhenAll(l1, l2, l3).WaitAsync(TimeSpan.FromSeconds(5));
+                continue;
             }
 
-            low1Started.TrySetResult();
-            await lowRelease.Task.ConfigureAwait(false);
-            Interlocked.Decrement(ref runningLow);
-            return 1;
-        });
+            // High task must execute immediately on a reserved slot even while Low1 is blocked and Low2/Low3 are deferred.
+            var highResult = await queue.RunAsync(WorkPriority.High, static () => 42).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(42, highResult);
+            Assert.Equal(1, Volatile.Read(ref peakLowDuringBurst));
 
-        var l1 = StartLow();
-        var l2 = StartLow();
-        var l3 = StartLow();
+            // Once the burst window ends, the resume timer must wake deferred Low2/Low3 even while Low1 is still held.
+            await allThreeLowStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Equal(3, Volatile.Read(ref startedLow));
 
-        await low1Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            lowRelease.TrySetResult();
+            await Task.WhenAll(l1, l2, l3).WaitAsync(TimeSpan.FromSeconds(5));
+            verified = true;
+        }
 
-        // High task must execute immediately on a reserved slot even while Low1 is blocked.
-        var highResult = await queue.RunAsync(WorkPriority.High, () => 42).WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(42, highResult);
-        Assert.Equal(1, Volatile.Read(ref peakLowDuringBurst));
-
-        // Release low tasks and verify deferred Low2/Low3 wake automatically after burst ends.
-        lowRelease.TrySetResult();
-        await Task.WhenAll(l1, l2, l3).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(verified, "Burst throttling window expired before Low1 could be observed across all retry windows.");
     }
 
     [Fact]

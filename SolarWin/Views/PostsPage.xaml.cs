@@ -226,7 +226,7 @@ public sealed partial class PostsPage : Page
     {
         if (FindName(nameof(ComposerDialog)) is not ContentDialog dialog) return;
         dialog.XamlRoot = XamlRoot;
-        await dialog.ShowAsync();
+        await dialog.ShowSafeAsync();
     }
 
     private void ComposerDialog_OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
@@ -282,7 +282,13 @@ public sealed partial class PostsPage : Page
 
     private async void StickerPickerFlyout_OnOpened(object sender, object e)
     {
-        await ViewModel.EnsurePostStickerPickerLoadedAsync();
+        try
+        {
+            await ViewModel.EnsurePostStickerPickerLoadedAsync();
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private void PostStickerGrid_OnItemClick(object sender, ItemClickEventArgs e)
@@ -323,27 +329,30 @@ public sealed partial class PostsPage : Page
         }
 
         var availableSlots = PostsViewModel.MaxPendingAttachments - ViewModel.PendingAttachments.Count;
+        if (availableSlots <= 0)
+        {
+            _toast.Warning($"每条帖子最多添加 {PostsViewModel.MaxPendingAttachments} 个附件");
+            return;
+        }
+
         if (files.Count > availableSlots)
         {
             _toast.Warning($"本次只添加前 {availableSlots} 个文件；每条帖子最多 {PostsViewModel.MaxPendingAttachments} 个附件");
         }
 
-        foreach (var file in files.Take(availableSlots))
-        {
-            try
-            {
-                var props = await file.GetBasicPropertiesAsync();
-                await using var stream = await file.OpenStreamForReadAsync();
-                var contentType = string.IsNullOrWhiteSpace(file.ContentType)
-                    ? "image/jpeg"
-                    : file.ContentType;
-                await ViewModel.AttachLocalImageAsync(stream, file.Name, contentType, (long)props.Size);
-            }
-            catch (Exception ex)
-            {
-                _toast.Error($"添加失败：{ex.Message}");
-            }
-        }
+        var selected = files.Take(availableSlots)
+            .Select(static file => new PostsViewModel.LocalImageUploadItem(
+                FileName: file.Name,
+                ContentType: string.IsNullOrWhiteSpace(file.ContentType) ? "image/jpeg" : file.ContentType,
+                OpenAsync: () => Task.Run(async () =>
+                {
+                    var props = await file.GetBasicPropertiesAsync().AsTask().ConfigureAwait(false);
+                    var stream = await file.OpenStreamForReadAsync().ConfigureAwait(false);
+                    return (stream, (long)props.Size);
+                })))
+            .ToList();
+
+        await ViewModel.AttachLocalImagesBatchAsync(selected, maxConcurrency: 3);
     }
 
     private async void PickVideo_OnClick(object sender, RoutedEventArgs e)

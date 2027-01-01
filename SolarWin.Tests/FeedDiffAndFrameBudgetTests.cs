@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Diagnostics;
 using SolarWin.Helpers;
 
 namespace SolarWin.Tests;
@@ -140,33 +141,70 @@ public sealed class FeedDiffAndFrameBudgetTests
             await warmup.YieldIfNeededAsync(CancellationToken.None);
 
         var previous = SynchronizationContext.Current;
-        var context = new CountingSyncContext { Immediate = true };
-        SynchronizationContext.SetSynchronizationContext(context);
         try
         {
-            var budget = new UiFrameBudget();
-            for (var i = 0; i < 7; i++)
+            // Re-sample if an external OS quantum preemption / GC pause exceeded the 2 ms slice
+            // during the sub-microsecond 7-step synchronous loop on a loaded CI runner.
+            var verifiedCleanRun = false;
+            for (var attempt = 0; attempt < 25; attempt++)
             {
-                var step = budget.YieldIfNeededAsync(CancellationToken.None);
-                Assert.True(step.IsCompletedSuccessfully);
-                await step;
+                var context = new CountingSyncContext { Immediate = true };
+                SynchronizationContext.SetSynchronizationContext(context);
+
+                var burstStart = Stopwatch.GetTimestamp();
+                var budget = new UiFrameBudget();
+                var firstSevenSync = true;
+                for (var i = 0; i < 7; i++)
+                {
+                    var step = budget.YieldIfNeededAsync(CancellationToken.None);
+                    if (!step.IsCompletedSuccessfully)
+                    {
+                        firstSevenSync = false;
+                    }
+
+                    await step;
+                }
+
+                if (Stopwatch.GetElapsedTime(burstStart) >= TimeSpan.FromMilliseconds(1.5))
+                {
+                    continue;
+                }
+
+                Assert.True(firstSevenSync);
+                Assert.Equal(0, context.PostCount);
+
+                await budget.YieldIfNeededAsync(CancellationToken.None);
+                Assert.Equal(1, context.PostCount);
+
+                // Counter reset after yield: next 7 fast steps stay synchronous, 8th yields again.
+                var secondBurstStart = Stopwatch.GetTimestamp();
+                var secondSevenSync = true;
+                for (var i = 0; i < 7; i++)
+                {
+                    var step = budget.YieldIfNeededAsync(CancellationToken.None);
+                    if (!step.IsCompletedSuccessfully)
+                    {
+                        secondSevenSync = false;
+                    }
+
+                    await step;
+                }
+
+                if (Stopwatch.GetElapsedTime(secondBurstStart) >= TimeSpan.FromMilliseconds(1.5))
+                {
+                    continue;
+                }
+
+                Assert.True(secondSevenSync);
+                Assert.Equal(1, context.PostCount);
+
+                await budget.YieldIfNeededAsync(CancellationToken.None);
+                Assert.Equal(2, context.PostCount);
+                verifiedCleanRun = true;
+                break;
             }
-            Assert.Equal(0, context.PostCount);
 
-            await budget.YieldIfNeededAsync(CancellationToken.None);
-            Assert.Equal(1, context.PostCount);
-
-            // Counter reset after yield: next 7 fast steps stay synchronous, 8th yields again.
-            for (var i = 0; i < 7; i++)
-            {
-                var step = budget.YieldIfNeededAsync(CancellationToken.None);
-                Assert.True(step.IsCompletedSuccessfully);
-                await step;
-            }
-            Assert.Equal(1, context.PostCount);
-
-            await budget.YieldIfNeededAsync(CancellationToken.None);
-            Assert.Equal(2, context.PostCount);
+            Assert.True(verifiedCleanRun, "Unable to complete a 7-step burst within 1.5 ms across 25 attempts.");
         }
         finally
         {
@@ -183,7 +221,7 @@ public sealed class FeedDiffAndFrameBudgetTests
         try
         {
             var budget = new UiFrameBudget();
-            Thread.Sleep(15);
+            WaitUntilFrameSliceElapsed();
 
             await budget.YieldIfNeededAsync(CancellationToken.None);
             Assert.Equal(1, context.PostCount);
@@ -210,7 +248,7 @@ public sealed class FeedDiffAndFrameBudgetTests
             // Exceed the 2 ms slice so the very next call posts to the sync context,
             // then cancel before the queued continuation resumes.
             using var stop = new CancellationTokenSource();
-            Thread.Sleep(15);
+            WaitUntilFrameSliceElapsed();
             var pending = budget.YieldIfNeededAsync(stop.Token).AsTask();
             Assert.False(pending.IsCompleted);
             Assert.Equal(1, context.PostCount);
@@ -222,6 +260,15 @@ public sealed class FeedDiffAndFrameBudgetTests
         finally
         {
             SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    private static void WaitUntilFrameSliceElapsed()
+    {
+        var start = Stopwatch.GetTimestamp();
+        while (Stopwatch.GetElapsedTime(start) < TimeSpan.FromMilliseconds(5))
+        {
+            Thread.Sleep(2);
         }
     }
 }

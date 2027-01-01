@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using SolarWin.Data.Entities;
 using SolarWin.Models;
 
 namespace SolarWin.Data;
@@ -65,12 +66,14 @@ public sealed class ChatLocalStore : IChatLocalStore
                     WHERE RoomId = {room} AND (RoomSequence, MessageId) > ({cursor.RoomSequence}, {message})
                     ORDER BY RoomSequence, MessageId
                     LIMIT {take}
-                    """).AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
+                    """).IgnoreAutoIncludes().AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
 
                 if (rows.Count == 0)
                 {
                     return Array.Empty<SnChatMessage>();
                 }
+
+                await AttachColdPayloadsAsync(db, rows, cancellationToken).ConfigureAwait(false);
 
                 var list = new List<SnChatMessage>(rows.Count);
                 foreach (var row in rows)
@@ -120,11 +123,18 @@ public sealed class ChatLocalStore : IChatLocalStore
             return await Task.Run(async () =>
             {
                 await using var db = _dbFactory.CreateDbContext(binding.AccountId);
-                var entity = await db.Messages.AsNoTracking()
+                var entity = await db.Messages
+                    .IgnoreAutoIncludes()
+                    .AsNoTracking()
                     .FirstOrDefaultAsync(
                         m => m.RoomId == roomId && m.MessageId != Guid.Empty && m.MessageId == messageId,
                         cancellationToken)
                     .ConfigureAwait(false);
+                if (entity is not null)
+                {
+                    await AttachColdPayloadsAsync(db, [entity], cancellationToken).ConfigureAwait(false);
+                }
+
                 _dbFactory.EnsureCurrentBinding(binding);
                 return entity is null ? null : ChatMessageMapper.ToDto(entity);
             }, cancellationToken).ConfigureAwait(false);
@@ -169,7 +179,7 @@ public sealed class ChatLocalStore : IChatLocalStore
             {
                 await using var db = _dbFactory.CreateDbContext(binding.AccountId);
 
-                List<Entities.ChatMessageEntity> rows;
+                List<ChatMessageEntity> rows;
                 if (olderThan is { } cursor)
                 {
                     var room = roomId.ToString("D").ToUpperInvariant();
@@ -179,11 +189,13 @@ public sealed class ChatLocalStore : IChatLocalStore
                         WHERE RoomId = {room} AND (RoomSequence, MessageId) < ({cursor.RoomSequence}, {message})
                         ORDER BY RoomSequence DESC, MessageId DESC
                         LIMIT {take}
-                        """).AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
+                        """).IgnoreAutoIncludes().AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
-                    rows = await db.Messages.AsNoTracking()
+                    rows = await db.Messages
+                        .IgnoreAutoIncludes()
+                        .AsNoTracking()
                         .Where(m => m.RoomId == roomId)
                         .OrderByDescending(m => m.RoomSequence)
                         .ThenByDescending(m => m.MessageId)
@@ -196,6 +208,8 @@ public sealed class ChatLocalStore : IChatLocalStore
                 {
                     return Array.Empty<SnChatMessage>();
                 }
+
+                await AttachColdPayloadsAsync(db, rows, cancellationToken).ConfigureAwait(false);
 
                 // UI expects ascending (oldest → newest within the page).
                 rows.Reverse();
@@ -213,6 +227,46 @@ public sealed class ChatLocalStore : IChatLocalStore
         {
             Debug.WriteLine($"[ChatLocalStore] GetOlderMessages failed: {ex.Message}");
             return Array.Empty<SnChatMessage>();
+        }
+    }
+
+    private static async Task AttachColdPayloadsAsync(
+        SolarWinDbContext db,
+        IReadOnlyList<ChatMessageEntity> rows,
+        CancellationToken cancellationToken)
+    {
+        List<Guid>? neededIds = null;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].ColdPayload is null && string.IsNullOrEmpty(rows[i].HotPayloadJson))
+            {
+                neededIds ??= new List<Guid>(rows.Count);
+                neededIds.Add(rows[i].RowId);
+            }
+        }
+
+        if (neededIds is null || neededIds.Count == 0)
+        {
+            return;
+        }
+
+        var payloads = await db.MessagePayloads
+            .AsNoTracking()
+            .Where(p => neededIds.Contains(p.RowId))
+            .ToDictionaryAsync(p => p.RowId, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (payloads.Count == 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (payloads.TryGetValue(rows[i].RowId, out var cold))
+            {
+                rows[i].ColdPayload = cold;
+            }
         }
     }
 }

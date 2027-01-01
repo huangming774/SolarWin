@@ -26,7 +26,7 @@ public sealed class SnWalletFund
     [JsonPropertyName("amount_of_splits")]
     public int AmountOfSplits { get; set; } = 1;
 
-    /// <summary>0 = Created, 1 = Partial, 2 = Completed, 3 = Expired.</summary>
+    /// <summary>0 = Created, 1 = Partial, 2 = Completed, 3 = Expired, 4 = Refunded.</summary>
     [JsonPropertyName("status")]
     public int Status { get; set; }
 
@@ -88,6 +88,7 @@ public sealed class SnWalletFund
         1 => "部分领取",
         2 => "已领完",
         3 => "已过期",
+        4 => "已退款",
         _ => "未知",
     };
 

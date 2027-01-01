@@ -26,14 +26,16 @@ public sealed partial class ProfilePage : Page
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        ViewModel.LoggedOut -= OnLoggedOut;
         ViewModel.LoggedOut += OnLoggedOut;
+        ViewModel.EditProfileRequested -= OnEditProfileRequested;
         ViewModel.EditProfileRequested += OnEditProfileRequested;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (ViewModel.RefreshOnEntry.IsDue && !ViewModel.IsBusy && ViewModel.LoadCommand.CanExecute(null))
+        if (ViewModel.IsRefreshDue && !ViewModel.IsBusy && ViewModel.LoadCommand.CanExecute(null))
         {
             ViewModel.LoadCommand.Execute(null);
         }
@@ -52,19 +54,23 @@ public sealed partial class ProfilePage : Page
 
     private async void ChangeAvatar_OnClick(object sender, RoutedEventArgs e)
     {
-        var picker = CreateImagePicker();
-        var file = await picker.PickSingleFileAsync();
-        if (file is null)
-        {
-            return;
-        }
-
         try
         {
+            var picker = CreateImagePicker();
+            var file = await picker.PickSingleFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
             var props = await file.GetBasicPropertiesAsync();
             await using var stream = await file.OpenStreamForReadAsync();
             var contentType = string.IsNullOrWhiteSpace(file.ContentType) ? "image/jpeg" : file.ContentType;
             await ViewModel.ChangeAvatarAndSaveAsync(stream, file.Name, contentType, (long)props.Size);
+        }
+        catch (OperationCanceledException)
+        {
+            // Session changed while uploading/saving avatar.
         }
         catch (Exception ex)
         {
@@ -89,9 +95,20 @@ public sealed partial class ProfilePage : Page
         var changeAvatarBtn = new Button { Content = "选择新头像" };
         changeAvatarBtn.Click += async (_, _) =>
         {
-            if (await PickAndUploadAvatarAsync())
+            try
             {
-                avatarPreview.Source = ViewModel.EditAvatarUrl;
+                if (await PickAndUploadAvatarAsync())
+                {
+                    avatarPreview.Source = ViewModel.EditAvatarUrl;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Session changed.
+            }
+            catch (Exception ex)
+            {
+                ViewModel.ErrorMessage = ex.Message;
             }
         };
 
@@ -138,36 +155,51 @@ public sealed partial class ProfilePage : Page
             XamlRoot = XamlRoot,
         };
 
-        var result = await dialog.ShowAsync();
+        var result = await dialog.ShowSafeAsync();
         if (result != ContentDialogResult.Primary)
         {
             return;
         }
 
-        await ViewModel.SaveProfileAsync(
-            firstNameBox.Text,
-            lastNameBox.Text,
-            bioBox.Text,
-            locationBox.Text,
-            genderBox.Text,
-            ViewModel.PendingPictureId);
+        try
+        {
+            await ViewModel.SaveProfileAsync(
+                firstNameBox.Text,
+                lastNameBox.Text,
+                bioBox.Text,
+                locationBox.Text,
+                genderBox.Text,
+                ViewModel.PendingPictureId);
+        }
+        catch (OperationCanceledException)
+        {
+            // Session changed while saving profile.
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = ex.Message;
+        }
     }
 
     private async Task<bool> PickAndUploadAvatarAsync()
     {
-        var picker = CreateImagePicker();
-        var file = await picker.PickSingleFileAsync();
-        if (file is null)
-        {
-            return false;
-        }
-
         try
         {
+            var picker = CreateImagePicker();
+            var file = await picker.PickSingleFileAsync();
+            if (file is null)
+            {
+                return false;
+            }
+
             var props = await file.GetBasicPropertiesAsync();
             await using var stream = await file.OpenStreamForReadAsync();
             var contentType = string.IsNullOrWhiteSpace(file.ContentType) ? "image/jpeg" : file.ContentType;
             return await ViewModel.UploadAvatarAsync(stream, file.Name, contentType, (long)props.Size);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
         catch (Exception ex)
         {

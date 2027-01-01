@@ -17,33 +17,52 @@ public static class ApiErrorParser
             using var doc = JsonDocument.Parse(responseBody);
             var root = doc.RootElement;
 
-            // Padlock style: { "code":"...", "message":"...", "status":400 }
-            if (root.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String)
+            if (root.ValueKind == JsonValueKind.String)
             {
-                var text = msg.GetString();
-                if (!string.IsNullOrWhiteSpace(text))
+                var str = root.GetString();
+                if (!string.IsNullOrWhiteSpace(str))
                 {
-                    if (root.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String
-                        && !string.IsNullOrWhiteSpace(code.GetString()))
-                    {
-                        return $"{text} ({code.GetString()})";
-                    }
-
-                    return text;
+                    return str.Length <= 240 ? str : str[..240] + "…";
                 }
+
+                return null;
             }
 
-            // OAuth style: { "error":"...", "error_description":"..." }
-            if (root.TryGetProperty("error_description", out var desc) && desc.ValueKind == JsonValueKind.String
-                && !string.IsNullOrWhiteSpace(desc.GetString()))
+            if (root.ValueKind == JsonValueKind.Null)
             {
-                return desc.GetString();
+                return null;
             }
 
-            if (root.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String
-                && !string.IsNullOrWhiteSpace(err.GetString()))
+            if (root.ValueKind == JsonValueKind.Object)
             {
-                return err.GetString();
+                // Padlock style: { "code":"...", "message":"...", "status":400 }
+                if (root.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String)
+                {
+                    var text = msg.GetString();
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        if (root.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String
+                            && !string.IsNullOrWhiteSpace(code.GetString()))
+                        {
+                            return $"{text} ({code.GetString()})";
+                        }
+
+                        return text;
+                    }
+                }
+
+                // OAuth style: { "error":"...", "error_description":"..." }
+                if (root.TryGetProperty("error_description", out var desc) && desc.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(desc.GetString()))
+                {
+                    return desc.GetString();
+                }
+
+                if (root.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(err.GetString()))
+                {
+                    return err.GetString();
+                }
             }
         }
         catch (JsonException)

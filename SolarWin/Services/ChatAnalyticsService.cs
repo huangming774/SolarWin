@@ -26,11 +26,28 @@ public sealed class ChatAnalyticsService : IChatAnalyticsService
     public Task<IReadOnlyList<ConversationOption>> GetConversationsAsync(CancellationToken cancellationToken)
         => _repository.GetConversationsAsync(cancellationToken);
 
+    public async Task<DashboardChartsResult> GetDashboardChartsAsync(
+        AnalyticsFilter filter,
+        CancellationToken cancellationToken)
+    {
+        var raw = await _repository.GetFastDashboardAggregatesAsync(filter, cancellationToken).ConfigureAwait(false);
+        var heatmap = NormalizeHeatmap(raw.Heatmap);
+        var trend = NormalizeTrend(filter, raw.Trend);
+        var hourly = NormalizeHourly(raw.Hourly);
+        var summary = CalculateSummary(filter, heatmap, hourly);
+        return new DashboardChartsResult(heatmap, trend, hourly, summary);
+    }
+
     public async Task<IReadOnlyList<ActivityHeatmapCell>> GetActivityHeatmapAsync(
         AnalyticsFilter filter,
         CancellationToken cancellationToken)
     {
         var raw = await _repository.GetActivityHeatmapAsync(filter, cancellationToken).ConfigureAwait(false);
+        return NormalizeHeatmap(raw);
+    }
+
+    private static IReadOnlyList<ActivityHeatmapCell> NormalizeHeatmap(IReadOnlyList<ActivityHeatmapCell> raw)
+    {
         var lookup = raw.ToDictionary(static x => (x.DayOfWeekIndex, x.Hour));
         var max = raw.Count == 0 ? 0 : raw.Max(static x => x.MessageCount);
         var denominator = Math.Log(1 + max);
@@ -59,6 +76,13 @@ public sealed class ChatAnalyticsService : IChatAnalyticsService
         CancellationToken cancellationToken)
     {
         var raw = await _repository.GetMessageTrendAsync(filter, cancellationToken).ConfigureAwait(false);
+        return NormalizeTrend(filter, raw);
+    }
+
+    private static IReadOnlyList<MessageTrendPoint> NormalizeTrend(
+        AnalyticsFilter filter,
+        IReadOnlyList<MessageTrendPoint> raw)
+    {
         var lookup = raw.ToDictionary(static x => x.BucketStart.Date);
         var result = new List<MessageTrendPoint>();
         var current = FirstBucket(filter.StartTime.ToLocalTime(), filter.TrendGranularity);
@@ -113,6 +137,11 @@ public sealed class ChatAnalyticsService : IChatAnalyticsService
         CancellationToken cancellationToken)
     {
         var raw = await _repository.GetHourlyActivityAsync(filter, cancellationToken).ConfigureAwait(false);
+        return NormalizeHourly(raw);
+    }
+
+    private static IReadOnlyList<HourlyActivityPoint> NormalizeHourly(IReadOnlyList<HourlyActivityPoint> raw)
+    {
         var lookup = raw.ToDictionary(static x => x.Hour);
         return Enumerable.Range(0, 24)
             .Select(hour => lookup.TryGetValue(hour, out var point) ? point : new HourlyActivityPoint(hour, 0))

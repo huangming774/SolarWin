@@ -646,25 +646,39 @@ public sealed partial class ChatDetailPage : Page
 
     private async void PickImage_OnClick(object sender, RoutedEventArgs e)
     {
-        var picker = new FileOpenPicker();
-        var hwnd = WindowNative.GetWindowHandle(App.Window);
-        InitializeWithWindow.Initialize(picker, hwnd);
-        picker.ViewMode = PickerViewMode.Thumbnail;
-        picker.SuggestedStartLocation = PickerLocationId.PicturesLibrary;
-        picker.FileTypeFilter.Add(".jpg");
-        picker.FileTypeFilter.Add(".jpeg");
-        picker.FileTypeFilter.Add(".png");
-        picker.FileTypeFilter.Add(".gif");
-        picker.FileTypeFilter.Add(".webp");
-        picker.FileTypeFilter.Add(".bmp");
-        picker.FileTypeFilter.Add(".mp4");
-        picker.FileTypeFilter.Add(".mov");
-        picker.FileTypeFilter.Add(".mkv");
-        picker.FileTypeFilter.Add(".webm");
-        picker.FileTypeFilter.Add(".avi");
-        picker.FileTypeFilter.Add(".m4v");
+        Windows.Storage.StorageFile? file;
+        try
+        {
+            var picker = new FileOpenPicker();
+            var hwnd = WindowNative.GetWindowHandle(App.Window);
+            InitializeWithWindow.Initialize(picker, hwnd);
+            picker.ViewMode = PickerViewMode.Thumbnail;
+            picker.SuggestedStartLocation = PickerLocationId.PicturesLibrary;
+            picker.FileTypeFilter.Add(".jpg");
+            picker.FileTypeFilter.Add(".jpeg");
+            picker.FileTypeFilter.Add(".png");
+            picker.FileTypeFilter.Add(".gif");
+            picker.FileTypeFilter.Add(".webp");
+            picker.FileTypeFilter.Add(".bmp");
+            picker.FileTypeFilter.Add(".mp4");
+            picker.FileTypeFilter.Add(".mov");
+            picker.FileTypeFilter.Add(".mkv");
+            picker.FileTypeFilter.Add(".webm");
+            picker.FileTypeFilter.Add(".avi");
+            picker.FileTypeFilter.Add(".m4v");
 
-        var file = await picker.PickSingleFileAsync();
+            file = await picker.PickSingleFileAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = ex.Message;
+            return;
+        }
+
         if (file is null)
         {
             return;
@@ -775,13 +789,23 @@ public sealed partial class ChatDetailPage : Page
         if (sender is FrameworkElement { Tag: MessageAttachmentViewModel att }
             && !string.IsNullOrWhiteSpace(att.VideoSourceKey))
         {
-            var cache = App.Services.GetRequiredService<VideoMediaCache>();
-            if (!await VideoPreviewHelper.ShowAsync(
-                    XamlRoot, att.VideoSourceKey, att.Name, att.MimeType, cache).ConfigureAwait(true))
-            {
-                _toast.Error("视频下载或解码失败");
-            }
             e.Handled = true;
+            try
+            {
+                var cache = App.Services.GetRequiredService<VideoMediaCache>();
+                if (!await VideoPreviewHelper.ShowAsync(
+                        XamlRoot, att.VideoSourceKey, att.Name, att.MimeType, cache).ConfigureAwait(true))
+                {
+                    _toast.Error("视频下载或解码失败");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                _toast.Error("视频预览失败：" + ex.Message);
+            }
         }
     }
 
@@ -966,13 +990,23 @@ public sealed partial class ChatDetailPage : Page
             return;
         }
 
-        // Lightbox uses legacy BitmapImage path; single-dialog gate in ImagePreviewHelper.
-        await ImagePreviewHelper.ShowAsync(
-            XamlRoot,
-            imageUrl: key,
-            title: string.IsNullOrWhiteSpace(attachment.Name) ? "图片预览" : attachment.Name,
-            fullResUrl: key,
-            imageLoader: loader).ConfigureAwait(true);
+        try
+        {
+            // Lightbox uses legacy BitmapImage path; single-dialog gate in ImagePreviewHelper.
+            await ImagePreviewHelper.ShowAsync(
+                XamlRoot,
+                imageUrl: key,
+                title: string.IsNullOrWhiteSpace(attachment.Name) ? "图片预览" : attachment.Name,
+                fullResUrl: key,
+                imageLoader: loader).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _toast.Error("图片预览失败：" + ex.Message);
+        }
     }
 
     private void TryHookScrollViewer()

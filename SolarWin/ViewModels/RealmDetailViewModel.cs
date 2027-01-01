@@ -83,8 +83,49 @@ public partial class RealmDetailViewModel : ObservableObject
     }
 
     private int _loadGeneration;
+    private CancellationTokenSource? _loadCts;
 
-    [RelayCommand]
+    public void Cleanup()
+    {
+        Interlocked.Increment(ref _loadGeneration);
+        var prev = Interlocked.Exchange(ref _loadCts, null);
+        if (prev is not null)
+        {
+            try
+            {
+                prev.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            prev.Dispose();
+        }
+
+        IsBusy = false;
+    }
+
+    private CancellationToken ResetLoadCts()
+    {
+        var next = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _loadCts, next);
+        if (prev is not null)
+        {
+            try
+            {
+                prev.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            prev.Dispose();
+        }
+
+        return next.Token;
+    }
+
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAsync()
     {
         if (string.IsNullOrWhiteSpace(_slug))
@@ -93,6 +134,7 @@ public partial class RealmDetailViewModel : ObservableObject
         }
 
         var generation = Interlocked.Increment(ref _loadGeneration);
+        var ct = ResetLoadCts();
         try
         {
             IsBusy = true;
@@ -101,16 +143,20 @@ public partial class RealmDetailViewModel : ObservableObject
             SnRealm realm;
             try
             {
-                realm = await _api.GetRealmAsync(_slug).ConfigureAwait(true);
+                realm = await _api.GetRealmAsync(_slug, ct).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (SolarApiException)
             {
                 // Fallback: find in my/public lists
-                realm = await FindRealmFallbackAsync(_slug).ConfigureAwait(true)
+                realm = await FindRealmFallbackAsync(_slug, ct).ConfigureAwait(true)
                     ?? throw new SolarApiException($"找不到领域：{_slug}");
             }
 
-            if (generation != _loadGeneration)
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
@@ -123,14 +169,14 @@ public partial class RealmDetailViewModel : ObservableObject
                 $"{(realm.IsCommunity ? " · 社区" : "")}" +
                 $" · Boost Lv{realm.BoostLevel} ({realm.BoostPoints:0.##})";
 
-            var meTask = SafeGetMyIdAsync();
+            var meTask = SafeGetMyIdAsync(ct);
             await Task.WhenAll(
                 LoadPictureAsync(realm.Picture),
-                LoadRealmMembersAsync(generation),
-                LoadRealmPermissionsAsync(generation),
+                LoadRealmMembersAsync(generation, ct),
+                LoadRealmPermissionsAsync(generation, ct),
                 meTask).ConfigureAwait(true);
 
-            if (generation != _loadGeneration)
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
@@ -138,9 +184,20 @@ public partial class RealmDetailViewModel : ObservableObject
             var me = await meTask.ConfigureAwait(true);
             IsMember = me is { } mid && Members.Any(x => x.AccountId == mid);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            if (generation == _loadGeneration)
+            if (!ct.IsCancellationRequested && generation == _loadGeneration)
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error(ex.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested && generation == _loadGeneration)
             {
                 ErrorMessage = ex.Message;
                 _toast.Error(ex.Message);
@@ -155,7 +212,7 @@ public partial class RealmDetailViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task JoinAsync()
     {
         try
@@ -165,13 +222,20 @@ public partial class RealmDetailViewModel : ObservableObject
             IsMember = true;
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LeaveAsync()
     {
         try
@@ -181,13 +245,20 @@ public partial class RealmDetailViewModel : ObservableObject
             IsMember = false;
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task InviteAsync()
     {
         if (!Guid.TryParse(InviteUserId.Trim(), out var userId))
@@ -206,7 +277,14 @@ public partial class RealmDetailViewModel : ObservableObject
             _toast.Success("已发送邀请");
             InviteUserId = string.Empty;
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
@@ -236,12 +314,12 @@ public partial class RealmDetailViewModel : ObservableObject
         OpenUserProfile?.Invoke(this, new UserProfileNavArgs(name, item.AccountId, item.Title));
     }
 
-    private async Task LoadRealmMembersAsync(int generation)
+    private async Task LoadRealmMembersAsync(int generation, CancellationToken ct)
     {
         try
         {
-            var members = await _api.GetRealmMembersAsync(_slug).ConfigureAwait(true);
-            if (generation != _loadGeneration)
+            var members = await _api.GetRealmMembersAsync(_slug, ct).ConfigureAwait(true);
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
@@ -265,9 +343,12 @@ public partial class RealmDetailViewModel : ObservableObject
 
             MembershipText = $"成员 {Members.Count}";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            if (generation != _loadGeneration)
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
@@ -277,12 +358,12 @@ public partial class RealmDetailViewModel : ObservableObject
         }
     }
 
-    private async Task LoadRealmPermissionsAsync(int generation)
+    private async Task LoadRealmPermissionsAsync(int generation, CancellationToken ct)
     {
         try
         {
-            var perms = await _api.GetRealmRolePermissionsAsync(_slug).ConfigureAwait(true);
-            if (generation != _loadGeneration)
+            var perms = await _api.GetRealmRolePermissionsAsync(_slug, ct).ConfigureAwait(true);
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
@@ -307,15 +388,18 @@ public partial class RealmDetailViewModel : ObservableObject
                     p));
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException)
         {
         }
     }
 
-    private async Task<SnRealm?> FindRealmFallbackAsync(string slug)
+    private async Task<SnRealm?> FindRealmFallbackAsync(string slug, CancellationToken ct)
     {
-        var mineTask = FetchRealmsAsync(() => _api.GetMyRealmsAsync());
-        var publicTask = FetchRealmsAsync(() => _api.GetPublicRealmsAsync());
+        var mineTask = FetchRealmsAsync(() => _api.GetMyRealmsAsync(ct));
+        var publicTask = FetchRealmsAsync(() => _api.GetPublicRealmsAsync(ct));
         await Task.WhenAll(mineTask, publicTask).ConfigureAwait(true);
         var mine = await mineTask.ConfigureAwait(true);
         var pub = await publicTask.ConfigureAwait(true);
@@ -345,18 +429,26 @@ public partial class RealmDetailViewModel : ObservableObject
         return Task.CompletedTask;
     }
 
-    private async Task<Guid?> SafeGetMyIdAsync()
+    private async Task<Guid?> SafeGetMyIdAsync(CancellationToken ct)
     {
         try
         {
-            var me = await _api.GetPassportMeAsync().ConfigureAwait(true);
+            var me = await _api.GetPassportMeAsync(ct).ConfigureAwait(true);
             return me.Id;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (SolarApiException)
         {
             try
             {
-                return (await _api.GetMeAsync().ConfigureAwait(true)).Id;
+                return (await _api.GetMeAsync(ct).ConfigureAwait(true)).Id;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (SolarApiException)
             {

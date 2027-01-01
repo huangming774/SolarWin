@@ -88,6 +88,8 @@ public partial class OrderViewModel : ObservableObject
     private CancellationTokenSource? _menuCts;
     private bool _initialized;
     private string? _persistedToken;
+    private Guid? _boundAccountId;
+    private bool _hasBoundAccount;
     // 会话内 (deptId, productId) → 详情解析快照缓存，避免 FillPricesAsync 与 LoadCustomizeAsync
     // 对同参 queryProductDetailInfo 重复请求。缓存 Task（而非值）以便 ProductImage_OnClick
     // 绕过 RunAsync/IsBusy 门点开规格时合并并发的同参请求为一个网络往返。
@@ -122,17 +124,8 @@ public partial class OrderViewModel : ObservableObject
 
         auth.AuthenticationStateChanged += (_, _) =>
         {
-            if (!auth.IsAuthenticated)
-            {
-                if (App.DispatcherQueue is { } dq && !dq.HasThreadAccess)
-                {
-                    dq.TryEnqueue(Reset);
-                }
-                else
-                {
-                    Reset();
-                }
-            }
+            var nextAccountId = auth.IsAuthenticated ? auth.CurrentAccount?.Id : null;
+            BindAccount(nextAccountId);
         };
     }
 
@@ -274,6 +267,11 @@ public partial class OrderViewModel : ObservableObject
         Products.Clear();
         Cart.Clear();
         OnCartChanged();
+
+        if (value is { DeptId: > 0 } shop && string.IsNullOrWhiteSpace(SearchText))
+        {
+            TryHydrateShopMenuFromOfflineCache(shop);
+        }
     }
 
     /// <summary>
@@ -339,10 +337,57 @@ public partial class OrderViewModel : ObservableObject
         }
     }
 
-    /// <summary>登出 / 跨账号切换时调用：清空全部会话状态。
-    /// 因为 OrderViewModel 是 Singleton，会话数据跨导航保留，必须显式清理避免下一账号看到上一会话的购物车/未支付订单入口。
+    /// <summary>
+    /// 绑定当前激活的 SolarWin 账号以隔离瑞幸 MCP 密钥、购物车、订单预览与支付二维码。
+    /// 同一已登录账号的令牌刷新保持幂等，不打断正在进行的点餐会话；跨账号切换或登出时清空全部状态并断开旧 MCP 客户端。
+    /// </summary>
+    public void BindAccount(Guid? accountId)
+    {
+        var normalized = accountId is { } id && id != Guid.Empty ? id : (Guid?)null;
+        if (_hasBoundAccount && _boundAccountId == normalized && normalized is not null)
+        {
+            return;
+        }
+
+        var changed = !_hasBoundAccount || _boundAccountId != normalized;
+        _hasBoundAccount = true;
+        _boundAccountId = normalized;
+        _mcp.BindAccount(normalized);
+
+        if (!changed && normalized is null && !_initialized && Cart.Count == 0 && Shops.Count == 0 && string.IsNullOrEmpty(Token))
+        {
+            return;
+        }
+
+        if (App.DispatcherQueue is { } dq && !dq.HasThreadAccess)
+        {
+            dq.TryEnqueue(ResetUiSessionCore);
+        }
+        else
+        {
+            ResetUiSessionCore();
+        }
+    }
+
+    /// <summary>登出 / 跨账号切换时调用：清空全部会话状态并解绑点餐密钥作用域。
+    /// 因为 OrderViewModel 是 Singleton，会话数据跨导航保留，必须显式清理避免下一账号看到上一会话的密钥、购物车或未支付订单入口。
     /// </summary>
     public void Reset()
+    {
+        _hasBoundAccount = true;
+        _boundAccountId = null;
+        _mcp.BindAccount(null);
+        if (App.DispatcherQueue is { } dq && !dq.HasThreadAccess)
+        {
+            dq.TryEnqueue(ResetUiSessionCore);
+        }
+        else
+        {
+            ResetUiSessionCore();
+        }
+    }
+
+    private void ResetUiSessionCore()
     {
         try
         {
@@ -351,11 +396,16 @@ public partial class OrderViewModel : ObservableObject
             _menuCts?.Cancel();
             _initialized = false;
             _persistedToken = null;
+            _specCache.Clear();
             // 先清 SelectedShop 触发 OnSelectedShopChanged（CancelMenuLoad + 清 Products/Cart + 失效预览签名）
             SelectedShop = null;
             Shops.Clear();
-            // SelectedShop 已是 null 时 OnSelectedShopChanged 不会再清 Shops（值未变不触发 setter），
-            // 显式清掉防止残留；状态属性一并重置为初始引导文案。
+            Products.Clear();
+            Cart.Clear();
+            _previewInitialPrice = 0;
+            _previewPrivilegeMoney = 0;
+            _previewDiscountPrice = 0;
+            InvalidatePreviewAndPayment();
             Token = "";
             HasSavedToken = false;
             IsConfigExpanded = true;
@@ -364,11 +414,14 @@ public partial class OrderViewModel : ObservableObject
             LocationText = "";
             ShopKeyword = "";
             StatusText = DefaultUnconfiguredStatus;
-            PayUrl = null;
-            PayQrImage = null;
+            ClearPaymentDisplay();
             OrderId = "";
             PaymentSummary = "";
             DraftPaymentSummary = "";
+            OnPropertyChanged(nameof(CartTotal));
+            OnPropertyChanged(nameof(CartTotalText));
+            OnPropertyChanged(nameof(CartTotalAmountText));
+            OnPropertyChanged(nameof(CartCountText));
             OnPropertyChanged(nameof(DisplayPaymentSummary));
             OnPropertyChanged(nameof(HasPaymentSummaryVisibility));
         }
@@ -376,6 +429,14 @@ public partial class OrderViewModel : ObservableObject
         {
             // best-effort：登出清理失败不影响登出流程
         }
+    }
+
+    private void ClearPaymentDisplay()
+    {
+        _cachedPayUrl = null;
+        _cachedPaySource = null;
+        PayUrl = null;
+        PayQrImage = null;
     }
 
     /// <summary>中止进行中的菜单加载（切店 / 重新搜索门店）。代际计数 + 菜单专用 CTS，
@@ -397,17 +458,27 @@ public partial class OrderViewModel : ObservableObject
     [RelayCommand]
     private void ToggleConfig() => IsConfigExpanded = !IsConfigExpanded;
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ResetEndpointAsync()
     {
-        Endpoint = AppSettings.DefaultLuckinMcpEndpoint;
-        AppSettings.LuckinMcpEndpoint = AppSettings.DefaultLuckinMcpEndpoint;
-        await _mcp.ResetClientAsync();
-        StatusText = "已恢复默认瑞幸 MCP API 地址";
-        _toast?.ShowInAppOnly("已恢复默认 API 地址", ToastKind.Info);
+        try
+        {
+            Endpoint = AppSettings.DefaultLuckinMcpEndpoint;
+            AppSettings.LuckinMcpEndpoint = AppSettings.DefaultLuckinMcpEndpoint;
+            await _mcp.ResetClientAsync();
+            StatusText = "已恢复默认瑞幸 MCP API 地址";
+            _toast?.ShowInAppOnly("已恢复默认 API 地址", ToastKind.Info);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"恢复默认地址失败：{ex.Message}";
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ClearTokenAsync()
     {
         try
@@ -420,13 +491,16 @@ public partial class OrderViewModel : ObservableObject
             StatusText = "已清除本机保存的密钥，请重新填写后再点餐";
             _toast?.ShowInAppOnly("已清除本机保存的点餐密钥", ToastKind.Info);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             StatusText = $"清除密钥失败：{ex.Message}";
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SaveTokenAsync()
     {
         try
@@ -477,6 +551,9 @@ public partial class OrderViewModel : ObservableObject
             HasSavedToken = false;
             IsConfigExpanded = true;
             StatusText = "请输入瑞幸 MCP 密钥";
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {
@@ -531,7 +608,7 @@ public partial class OrderViewModel : ObservableObject
         return false;
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SearchShopsAsync()
     {
         var sessionGeneration = _orderSessionGeneration;
@@ -589,13 +666,22 @@ public partial class OrderViewModel : ObservableObject
                     ? $"{location.Name}（{location.Admin1}）"
                     : location.Name;
             var closedCount = Shops.Count(x => !x.IsOpen);
-            StatusText = closedCount == 0
-                ? $"{resolvedName}附近找到 {Shops.Count} 家门店，请确认自提门店"
-                : $"{resolvedName}附近找到 {Shops.Count} 家门店（{closedCount} 家打烊中），请确认自提门店";
+            if (Products.Count > 0 && SelectedShop is { } selectedCached)
+            {
+                StatusText = closedCount == 0
+                    ? $"{resolvedName}附近找到 {Shops.Count} 家门店；已从本地缓存秒开「{selectedCached.Name}」{Products.Count} 款咖啡"
+                    : $"{resolvedName}附近找到 {Shops.Count} 家门店（{closedCount} 家打烊中）；已从本地缓存秒开「{selectedCached.Name}」{Products.Count} 款咖啡";
+            }
+            else
+            {
+                StatusText = closedCount == 0
+                    ? $"{resolvedName}附近找到 {Shops.Count} 家门店，请确认自提门店"
+                    : $"{resolvedName}附近找到 {Shops.Count} 家门店（{closedCount} 家打烊中），请确认自提门店";
+            }
         });
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SearchProductsAsync()
     {
         if (SelectedShop is not { } shop)
@@ -604,27 +690,25 @@ public partial class OrderViewModel : ObservableObject
             return;
         }
 
-        // 全量菜单扫描合法耗时可达数分钟（最多 300 次搜索 + N 次详情补价，4 并发），
+        // 全量菜单扫描合法耗时可达数分钟（首次盲扫最多 300 次搜索 + N 次详情补价；词典加速后仅 ~35-50 次），
         // 必须放宽应用层超时上限，否则正常扫描会被半路打断丢数据。
         await RunAsync(async ct =>
         {
             if (!await EnsureConfigReadyForCallAsync(ct)) return;
-            // 起菜单专用 CTS 并捕获代际计数：切店时 OnSelectedShopChanged 已 Cancel 旧 token。
-            // 必须与 RunAsync 传入的 ct 链接，否则 RunAsync 的 120s 应用层超时对菜单加载完全失效
-            // （服务端挂起时 IsBusy 永久锁死）。全量扫描合法耗时可能超 120s，调用方用更长超时。
             CancelMenuLoad();
             _menuCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var menuCt = _menuCts.Token;
             var generation = _shopGeneration;
 
-            Products.Clear();
-            var found = new Dictionary<string, OrderProduct>(StringComparer.OrdinalIgnoreCase);
             var search = SearchText.Trim();
             if (search.Length > 0)
             {
+                Products.Clear();
+                var keywordFound = new Dictionary<string, OrderProduct>(StringComparer.OrdinalIgnoreCase);
                 var batch = await SearchProductBatchAsync(shop.DeptId, search, suppressErrors: false, menuCt);
                 if (IsStaleMenuLoad(generation)) return;
-                AppendProducts(batch.Products, found);
+                AppendProducts(batch.Products, keywordFound);
+                RecordKnownProductNames(batch.Products);
                 StatusText = Products.Count == 0
                     ? $"没有找到“{search}”，请换个商品关键词"
                     : $"找到 {Products.Count} 款与“{search}”相关的商品，正在读取价格…";
@@ -638,58 +722,111 @@ public partial class OrderViewModel : ObservableObject
                 return;
             }
 
-            StatusText = "正在读取当前门店的咖啡菜单…";
-            // searchProductForMcp 无分页、每次最多 3 条（tools/list 实测 additionalProperties:false），
-            // 全量菜单靠“种子词 + 已发现商品名派生词根”多轮并集逼近，计划逻辑见 LuckinMenuSweep。
-            var issued = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { LuckinMenuSweep.SeedQueries[0] };
-            var primary = await SearchProductBatchAsync(shop.DeptId, LuckinMenuSweep.SeedQueries[0], suppressErrors: true, menuCt);
-            if (IsStaleMenuLoad(generation)) return;
-            AppendProducts(primary.Products, found);
-            StatusText = $"已先显示 {Products.Count} 款，正在按分类并行补全咖啡菜单…";
-
-            var failed = primary.Error is null ? 0 : 1;
-            using var throttle = new SemaphoreSlim(4, 4);
-            for (var round = 1; ; round++)
+            // Stale-While-Revalidate：若当前列表已有本地缓存菜单，刷新期间保留现有商品与已缓存价格，不清空白屏等待。
+            if (Products.Count == 0)
             {
-                var wave = LuckinMenuSweep.BuildWave(round, found.Values.Select(x => x.Name), issued);
-                if (wave.Count == 0) break;
-                var pending = wave
-                    .Select(query => SearchProductBatchThrottledAsync(shop.DeptId, query, throttle, menuCt))
-                    .ToList();
-                var completed = 0;
-                var added = 0;
-                Exception? cancelled = null;
-                while (pending.Count > 0)
+                TryHydrateShopMenuFromOfflineCache(shop);
+            }
+
+            var cachedPricesByKey = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            var found = new Dictionary<string, OrderProduct>(StringComparer.OrdinalIgnoreCase);
+            var hadPreloadedCache = Products.Count > 0;
+            foreach (var existing in Products)
+            {
+                var key = GetProductDedupKey(existing);
+                found[key] = existing;
+                if (existing.Price > 0)
                 {
-                    var finished = await Task.WhenAny(pending);
-                    pending.Remove(finished);
-                    ProductSearchBatch batch;
-                    try { batch = await finished; }
-                    catch (OperationCanceledException ex) { cancelled = ex; break; }
-                    if (IsStaleMenuLoad(generation)) break;
-                    completed++;
-                    if (batch.Error is not null) failed++;
-                    var before = Products.Count;
-                    AppendProducts(batch.Products, found);
-                    added += Products.Count - before;
-                    StatusText = $"正在补全咖啡菜单：第 {round} 轮 {completed}/{wave.Count}，累计 {issued.Count} 次查询，已找到 {Products.Count} 款";
+                    cachedPricesByKey[key] = existing.Price;
+                }
+            }
+
+            var liveKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var issued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var failed = 0;
+
+            var knownNames = LoadKnownProductNames();
+            var useDictionaryFastPath = knownNames.Count >= 12;
+
+            if (useDictionaryFastPath)
+            {
+                var probeQueries = LuckinMenuSweep.BuildDictionaryProbeQueries(knownNames, issued);
+                StatusText = hadPreloadedCache
+                    ? $"已秒开缓存菜单（{Products.Count} 款），正在用词典定向校验实时在售（{probeQueries.Count} 次探测）…"
+                    : $"正在使用跨店词典快速探测当前门店菜单（{probeQueries.Count} 次定向查询）…";
+
+                var probeResult = await ExecuteMenuQueryWaveAsync(
+                    shop.DeptId,
+                    roundLabel: "词典快扫",
+                    probeQueries,
+                    concurrency: 6,
+                    generation,
+                    issued,
+                    found,
+                    liveKeys,
+                    cachedPricesByKey,
+                    menuCt);
+                if (probeResult.IsStale) return;
+                failed += probeResult.FailedCount;
+
+                // 若该门店命中过少（例如特殊主题店或首次词典不完整），自动无缝回退补跑经典多轮增量扫描
+                if (liveKeys.Count < 8 && failed == 0)
+                {
+                    useDictionaryFastPath = false;
+                }
+            }
+
+            if (!useDictionaryFastPath)
+            {
+                if (issued.Add(LuckinMenuSweep.SeedQueries[0]))
+                {
+                    StatusText = hadPreloadedCache
+                        ? $"已显示缓存菜单（{Products.Count} 款），正在同步当前门店咖啡菜单…"
+                        : "正在读取当前门店的咖啡菜单…";
+                    var primary = await SearchProductBatchAsync(shop.DeptId, LuckinMenuSweep.SeedQueries[0], suppressErrors: true, menuCt);
+                    if (IsStaleMenuLoad(generation)) return;
+                    if (primary.Error is not null) failed++;
+                    MergeDiscoveredProducts(primary.Products, found, liveKeys, cachedPricesByKey);
+                    StatusText = $"已先显示 {Products.Count} 款，正在按分类并行补全咖啡菜单…";
                 }
 
-                if (IsStaleMenuLoad(generation))
+                for (var round = 1; ; round++)
                 {
-                    // 切店后旧菜单的残余请求已 Cancel；using throttle 需等 pending 全收尾才能 Dispose，
-                    // 否则 finally 里的 Release 会抛 ObjectDisposedException（未观察异常）。
-                    try { await Task.WhenAll(pending); } catch { }
-                    return;
-                }
-                if (cancelled is not null)
-                {
-                    // 非切店的取消/超时（RunAsync 120s）同样先收尾再向上抛，由 RunAsync 统一提示可重试
-                    try { await Task.WhenAll(pending); } catch { }
-                    throw cancelled;
-                }
+                    var seedSource = liveKeys.Count > 0
+                        ? found.Where(kv => liveKeys.Contains(kv.Key)).Select(kv => kv.Value.Name)
+                        : found.Values.Select(x => x.Name);
+                    var wave = LuckinMenuSweep.BuildWave(round, seedSource, issued);
+                    if (wave.Count == 0) break;
 
-                if (added == 0) break; // 本轮查询无任何新增：枚举收敛
+                    var waveResult = await ExecuteMenuQueryWaveAsync(
+                        shop.DeptId,
+                        roundLabel: $"第 {round} 轮",
+                        wave,
+                        concurrency: 6,
+                        generation,
+                        issued,
+                        found,
+                        liveKeys,
+                        cachedPricesByKey,
+                        menuCt);
+                    if (waveResult.IsStale) return;
+                    failed += waveResult.FailedCount;
+                    if (waveResult.NewlyDiscoveredLiveCount == 0) break;
+                }
+            }
+
+            // 若整轮网络扫描无失败且此前预填了缓存，剔除当前门店已下架/售罄不在售的残留项
+            if (hadPreloadedCache && failed == 0 && liveKeys.Count > 0)
+            {
+                for (var i = Products.Count - 1; i >= 0; i--)
+                {
+                    var key = GetProductDedupKey(Products[i]);
+                    if (!liveKeys.Contains(key))
+                    {
+                        Products.RemoveAt(i);
+                        found.Remove(key);
+                    }
+                }
             }
 
             StatusText = failed == 0
@@ -700,8 +837,11 @@ public partial class OrderViewModel : ObservableObject
             catch (OperationCanceledException) { return; }
             if (IsStaleMenuLoad(generation)) return;
 
+            SaveShopMenuToOfflineCache(shop.DeptId, Products, isComplete: failed == 0);
+            RecordKnownProductNames(Products);
+
             StatusText = failed == 0
-                ? $"已合并当前门店可搜索到的 {Products.Count} 款咖啡（{issued.Count} 次查询）"
+                ? $"已同步当前门店 {Products.Count} 款咖啡（仅 {issued.Count} 次查询，已写入本地秒开缓存）"
                 : $"已显示 {Products.Count} 款咖啡；{failed} 个查询暂时加载失败，可重试补全";
         }, TimeSpan.FromSeconds(240));
     }
@@ -774,7 +914,7 @@ public partial class OrderViewModel : ObservableObject
         OnPropertyChanged(nameof(HasPaymentSummaryVisibility));
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task PreviewAsync()
     {
         if (SelectedShop is not { } shop || Cart.Count == 0)
@@ -838,7 +978,7 @@ public partial class OrderViewModel : ObservableObject
         });
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CreateOrderAsync()
     {
         if (SelectedShop is not { } shop || Cart.Count == 0)
@@ -911,6 +1051,8 @@ public partial class OrderViewModel : ObservableObject
                 createShopNameWithAddress);
             OrderId = createdOrderId;
             PaymentSummary = createdSummary;
+            // 先清空上一笔订单残留的二维码，避免新订单未返回或解析失败时用户误扫旧订单支付码
+            ClearPaymentDisplay();
 
             var paymentPayload = LuckinJson.String(response, PaymentPayloadFields);
             var paymentShown = await TryShowPaymentAsync(paymentPayload, ct, createSessionGeneration);
@@ -988,14 +1130,228 @@ public partial class OrderViewModel : ObservableObject
         }
     }
 
+    private static string GetProductDedupKey(OrderProduct product)
+        => product.ProductId > 0 ? $"id:{product.ProductId}" : $"sku:{product.SkuCode}";
+
     private void AppendProducts(IEnumerable<OrderProduct> products, IDictionary<string, OrderProduct> found)
     {
         foreach (var product in products)
         {
             // 菜单展示按 productId 去重：不同查询可能对同一商品带回不同推荐 sku，商品卡片只应出现一次
-            var key = product.ProductId > 0 ? $"id:{product.ProductId}" : $"sku:{product.SkuCode}";
+            var key = GetProductDedupKey(product);
             if (found.TryAdd(key, product)) Products.Add(product);
         }
+    }
+
+    private int MergeDiscoveredProducts(
+        IEnumerable<OrderProduct> products,
+        IDictionary<string, OrderProduct> found,
+        ISet<string> liveKeys,
+        IReadOnlyDictionary<string, double> cachedPricesByKey)
+    {
+        var newLive = 0;
+        foreach (var product in products)
+        {
+            var key = GetProductDedupKey(product);
+            if (liveKeys.Add(key))
+            {
+                newLive++;
+            }
+
+            if (product.Price <= 0 && cachedPricesByKey.TryGetValue(key, out var cachedPrice) && cachedPrice > 0)
+            {
+                product.Price = cachedPrice;
+            }
+
+            if (found.TryGetValue(key, out var existing))
+            {
+                if (product.Price > 0 && existing.Price <= 0)
+                {
+                    existing.Price = product.Price;
+                }
+            }
+            else
+            {
+                found[key] = product;
+                Products.Add(product);
+            }
+        }
+
+        return newLive;
+    }
+
+    private async Task<(bool IsStale, int FailedCount, int NewlyDiscoveredLiveCount)> ExecuteMenuQueryWaveAsync(
+        int deptId,
+        string roundLabel,
+        IReadOnlyList<string> wave,
+        int concurrency,
+        int generation,
+        IReadOnlyCollection<string> issued,
+        IDictionary<string, OrderProduct> found,
+        ISet<string> liveKeys,
+        IReadOnlyDictionary<string, double> cachedPricesByKey,
+        CancellationToken menuCt)
+    {
+        if (wave.Count == 0) return (false, 0, 0);
+
+        using var throttle = new SemaphoreSlim(concurrency, concurrency);
+        var pending = wave
+            .Select(query => SearchProductBatchThrottledAsync(deptId, query, throttle, menuCt))
+            .ToList();
+
+        var completed = 0;
+        var failed = 0;
+        var newlyDiscoveredLive = 0;
+        Exception? cancelled = null;
+
+        while (pending.Count > 0)
+        {
+            var finished = await Task.WhenAny(pending);
+            pending.Remove(finished);
+            ProductSearchBatch batch;
+            try { batch = await finished; }
+            catch (OperationCanceledException ex) { cancelled = ex; break; }
+
+            if (IsStaleMenuLoad(generation)) break;
+            completed++;
+            if (batch.Error is not null) failed++;
+            newlyDiscoveredLive += MergeDiscoveredProducts(batch.Products, found, liveKeys, cachedPricesByKey);
+            StatusText = $"正在同步咖啡菜单：{roundLabel} {completed}/{wave.Count}，累计 {issued.Count} 次查询，已显示 {Products.Count} 款";
+        }
+
+        if (IsStaleMenuLoad(generation))
+        {
+            try { await Task.WhenAll(pending); } catch { }
+            return (true, failed, newlyDiscoveredLive);
+        }
+
+        if (cancelled is not null)
+        {
+            try { await Task.WhenAll(pending); } catch { }
+            throw cancelled;
+        }
+
+        return (false, failed, newlyDiscoveredLive);
+    }
+
+    private static readonly TimeSpan ShopMenuFreshTtl = TimeSpan.FromHours(12);
+    private static readonly TimeSpan ShopMenuMaxStaleAge = TimeSpan.FromDays(7);
+    private static readonly TimeSpan KnownCatalogTtl = TimeSpan.FromDays(30);
+
+    private string GetEndpointCacheSegment()
+    {
+        var raw = string.IsNullOrWhiteSpace(Endpoint) ? AppSettings.DefaultLuckinMcpEndpoint : Endpoint.Trim().ToLowerInvariant();
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw));
+        return Convert.ToHexString(hash.AsSpan(0, 6)).ToLowerInvariant();
+    }
+
+    private string? GetShopMenuCacheKey(int deptId)
+    {
+        if (deptId <= 0) return null;
+        // 严格按当前绑定账号隔离门店菜单缓存；未绑定账号且无本机密钥时不跨会话落盘
+        var accountScope = _boundAccountId is { } id && id != Guid.Empty
+            ? id.ToString("N")
+            : HasSavedToken || !string.IsNullOrWhiteSpace(_persistedToken)
+                ? "local"
+                : null;
+        if (accountScope is null) return null;
+        return $"luckin_shop_menu_v1_{accountScope}_{GetEndpointCacheSegment()}_{deptId}";
+    }
+
+    private string GetKnownCatalogCacheKey()
+        => $"luckin_known_catalog_v1_{GetEndpointCacheSegment()}";
+
+    internal bool TryHydrateShopMenuFromOfflineCache(OrderShop shop)
+    {
+        if (GetShopMenuCacheKey(shop.DeptId) is not { } cacheKey) return false;
+        if (!OfflineCache.TryGetJson<LuckinCachedShopMenu>(cacheKey, out var cached, allowExpired: true)
+            || cached?.Products is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        var age = DateTimeOffset.UtcNow - cached.SavedAtUtc;
+        if (age > ShopMenuMaxStaleAge)
+        {
+            return false;
+        }
+
+        var dedup = new Dictionary<string, OrderProduct>(StringComparer.OrdinalIgnoreCase);
+        Products.Clear();
+        foreach (var item in cached.Products)
+        {
+            if (item.ProductId <= 0 && string.IsNullOrWhiteSpace(item.SkuCode)) continue;
+            var vm = new OrderProduct
+            {
+                ProductId = item.ProductId,
+                SkuCode = item.SkuCode ?? "",
+                Name = string.IsNullOrWhiteSpace(item.Name) ? "咖啡" : item.Name,
+                PictureUrl = item.PictureUrl,
+                Price = item.Price,
+            };
+            AppendProducts([vm], dedup);
+        }
+
+        if (Products.Count == 0) return false;
+
+        var isFresh = age <= ShopMenuFreshTtl && cached.IsComplete;
+        StatusText = isFresh
+            ? $"已从本地缓存秒开「{shop.Name}」{Products.Count} 款咖啡菜单（点击「读取菜单」可同步最新在售）"
+            : $"已先展示本地缓存的 {Products.Count} 款咖啡（点击「读取菜单」可刷新最新价格与库存）";
+        return true;
+    }
+
+    private void SaveShopMenuToOfflineCache(int deptId, IReadOnlyCollection<OrderProduct> products, bool isComplete)
+    {
+        if (products.Count == 0 || GetShopMenuCacheKey(deptId) is not { } cacheKey) return;
+        var payload = new LuckinCachedShopMenu
+        {
+            DeptId = deptId,
+            SavedAtUtc = DateTimeOffset.UtcNow,
+            IsComplete = isComplete,
+            Products = products.Select(static p => new LuckinCachedProduct
+            {
+                ProductId = p.ProductId,
+                SkuCode = p.SkuCode,
+                Name = p.Name,
+                PictureUrl = p.PictureUrl,
+                Price = p.Price,
+            }).ToList(),
+        };
+        OfflineCache.SetJsonInBackground(cacheKey, payload, ShopMenuFreshTtl);
+    }
+
+    private List<string> LoadKnownProductNames()
+    {
+        if (OfflineCache.TryGetJson<LuckinKnownProductCatalog>(GetKnownCatalogCacheKey(), out var catalog, allowExpired: true)
+            && catalog?.Names is { Count: > 0 } names)
+        {
+            return names;
+        }
+        return [];
+    }
+
+    private void RecordKnownProductNames(IEnumerable<OrderProduct> discovered)
+    {
+        var merged = new HashSet<string>(LoadKnownProductNames(), StringComparer.OrdinalIgnoreCase);
+        var before = merged.Count;
+        foreach (var item in discovered)
+        {
+            if (string.IsNullOrWhiteSpace(item.Name)) continue;
+            var canonical = LuckinMenuSweep.CanonicalizeProductName(item.Name);
+            if (canonical.Length >= 2)
+            {
+                merged.Add(canonical);
+            }
+        }
+
+        if (merged.Count == 0 || merged.Count == before) return;
+        var payload = new LuckinKnownProductCatalog
+        {
+            UpdatedAtUtc = DateTimeOffset.UtcNow,
+            Names = merged.OrderBy(static n => n, StringComparer.Ordinal).ToList(),
+        };
+        OfflineCache.SetJsonInBackground(GetKnownCatalogCacheKey(), payload, KnownCatalogTtl);
     }
 
     /// <summary>searchProductForMcp 不返回价格，用 queryProductDetailInfo 节流补全，并同步购物车中同 sku 项。
@@ -1027,7 +1383,7 @@ public partial class OrderViewModel : ObservableObject
             return;
         }
 
-        using var throttle = new SemaphoreSlim(4, 4);
+        using var throttle = new SemaphoreSlim(6, 6);
         var tasks = pending.Select(async product =>
         {
             await throttle.WaitAsync(cancellationToken);
@@ -1145,6 +1501,9 @@ public partial class OrderViewModel : ObservableObject
             return false;
         }
 
+        // 确保任何空响应或二维码渲染异常都不会残留下一次之前的支付二维码
+        ClearPaymentDisplay();
+
         if (Uri.TryCreate(paymentPayload, UriKind.Absolute, out var paymentUri) && paymentUri.Scheme is ("https" or "http"))
         {
             if (orderSessionGeneration is { } urlGeneration
@@ -1160,7 +1519,6 @@ public partial class OrderViewModel : ObservableObject
 
         try
         {
-            PayUrl = null;
             var qrImage = await QrCodeImageHelper.CreateBitmapAsync(paymentPayload, cancellationToken);
             if (orderSessionGeneration is { } qrGeneration
                 && qrGeneration != _orderSessionGeneration)
@@ -1172,6 +1530,7 @@ public partial class OrderViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            ClearPaymentDisplay();
             // 支付串生成二维码失败不丢订单：保留 OrderId，用户可查询/取消
             return false;
         }
@@ -1201,7 +1560,7 @@ public partial class OrderViewModel : ObservableObject
         return $"{shop.DeptId}|{string.Join(';', Cart.OrderBy(x => x.ProductId).ThenBy(x => x.SkuCode).Select(x => $"{x.ProductId}:{x.SkuCode}:{x.Amount}"))}";
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task QueryOrderStatusAsync()
     {
         if (string.IsNullOrWhiteSpace(OrderId))
@@ -1249,7 +1608,7 @@ public partial class OrderViewModel : ObservableObject
         });
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CancelOrderAsync()
     {
         var sessionGeneration = _orderSessionGeneration;
@@ -1384,4 +1743,27 @@ public partial class OrderViewModel : ObservableObject
     }
 
     private sealed record ProductSearchBatch(IReadOnlyList<OrderProduct> Products, string? Error);
+}
+
+internal sealed class LuckinCachedShopMenu
+{
+    public int DeptId { get; set; }
+    public DateTimeOffset SavedAtUtc { get; set; }
+    public bool IsComplete { get; set; }
+    public List<LuckinCachedProduct> Products { get; set; } = [];
+}
+
+internal sealed class LuckinCachedProduct
+{
+    public int ProductId { get; set; }
+    public string SkuCode { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? PictureUrl { get; set; }
+    public double Price { get; set; }
+}
+
+internal sealed class LuckinKnownProductCatalog
+{
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+    public List<string> Names { get; set; } = [];
 }

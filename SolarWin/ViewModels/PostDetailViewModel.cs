@@ -39,6 +39,7 @@ public partial class PostDetailViewModel : ObservableObject
     private int _replyOffset;
     private string? _publisherName;
     private bool _publisherResolved;
+    private Guid _publisherAccountId;
     private bool _busyAction;
     private int _subscriptionEpoch;
     private int _subscriptionQueryEpoch;
@@ -289,16 +290,34 @@ public partial class PostDetailViewModel : ObservableObject
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanClickTranslate))]
+    [RelayCommand(CanExecute = nameof(CanClickTranslate), FlowExceptionsToTaskScheduler = true)]
     private Task ToggleTranslateAsync() => TranslateMainPostAsync(forceRefresh: false);
 
-    [RelayCommand(CanExecute = nameof(CanClickTranslate))]
+    [RelayCommand(CanExecute = nameof(CanClickTranslate), FlowExceptionsToTaskScheduler = true)]
     private Task RetranslateAsync() => TranslateMainPostAsync(forceRefresh: true);
 
-    public Task ToggleReplyTranslateAsync(PostItemViewModel? reply, bool forceRefresh = false)
-        => reply is null
-            ? Task.CompletedTask
-            : reply.TranslateOrToggleAsync(_translator, forceRefresh, SessionToken);
+    public async Task ToggleReplyTranslateAsync(PostItemViewModel? reply, bool forceRefresh = false)
+    {
+        if (reply is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await reply.TranslateOrToggleAsync(_translator, forceRefresh, SessionToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!SessionToken.IsCancellationRequested)
+            {
+                _toast.Error($"翻译失败：{ex.Message}");
+            }
+        }
+    }
 
     private async Task TranslateMainPostAsync(bool forceRefresh)
     {
@@ -669,7 +688,7 @@ public partial class PostDetailViewModel : ObservableObject
         _replyOffset = 0;
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAsync()
     {
         if (IsBusy || IsLoadingReplies) return;
@@ -724,6 +743,16 @@ public partial class PostDetailViewModel : ObservableObject
             ErrorMessage = ex.Message;
             _toast.Error("加载帖子失败");
         }
+        catch (Exception ex)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            ErrorMessage = ex.Message;
+            _toast.Error("加载帖子失败");
+        }
         finally
         {
             if (!ct.IsCancellationRequested)
@@ -756,7 +785,7 @@ public partial class PostDetailViewModel : ObservableObject
             new UserProfileNavArgs(name.TrimStart('@'), AuthorAccountId, AuthorName));
     }
 
-    [RelayCommand(CanExecute = nameof(CanTogglePostSubscribe))]
+    [RelayCommand(CanExecute = nameof(CanTogglePostSubscribe), FlowExceptionsToTaskScheduler = true)]
     private async Task TogglePostSubscribeAsync()
     {
         if (_busyAction || _subscriptionQueryInFlight || _postId == Guid.Empty)
@@ -764,6 +793,7 @@ public partial class PostDetailViewModel : ObservableObject
             return;
         }
 
+        var ct = SessionToken;
         var writeEpoch = Interlocked.Increment(ref _subscriptionEpoch);
         _subscriptionWriteInFlight = true;
         try
@@ -772,8 +802,8 @@ public partial class PostDetailViewModel : ObservableObject
             NotifySubscribeCommand();
             if (IsPostSubscribed)
             {
-                await _api.UnsubscribePostAsync(_postId).ConfigureAwait(true);
-                if (writeEpoch != Volatile.Read(ref _subscriptionEpoch))
+                await _api.UnsubscribePostAsync(_postId, ct).ConfigureAwait(true);
+                if (ct.IsCancellationRequested || writeEpoch != Volatile.Read(ref _subscriptionEpoch))
                 {
                     return;
                 }
@@ -784,8 +814,8 @@ public partial class PostDetailViewModel : ObservableObject
             }
             else
             {
-                await _api.SubscribePostAsync(_postId).ConfigureAwait(true);
-                if (writeEpoch != Volatile.Read(ref _subscriptionEpoch))
+                await _api.SubscribePostAsync(_postId, ct).ConfigureAwait(true);
+                if (ct.IsCancellationRequested || writeEpoch != Volatile.Read(ref _subscriptionEpoch))
                 {
                     return;
                 }
@@ -797,9 +827,22 @@ public partial class PostDetailViewModel : ObservableObject
 
             Interlocked.Increment(ref _subscriptionEpoch);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error($"订阅失败:{FriendlySphereError(ex)}");
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error($"订阅失败:{FriendlySphereError(ex)}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error($"订阅失败:{ex.Message}");
+            }
         }
         finally
         {
@@ -809,7 +852,7 @@ public partial class PostDetailViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task AwardPostAsync()
     {
         if (_busyAction || _postId == Guid.Empty)
@@ -817,12 +860,13 @@ public partial class PostDetailViewModel : ObservableObject
             return;
         }
 
-        if (!double.TryParse(AwardAmountText.Trim(), out var amount) || amount <= 0)
+        if (!SphereAmountParser.TryParsePositiveAmount(AwardAmountText, out var amount))
         {
             _toast.Warning("请填写有效打赏金额");
             return;
         }
 
+        var ct = SessionToken;
         try
         {
             _busyAction = true;
@@ -832,19 +876,30 @@ public partial class PostDetailViewModel : ObservableObject
                 Amount = amount,
                 Attitude = 0,
                 Message = string.IsNullOrWhiteSpace(AwardMessage) ? null : AwardMessage.Trim(),
-            }).ConfigureAwait(true);
+            }, ct).ConfigureAwait(true);
             MonetizeStatus = $"已打赏 {amount:0.##}";
             _toast.Success("打赏成功");
             AwardMessage = string.Empty;
-            await LoadAwardsPreviewAsync(SessionToken).ConfigureAwait(true);
+            await LoadAwardsPreviewAsync(ct).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
         }
         catch (SolarApiException ex)
         {
-            MonetizeStatus = FriendlySphereError(ex);
-            _toast.Error($"打赏失败:{FriendlySphereError(ex)}");
+            if (!ct.IsCancellationRequested)
+            {
+                MonetizeStatus = FriendlySphereError(ex);
+                _toast.Error($"打赏失败:{FriendlySphereError(ex)}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                MonetizeStatus = ex.Message;
+                _toast.Error($"打赏失败:{ex.Message}");
+            }
         }
         finally
         {
@@ -852,7 +907,7 @@ public partial class PostDetailViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SponsorPostAsync()
     {
         if (_busyAction || _postId == Guid.Empty)
@@ -860,24 +915,39 @@ public partial class PostDetailViewModel : ObservableObject
             return;
         }
 
-        if (!double.TryParse(SponsorAmountText.Trim(), out var amount) || amount <= 0)
+        if (!SphereAmountParser.TryParsePositiveAmount(SponsorAmountText, out var amount))
         {
             _toast.Warning("请填写有效赞助金额");
             return;
         }
 
+        var ct = SessionToken;
         try
         {
             _busyAction = true;
             MonetizeStatus = "赞助中…";
-            await _api.SponsorPostAsync(_postId, new PostSponsorRequest { Amount = amount }).ConfigureAwait(true);
+            await _api.SponsorPostAsync(_postId, new PostSponsorRequest { Amount = amount }, ct).ConfigureAwait(true);
             MonetizeStatus = $"已赞助 {amount:0.##}";
             _toast.Success("赞助成功");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            MonetizeStatus = FriendlySphereError(ex);
-            _toast.Error($"赞助失败:{FriendlySphereError(ex)}");
+            if (!ct.IsCancellationRequested)
+            {
+                MonetizeStatus = FriendlySphereError(ex);
+                _toast.Error($"赞助失败:{FriendlySphereError(ex)}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                MonetizeStatus = ex.Message;
+                _toast.Error($"赞助失败:{ex.Message}");
+            }
         }
         finally
         {
@@ -991,7 +1061,7 @@ public partial class PostDetailViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RetryLoadRepliesAsync()
     {
         if (IsBusy || IsLoadingReplies || _postId == Guid.Empty)
@@ -1007,6 +1077,13 @@ public partial class PostDetailViewModel : ObservableObject
         catch (OperationCanceledException)
         {
         }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error($"加载回复失败:{ex.Message}");
+            }
+        }
         finally
         {
             if (!ct.IsCancellationRequested)
@@ -1016,7 +1093,7 @@ public partial class PostDetailViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadMoreRepliesAsync()
     {
         if (IsBusy || IsLoadingReplies || !HasMoreReplies)
@@ -1040,6 +1117,13 @@ public partial class PostDetailViewModel : ObservableObject
                 _toast.Error($"加载回复失败:{ex.Message}");
             }
         }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error($"加载回复失败:{ex.Message}");
+            }
+        }
         finally
         {
             if (!ct.IsCancellationRequested)
@@ -1050,7 +1134,7 @@ public partial class PostDetailViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SendReplyAsync()
     {
         var content = ReplyContent.Trim();
@@ -1059,6 +1143,7 @@ public partial class PostDetailViewModel : ObservableObject
             return;
         }
 
+        var ct = SessionToken;
         try
         {
             IsReplying = true;
@@ -1071,14 +1156,14 @@ public partial class PostDetailViewModel : ObservableObject
                 RepliedPostId = _postId,
             };
 
-            var created = await _api.CreatePostAsync(request, pub).ConfigureAwait(true);
+            var created = await _api.CreatePostAsync(request, pub, ct).ConfigureAwait(true);
             var createdReply = new PostItemViewModel(
                 PostPrepPipeline.PrepareSingle(created),
                 _imageLoader,
                 bindCachedImages: false,
                 isReplyItem: true);
             Replies.Insert(0, createdReply);
-            _ = PostStickerHydrator.HydrateSingleAsync(_stickerResolver, createdReply, SessionToken);
+            _ = PostStickerHydrator.HydrateSingleAsync(_stickerResolver, createdReply, ct);
             ReplyContent = string.Empty;
             RepliesCount++;
             RepliesHeader = $"回复 ({RepliesCount})";
@@ -1086,9 +1171,22 @@ public partial class PostDetailViewModel : ObservableObject
             SyncSourceItem();
             _toast.Success("已回复");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error($"回复失败:{ex.Message}");
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error($"回复失败:{ex.Message}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error($"回复失败:{ex.Message}");
+            }
         }
         finally
         {
@@ -1105,7 +1203,7 @@ public partial class PostDetailViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowReplies));
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ToggleLikeAsync()
     {
         if (_busyAction || _postId == Guid.Empty)
@@ -1113,6 +1211,7 @@ public partial class PostDetailViewModel : ObservableObject
             return;
         }
 
+        var ct = SessionToken;
         try
         {
             _busyAction = true;
@@ -1123,7 +1222,8 @@ public partial class PostDetailViewModel : ObservableObject
                 {
                     Symbol = PostItemViewModel.DefaultLikeSymbol,
                     Attitude = (int)PostReactionAttitude.Positive,
-                }).ConfigureAwait(true);
+                },
+                ct).ConfigureAwait(true);
 
             if (reaction is null)
             {
@@ -1143,9 +1243,22 @@ public partial class PostDetailViewModel : ObservableObject
             RefreshStats();
             SyncSourceItem();
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error($"点赞失败:{FriendlySphereError(ex)}");
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error($"点赞失败:{FriendlySphereError(ex)}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error($"点赞失败:{ex.Message}");
+            }
         }
         finally
         {
@@ -1157,7 +1270,7 @@ public partial class PostDetailViewModel : ObservableObject
     /// Quote-forward: POST /sphere/posts with <c>forwarded_post_id</c>
     /// (same as Solian "forward", not ActivityPub boost).
     /// </summary>
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ForwardAsync()
     {
         if (_busyAction || _postId == Guid.Empty)
@@ -1165,6 +1278,7 @@ public partial class PostDetailViewModel : ObservableObject
             return;
         }
 
+        var ct = SessionToken;
         try
         {
             _busyAction = true;
@@ -1179,7 +1293,7 @@ public partial class PostDetailViewModel : ObservableObject
                 ForwardedPostId = _postId,
             };
 
-            await _api.CreatePostAsync(request, pub).ConfigureAwait(true);
+            await _api.CreatePostAsync(request, pub, ct).ConfigureAwait(true);
 
             IsBoosted = true;
             BoostCount++;
@@ -1188,8 +1302,16 @@ public partial class PostDetailViewModel : ObservableObject
             SyncSourceItem();
             _toast.Success("已发布引用帖");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
             // Some deployments require non-empty content even with a forward target.
             if (IsContentRequiredError(ex))
             {
@@ -1204,7 +1326,8 @@ public partial class PostDetailViewModel : ObservableObject
                             Type = 0,
                             ForwardedPostId = _postId,
                         },
-                        pub).ConfigureAwait(true);
+                        pub,
+                        ct).ConfigureAwait(true);
 
                     IsBoosted = true;
                     BoostCount++;
@@ -1214,14 +1337,38 @@ public partial class PostDetailViewModel : ObservableObject
                     _toast.Success("已发布引用帖");
                     return;
                 }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
                 catch (SolarApiException retryEx)
                 {
-                    _toast.Error($"转发失败:{FriendlySphereError(retryEx)}");
+                    if (!ct.IsCancellationRequested)
+                    {
+                        _toast.Error($"转发失败:{FriendlySphereError(retryEx)}");
+                    }
+
+                    return;
+                }
+                catch (Exception retryEx)
+                {
+                    if (!ct.IsCancellationRequested)
+                    {
+                        _toast.Error($"转发失败:{retryEx.Message}");
+                    }
+
                     return;
                 }
             }
 
             _toast.Error($"转发失败:{FriendlySphereError(ex)}");
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error($"转发失败:{ex.Message}");
+            }
         }
         finally
         {
@@ -1270,7 +1417,7 @@ public partial class PostDetailViewModel : ObservableObject
         };
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ToggleBookmarkAsync()
     {
         if (_busyAction || _postId == Guid.Empty)
@@ -1278,12 +1425,13 @@ public partial class PostDetailViewModel : ObservableObject
             return;
         }
 
+        var ct = SessionToken;
         try
         {
             _busyAction = true;
             if (IsBookmarked)
             {
-                await _api.UnbookmarkPostAsync(_postId).ConfigureAwait(true);
+                await _api.UnbookmarkPostAsync(_postId, ct).ConfigureAwait(true);
                 IsBookmarked = false;
                 BookmarkButtonText = "收藏";
                 SyncSourceItem();
@@ -1291,16 +1439,29 @@ public partial class PostDetailViewModel : ObservableObject
             }
             else
             {
-                await _api.BookmarkPostAsync(_postId).ConfigureAwait(true);
+                await _api.BookmarkPostAsync(_postId, ct).ConfigureAwait(true);
                 IsBookmarked = true;
                 BookmarkButtonText = "已收藏";
                 SyncSourceItem();
                 _toast.Success("已收藏");
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error($"收藏失败:{FriendlySphereError(ex)}");
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error($"收藏失败:{FriendlySphereError(ex)}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _toast.Error($"收藏失败:{ex.Message}");
+            }
         }
         finally
         {
@@ -1819,26 +1980,38 @@ public partial class PostDetailViewModel : ObservableObject
 
     private async Task<string?> ResolvePublisherNameAsync()
     {
-        if (_publisherResolved)
-        {
-            return _publisherName;
-        }
-
-        _publisherResolved = true;
         var accountId = _auth.CurrentAccount?.Id ?? Guid.Empty;
         if (accountId == Guid.Empty)
         {
             return null;
         }
 
+        if (_publisherAccountId != accountId)
+        {
+            _publisherAccountId = accountId;
+            _publisherResolved = false;
+            _publisherName = null;
+        }
+
+        if (_publisherResolved)
+        {
+            return _publisherName;
+        }
+
         try
         {
-            var publishers = await _api.GetAccountPublishersAsync(accountId).ConfigureAwait(true);
+            var publishers = await _api.GetAccountPublishersAsync(accountId, SessionToken).ConfigureAwait(true);
             _publisherName = publishers.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Name))?.Name;
+            _publisherResolved = true;
         }
-        catch (SolarApiException)
+        catch (SolarApiException ex)
         {
-            // best-effort
+            if (ex.StatusCode is System.Net.HttpStatusCode.NotFound)
+            {
+                _publisherName = null;
+                _publisherResolved = true;
+            }
+            // Leave _publisherResolved = false on transient errors so later attempts retry.
         }
 
         return _publisherName;

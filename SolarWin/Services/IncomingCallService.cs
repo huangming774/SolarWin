@@ -14,6 +14,11 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
     private static readonly TimeSpan CallSuppressionDuration = TimeSpan.FromHours(4);
     private static readonly TimeSpan RoomSuppressionDuration = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan DeclinedRoomSuppressionDuration = TimeSpan.FromMinutes(30);
+    private const int RingSampleRate = 44100;
+    private const int RingToneDurationMs = 400;
+    private const int RingPauseDurationMs = 900;
+    private static readonly byte[] ToneAPcm = CreateTonePcm16(480, RingToneDurationMs, 0.12);
+    private static readonly byte[] ToneBPcm = CreateTonePcm16(620, RingToneDurationMs, 0.12);
 
     private readonly IChatWebSocketService _ws;
     private readonly IAuthService _auth;
@@ -77,20 +82,20 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
 
     public void Stop()
     {
+        var wasHooked = false;
         lock (_gate)
         {
-            if (!_hooked)
+            if (_hooked)
             {
-                return;
+                _hooked = false;
+                wasHooked = true;
+                _ws.PacketReceived -= OnPacket;
+                _auth.AuthenticationStateChanged -= OnAuthChanged;
             }
-
-            _hooked = false;
-            _ws.PacketReceived -= OnPacket;
-            _auth.AuthenticationStateChanged -= OnAuthChanged;
         }
 
-        Clear(raise: true);
-        StopRing();
+        Clear(raise: wasHooked);
+        StopRing(force: true);
     }
 
     public void PresentInvite(IncomingCallInfo info)
@@ -161,12 +166,12 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
             {
                 _current = null;
                 clearedCurrent = true;
+                StopRingCore();
             }
         }
 
         if (clearedCurrent)
         {
-            StopRing();
             Changed?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -190,9 +195,9 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
         {
             SuppressCurrentInvite_NoLock();
             _current = null;
+            StopRingCore();
         }
 
-        StopRing();
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -204,7 +209,7 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
             info = _current;
             SuppressCurrentInvite_NoLock();
             _current = null;
-            StopRing();
+            StopRingCore();
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
@@ -221,8 +226,8 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
     {
         if (!_auth.IsAuthenticated)
         {
-            StopRing();
             Clear(raise: true);
+            StopRing(force: true);
             return;
         }
 
@@ -441,13 +446,16 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
 
     private void Clear(bool raise)
     {
+        var hadCurrent = false;
         lock (_gate)
         {
+            hadCurrent = _current is not null;
             _current = null;
             _suppressedInvites.Clear();
+            StopRingCore();
         }
 
-        if (raise)
+        if (raise || hadCurrent)
         {
             Changed?.Invoke(this, EventArgs.Empty);
         }
@@ -478,12 +486,12 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
             {
                 _current = null;
                 changed = true;
+                StopRingCore();
             }
         }
 
         if (changed)
         {
-            StopRing();
             Changed?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -541,27 +549,37 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
 
     private async Task RingLoopAsync(CancellationToken ct)
     {
+        WaveOutEvent? wo = null;
         try
         {
-            // Soft two-tone ring using NAudio signal generator
-            var toneA = new SignalGenerator(44100, 1)
+            var format = new WaveFormat(RingSampleRate, 16, 1);
+            var buffer = new BufferedWaveProvider(format)
             {
-                Gain = 0.12,
-                Frequency = 480,
-                Type = SignalGeneratorType.Sin,
+                DiscardOnBufferOverflow = true,
+                BufferDuration = TimeSpan.FromSeconds(2),
             };
-            var toneB = new SignalGenerator(44100, 1)
-            {
-                Gain = 0.12,
-                Frequency = 620,
-                Type = SignalGeneratorType.Sin,
-            };
+            wo = new WaveOutEvent { DesiredLatency = 80 };
+            wo.Init(buffer);
 
+            lock (_gate)
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    wo.Dispose();
+                    wo = null;
+                    return;
+                }
+
+                _ringOut = wo;
+            }
+
+            wo.Play();
             while (!ct.IsCancellationRequested)
             {
-                await PlayToneAsync(toneA, 400, ct).ConfigureAwait(false);
-                await PlayToneAsync(toneB, 400, ct).ConfigureAwait(false);
-                await Task.Delay(900, ct).ConfigureAwait(false);
+                buffer.AddSamples(ToneAPcm, 0, ToneAPcm.Length);
+                await Task.Delay(RingToneDurationMs, ct).ConfigureAwait(false);
+                buffer.AddSamples(ToneBPcm, 0, ToneBPcm.Length);
+                await Task.Delay(RingToneDurationMs + RingPauseDurationMs, ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -572,33 +590,67 @@ public sealed class IncomingCallService : IIncomingCallService, IDisposable
         {
             // ignore audio device errors
         }
+        finally
+        {
+            if (wo is not null)
+            {
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_ringOut, wo))
+                    {
+                        _ringOut = null;
+                    }
+                }
+
+                try { wo.Stop(); } catch { }
+                try { wo.Dispose(); } catch { }
+            }
+        }
     }
 
-    private async Task PlayToneAsync(ISampleProvider tone, int ms, CancellationToken ct)
+    private static byte[] CreateTonePcm16(double frequencyHz, int durationMs, double gain)
     {
-        var limited = tone.Take(TimeSpan.FromMilliseconds(ms));
-        using var wo = new WaveOutEvent { DesiredLatency = 80 };
-        wo.Init(limited.ToWaveProvider16());
-        wo.Play();
-        var start = Environment.TickCount64;
-        while (wo.PlaybackState == PlaybackState.Playing && !ct.IsCancellationRequested)
+        var generator = new SignalGenerator(RingSampleRate, 1)
         {
-            if (Environment.TickCount64 - start > ms + 200)
+            Gain = gain,
+            Frequency = frequencyHz,
+            Type = SignalGeneratorType.Sin,
+        };
+        var provider = generator.Take(TimeSpan.FromMilliseconds(durationMs)).ToWaveProvider16();
+        var byteCount = (RingSampleRate * durationMs / 1000) * 2;
+        var pcm = new byte[byteCount];
+        var offset = 0;
+        while (offset < pcm.Length)
+        {
+            var read = provider.Read(pcm, offset, pcm.Length - offset);
+            if (read <= 0)
             {
                 break;
             }
 
-            await Task.Delay(20, ct).ConfigureAwait(false);
+            offset += read;
         }
 
-        try
+        // Apply a 5 ms linear fade-in/fade-out ramp so repeated buffered pulses never click.
+        var rampSamples = Math.Min(offset / 4, RingSampleRate * 5 / 1000);
+        for (var i = 0; i < rampSamples; i++)
         {
-            wo.Stop();
+            var factor = (double)i / rampSamples;
+            var headIdx = i * 2;
+            var headSample = (short)(BitConverter.ToInt16(pcm, headIdx) * factor);
+            pcm[headIdx] = (byte)(headSample & 0xFF);
+            pcm[headIdx + 1] = (byte)((headSample >> 8) & 0xFF);
+
+            var tailIdx = offset - 2 - (i * 2);
+            if (tailIdx >= 0)
+            {
+                var tailSample = (short)(BitConverter.ToInt16(pcm, tailIdx) * factor);
+                pcm[tailIdx] = (byte)(tailSample & 0xFF);
+                pcm[tailIdx + 1] = (byte)((tailSample >> 8) & 0xFF);
+            }
         }
-        catch
-        {
-            // ignore
-        }
+
+        return pcm;
     }
 
     private void StopRing(bool force = false)

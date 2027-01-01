@@ -58,11 +58,15 @@ public partial class RegisterViewModel : ObservableObject
 
     public event EventHandler<string>? Registered;
 
-    [RelayCommand]
+    private XamlRoot? ResolveXamlRoot()
+        => XamlRoot ?? (App.Window?.Content as FrameworkElement)?.XamlRoot;
+
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SolveCaptchaAsync()
     {
         ErrorMessage = null;
-        if (XamlRoot is null)
+        var xamlRoot = ResolveXamlRoot();
+        if (xamlRoot is null)
         {
             ErrorMessage = "界面未就绪，无法打开验证码。";
             return;
@@ -72,7 +76,7 @@ public partial class RegisterViewModel : ObservableObject
         {
             IsBusy = true;
             StatusMessage = "打开 hCaptcha…";
-            var token = await _captcha.SolveAsync(XamlRoot).ConfigureAwait(true);
+            var token = await _captcha.SolveAsync(xamlRoot).ConfigureAwait(true);
             if (string.IsNullOrWhiteSpace(token))
             {
                 StatusMessage = "已取消验证。";
@@ -82,6 +86,10 @@ public partial class RegisterViewModel : ObservableObject
             CaptchaToken = token;
             StatusMessage = "验证码已完成。";
             _toast.Success("人机验证完成");
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = null;
         }
         catch (Exception ex)
         {
@@ -94,7 +102,7 @@ public partial class RegisterViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RegisterAsync()
     {
         ErrorMessage = null;
@@ -130,12 +138,18 @@ public partial class RegisterViewModel : ObservableObject
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(CaptchaToken) && XamlRoot is not null)
+        var xamlRoot = ResolveXamlRoot();
+        if (string.IsNullOrWhiteSpace(CaptchaToken) && xamlRoot is not null)
         {
             try
             {
                 StatusMessage = "需要人机验证…";
-                CaptchaToken = await _captcha.SolveAsync(XamlRoot).ConfigureAwait(true);
+                CaptchaToken = await _captcha.SolveAsync(xamlRoot).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                StatusMessage = null;
+                return;
             }
             catch (Exception ex)
             {
@@ -172,6 +186,10 @@ public partial class RegisterViewModel : ObservableObject
             PasswordConfirm = string.Empty;
             CaptchaToken = null;
             Registered?.Invoke(this, account.Name ?? Name.Trim());
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = null;
         }
         catch (SolarApiException ex)
         {

@@ -175,20 +175,72 @@ public sealed class ChatAnalyticsServiceTests
         var room = Guid.NewGuid();
         var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var end = start.AddDays(1);
+        var insideLate = end.AddHours(-2);
+
+        await db.InsertMessageAsync(Guid.NewGuid(), room, "text", start.AddHours(-1), null, "开始前");
         await db.InsertMessageAsync(Guid.NewGuid(), room, "text", start, null, "开始");
-        await db.InsertMessageAsync(Guid.NewGuid(), room, "text", end.AddTicks(-10), null, "结束前");
+        await db.InsertMessageAsync(Guid.NewGuid(), room, "text", insideLate, null, "结束前");
         await db.InsertMessageAsync(Guid.NewGuid(), room, "text", end, null, "结束边界");
-        var rows = await new ChatAnalyticsRepository(db).GetHourlyActivityAsync(Filter(start, end), CancellationToken.None);
+
+        var repo = new ChatAnalyticsRepository(db);
+        var filter = Filter(start, end);
+        var rows = await repo.GetHourlyActivityAsync(filter, CancellationToken.None);
         Assert.Equal(2, rows.Sum(static x => x.MessageCount));
+        Assert.Contains(rows, x => x.Hour == start.ToLocalTime().Hour && x.MessageCount == 1);
+        Assert.Contains(rows, x => x.Hour == insideLate.ToLocalTime().Hour && x.MessageCount == 1);
+
+        var texts = new List<string>();
+        await foreach (var text in repo.StreamTextMessagesAsync(filter, 10, CancellationToken.None))
+        {
+            texts.Add(text);
+        }
+
+        Assert.Equal(["结束前", "开始"], texts);
     }
 
     [Fact]
     public async Task SqlInjectionConversationTextCannotChangeQueryStructure()
     {
         await using var db = await TempAnalyticsDatabase.CreateAsync();
+        var roomA = Guid.NewGuid();
+        var roomB = Guid.NewGuid();
+        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        await db.InsertMessageAsync(Guid.NewGuid(), roomA, "text", start.AddHours(1), null, "RoomA消息");
+        await db.InsertMessageAsync(Guid.NewGuid(), roomB, "text", start.AddHours(2), null, "RoomB消息");
+
         var repo = new ChatAnalyticsRepository(db);
-        await Assert.ThrowsAsync<ArgumentException>(() => repo.GetActivityHeatmapAsync(
-            Filter() with { ConversationId = "' OR 1=1 --" }, CancellationToken.None));
+        var baseFilter = Filter(start, start.AddDays(1));
+
+        foreach (var payload in new[] { "' OR 1=1 --", "'; DROP TABLE chat_messages; --" })
+        {
+            var malicious = baseFilter with { ConversationId = payload };
+            var heatmapEx = await Assert.ThrowsAsync<ArgumentException>(() =>
+                repo.GetActivityHeatmapAsync(malicious, CancellationToken.None));
+            Assert.Equal("filter", heatmapEx.ParamName);
+
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                repo.GetMessageTrendAsync(malicious, CancellationToken.None));
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                repo.GetHourlyActivityAsync(malicious, CancellationToken.None));
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                repo.GetGroupContributionAsync(payload, start, start.AddDays(1), 10, CancellationToken.None));
+            await Assert.ThrowsAsync<ArgumentException>(async () =>
+            {
+                await foreach (var _ in repo.StreamTextMessagesAsync(malicious, 10, CancellationToken.None))
+                {
+                }
+            });
+        }
+
+        // Table and rows remain completely intact and properly scoped by valid RoomId.
+        var roomARows = new List<string>();
+        await foreach (var text in repo.StreamTextMessagesAsync(
+                           baseFilter with { ConversationId = roomA.ToString("D") }, 10, CancellationToken.None))
+        {
+            roomARows.Add(text);
+        }
+
+        Assert.Equal(["RoomA消息"], roomARows);
     }
 
     [Fact]
@@ -198,15 +250,36 @@ public sealed class ChatAnalyticsServiceTests
         var room = Guid.NewGuid();
         var currentAccount = Guid.NewGuid();
         var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        await db.InsertMessageAsync(Guid.NewGuid(), room, "text", start.AddHours(1), null, "我的", senderAccountId: currentAccount);
-        await db.InsertMessageAsync(Guid.NewGuid(), room, "text", start.AddHours(2), null, "他人", senderAccountId: Guid.NewGuid());
-        var rows = await new ChatAnalyticsRepository(db).GetHourlyActivityAsync(
-            Filter(start, start.AddDays(1)) with
-            {
-                OnlyCurrentUser = true,
-                CurrentUserId = currentAccount.ToString("D"),
-            }, CancellationToken.None);
-        Assert.Equal(1, rows.Sum(static x => x.MessageCount));
+
+        // My message: distinct member id, payload account_id == currentAccount.
+        await db.InsertMessageAsync(
+            Guid.NewGuid(), room, "text", start.AddHours(1), null, "我的",
+            senderAccountId: currentAccount, senderMemberId: Guid.NewGuid());
+
+        // Trap message: SenderId (member id) deliberately equals currentAccount while payload account_id belongs to someone else.
+        await db.InsertMessageAsync(
+            Guid.NewGuid(), room, "text", start.AddHours(3), null, "他人",
+            senderAccountId: Guid.NewGuid(), senderMemberId: currentAccount);
+
+        var repo = new ChatAnalyticsRepository(db);
+        var filter = Filter(start, start.AddDays(1)) with
+        {
+            OnlyCurrentUser = true,
+            CurrentUserId = currentAccount.ToString("D"),
+        };
+
+        var rows = await repo.GetHourlyActivityAsync(filter, CancellationToken.None);
+        var singleHour = Assert.Single(rows);
+        Assert.Equal(start.AddHours(1).ToLocalTime().Hour, singleHour.Hour);
+        Assert.Equal(1, singleHour.MessageCount);
+
+        var streamed = new List<string>();
+        await foreach (var text in repo.StreamTextMessagesAsync(filter, 10, CancellationToken.None))
+        {
+            streamed.Add(text);
+        }
+
+        Assert.Equal(["我的"], streamed);
     }
 
     private static AnalyticsFilter Filter(DateTimeOffset? start = null, DateTimeOffset? end = null)
@@ -295,7 +368,8 @@ public sealed class ChatAnalyticsServiceTests
             DateTimeOffset? deletedAt,
             string? content,
             Guid? deletedTarget = null,
-            Guid? senderAccountId = null)
+            Guid? senderAccountId = null,
+            Guid? senderMemberId = null)
         {
             await using var connection = new SqliteConnection($"Data Source={_path}");
             await connection.OpenAsync();
@@ -315,7 +389,7 @@ public sealed class ChatAnalyticsServiceTests
             command.Parameters.AddWithValue("@deleted", deletedAt is null ? DBNull.Value : Format(deletedAt.Value));
             command.Parameters.AddWithValue("@type", type);
             command.Parameters.AddWithValue("@content", content is null ? DBNull.Value : content);
-            command.Parameters.AddWithValue("@sender", Guid.NewGuid().ToString("D").ToUpperInvariant());
+            command.Parameters.AddWithValue("@sender", (senderMemberId ?? Guid.NewGuid()).ToString("D").ToUpperInvariant());
             var payload = new Dictionary<string, object>();
             if (deletedTarget is { } target)
             {

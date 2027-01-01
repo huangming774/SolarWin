@@ -15,6 +15,7 @@ public sealed partial class PostFeedPage : Page
     private readonly DysonFileImageLoader _imageLoader;
     private readonly SolarWin.Controls.PostFeedViewport _viewport;
     private CancellationTokenSource? _thumbnailLoadCts;
+    private int _layoutBucket = -1;
 
     public PostFeedViewModel ViewModel { get; }
 
@@ -68,6 +69,13 @@ public sealed partial class PostFeedPage : Page
         }
 
         var compact = width < 640;
+        var bucket = compact ? 0 : 1;
+        if (_layoutBucket == bucket)
+        {
+            return;
+        }
+
+        _layoutBucket = bucket;
         HeaderContainer.Padding = compact ? new Thickness(12, 12, 12, 8) : new Thickness(20, 16, 20, 8);
     }
 

@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using SolarWin.Helpers;
 using SolarWin.ViewModels;
 using Windows.System;
 
@@ -30,10 +31,14 @@ public sealed partial class StellarProgramPage : Page
     }
 
     private async void OpenPricing_OnClick(object sender, RoutedEventArgs e)
-        => await Launcher.LaunchUriAsync(PricingUri);
+    {
+        try { await Launcher.LaunchUriAsync(PricingUri); } catch { }
+    }
 
     private async void PlanSubscribe_OnClick(object sender, RoutedEventArgs e)
-        => await Launcher.LaunchUriAsync(PricingUri);
+    {
+        try { await Launcher.LaunchUriAsync(PricingUri); } catch { }
+    }
 
     private async void CancelMembership_OnClick(object sender, RoutedEventArgs e)
     {
@@ -47,7 +52,7 @@ public sealed partial class StellarProgramPage : Page
             DefaultButton = ContentDialogButton.Close,
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary
             && ViewModel.CancelCurrentCommand.CanExecute(null))
         {
             await ViewModel.CancelCurrentCommand.ExecuteAsync(null);

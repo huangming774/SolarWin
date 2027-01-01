@@ -44,11 +44,22 @@ public sealed class RoomLocalStore : IRoomLocalStore
                 await using var db = _dbFactory.CreateDbContext(binding.AccountId);
                 // DateTimeOffset is stored as SQLite TEXT. Raw string ordering is wrong when
                 // equivalent instants have different offsets, so normalize through julianday.
+                // Sort lightweight row keys first via IX_chat_rooms_list so large PayloadJson
+                // and preview BLOB columns are never copied into SQLite's sorter B-tree.
                 var rows = await db.Rooms.FromSqlRaw("""
-                        SELECT *
-                        FROM chat_rooms
-                        WHERE DeletedAt IS NULL
-                        ORDER BY Pinned DESC, julianday(LastActivity) DESC, RoomId
+                        WITH ordered AS (
+                            SELECT _rowid_ AS RowKey,
+                                   Pinned AS SortPinned,
+                                   julianday(LastActivity) AS SortActivity,
+                                   RoomId AS SortRoom
+                            FROM chat_rooms
+                            WHERE DeletedAt IS NULL
+                            ORDER BY SortPinned DESC, SortActivity DESC, SortRoom
+                        )
+                        SELECT r.*
+                        FROM ordered
+                        JOIN chat_rooms AS r ON r._rowid_ = ordered.RowKey
+                        ORDER BY ordered.SortPinned DESC, ordered.SortActivity DESC, ordered.SortRoom
                         """)
                     .AsNoTracking()
                     .ToListAsync(cancellationToken)

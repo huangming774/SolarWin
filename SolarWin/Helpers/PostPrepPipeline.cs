@@ -1,3 +1,4 @@
+using System.Globalization;
 using SolarWin.Models;
 using SolarWin.ViewModels;
 
@@ -394,14 +395,14 @@ public static class PostPrepPipeline
         var local = time.Value.ToLocalTime();
         if (local.Date == nowLocal.Date)
         {
-            return local.ToString("HH:mm");
+            return local.ToString("HH:mm", CultureInfo.InvariantCulture);
         }
 
         if (local.Year == nowLocal.Year)
         {
-            return local.ToString("MM-dd HH:mm");
+            return local.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
         }
 
-        return local.ToString("yyyy-MM-dd");
+        return local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 }

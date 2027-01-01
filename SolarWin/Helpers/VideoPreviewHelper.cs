@@ -26,15 +26,30 @@ public static class VideoPreviewHelper
         MediaPlayer? player = null;
         Windows.Foundation.TypedEventHandler<MediaPlayer, MediaPlayerFailedEventArgs>? mediaFailedHandler = null;
         var mediaFailed = false;
+        using var downloadCts = new CancellationTokenSource();
+        var callerRoot = xamlRoot?.Content as FrameworkElement;
+        var windowElement = App.Window?.Content as FrameworkElement;
+        var rootElement = windowElement ?? callerRoot;
+        RoutedEventHandler? onUnloaded = null;
+        if (callerRoot is not null || rootElement is not null)
+        {
+            onUnloaded = (_, _) =>
+            {
+                try { downloadCts.Cancel(); } catch { }
+            };
+            if (callerRoot is not null) callerRoot.Unloaded += onUnloaded;
+            if (rootElement is not null && !ReferenceEquals(rootElement, callerRoot)) rootElement.Unloaded += onUnloaded;
+        }
+
         try
         {
-            var localPath = await cache.GetLocalVideoAsync(source, fileName, mimeType).ConfigureAwait(true);
-            if (localPath is null) return false;
+            var localPath = await cache.GetLocalVideoAsync(source, fileName, mimeType, downloadCts.Token).ConfigureAwait(true);
+            if (localPath is null || downloadCts.IsCancellationRequested) return false;
 
             var file = await StorageFile.GetFileFromPathAsync(localPath);
+            if (downloadCts.IsCancellationRequested) return false;
             var videoProperties = await file.Properties.GetVideoPropertiesAsync();
-            var windowElement = App.Window.Content as FrameworkElement;
-            var rootElement = windowElement ?? xamlRoot.Content as FrameworkElement;
+            if (downloadCts.IsCancellationRequested) return false;
             var rootWidth = rootElement?.ActualWidth is > 0 ? rootElement.ActualWidth : 1000;
             var rootHeight = rootElement?.ActualHeight is > 0 ? rootElement.ActualHeight : 760;
             var videoWidth = (double)videoProperties.Width;
@@ -92,7 +107,7 @@ public static class VideoPreviewHelper
                     MaxWidth = Math.Min(rootWidth - 48, layout.AvailableWidth + 64),
                 };
                 dialog.Resources["ContentDialogMaxWidth"] = Math.Min(rootWidth - 48, layout.AvailableWidth + 64);
-                await dialog.ShowAsync();
+                await dialog.ShowSafeAsync();
             }
 
             return !mediaFailed;
@@ -108,6 +123,12 @@ public static class VideoPreviewHelper
         }
         finally
         {
+            if (onUnloaded is not null)
+            {
+                if (callerRoot is not null) callerRoot.Unloaded -= onUnloaded;
+                if (rootElement is not null && !ReferenceEquals(rootElement, callerRoot)) rootElement.Unloaded -= onUnloaded;
+            }
+
             if (player is not null && mediaFailedHandler is not null)
             {
                 try

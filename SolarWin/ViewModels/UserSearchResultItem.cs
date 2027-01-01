@@ -13,7 +13,11 @@ public partial class UserSearchResultItem : ObservableObject
         Account = account;
         AccountId = account.Id;
         Name = account.Name ?? string.Empty;
-        Nick = account.Nick ?? account.Name ?? "未知用户";
+        Nick = !string.IsNullOrWhiteSpace(account.Nick)
+            ? account.Nick
+            : !string.IsNullOrWhiteSpace(account.Name)
+                ? account.Name
+                : "未知用户";
         Handle = string.IsNullOrWhiteSpace(account.Name) ? string.Empty : $"@{account.Name}";
         Subtitle = string.IsNullOrWhiteSpace(account.Name)
             ? account.Id.ToString("D")

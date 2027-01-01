@@ -256,10 +256,18 @@
                 Grid.Column="0"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto">
-                <StackPanel Padding="0,0,4,12" Spacing="14">
+                <Grid Padding="0,0,4,12" RowSpacing="14">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
                     <!-- Collapsible API & Token Configuration Card -->
                     <Border
+                        Grid.Row="0"
                         Padding="18"
                         Style="{StaticResource OrderCardStyle}"
                         Visibility="{x:Bind ViewModel.ConfigVisibility, Mode=OneWay}">
@@ -357,7 +365,7 @@
                     </Border>
 
                     <!-- Store & Coffee Search Card -->
-                    <Border Padding="18" Style="{StaticResource OrderCardStyle}">
+                    <Border Grid.Row="1" Padding="18" Style="{StaticResource OrderCardStyle}">
                         <StackPanel Spacing="14">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
@@ -466,6 +474,7 @@
 
                     <!-- Menu Header -->
                     <Grid
+                        Grid.Row="2"
                         Margin="2,2,2,0"
                         ColumnSpacing="10"
                         Visibility="{x:Bind ViewModel.ProductsVisibility, Mode=OneWay}">
@@ -498,6 +507,7 @@
 
                     <!-- Empty Menu Guide -->
                     <Border
+                        Grid.Row="3"
                         Padding="28,34"
                         Style="{StaticResource OrderCardStyle}"
                         Visibility="{x:Bind ViewModel.EmptyProductsVisibility, Mode=OneWay}">
@@ -545,7 +555,10 @@
 
                     <!-- Product Grid -->
                     <ItemsRepeater
+                        Grid.Row="4"
+                        HorizontalCacheLength="0.0"
                         ItemsSource="{x:Bind ViewModel.Products}"
+                        VerticalCacheLength="1.0"
                         Visibility="{x:Bind ViewModel.ProductsVisibility, Mode=OneWay}">
                         <ItemsRepeater.Layout>
                             <UniformGridLayout
@@ -583,7 +596,7 @@
                                                     DecodeWidth="360"
                                                     EnableFadeIn="True"
                                                     ShowPlaceholder="False"
-                                                    Source="{x:Bind PictureUrl, Mode=OneTime}"
+                                                    Source="{x:Bind PictureUrl, Mode=OneWay}"
                                                     Stretch="Uniform" />
                                             </Border>
                                         </Button>
@@ -593,7 +606,7 @@
                                             FontSize="14"
                                             FontWeight="SemiBold"
                                             MaxLines="2"
-                                            Text="{x:Bind Name}"
+                                            Text="{x:Bind Name, Mode=OneWay}"
                                             TextTrimming="CharacterEllipsis"
                                             TextWrapping="WrapWholeWords" />
 
@@ -633,7 +646,7 @@
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
-                </StackPanel>
+                </Grid>
             </ScrollViewer>
 
             <!-- Right Column: Cart & Checkout -->

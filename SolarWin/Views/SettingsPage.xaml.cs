@@ -273,7 +273,7 @@ public sealed partial class SettingsPage : Page
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
         };
-        var result = await dialog.ShowAsync();
+        var result = await dialog.ShowSafeAsync();
         return result == ContentDialogResult.Primary;
     }
 
@@ -284,7 +284,14 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        await UpdateDialogHelper.ShowUpdateAvailableDialogAsync(XamlRoot, result, allowSkip: false);
+        try
+        {
+            await UpdateDialogHelper.ShowUpdateAvailableDialogAsync(XamlRoot, result, allowSkip: false);
+        }
+        catch
+        {
+            // Prevent unhandled dialog exception on UI thread.
+        }
     }
 
     private void OnLoggedOut(object? sender, EventArgs e)

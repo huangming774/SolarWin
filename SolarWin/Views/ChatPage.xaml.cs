@@ -42,7 +42,10 @@ public sealed partial class ChatPage : Page
         => UpdateResponsiveLayout(args.NewSize.Width);
 
     private void OnPageLoaded(object sender, RoutedEventArgs args)
-        => ViewModel.RoomSelected += OnRoomSelected;
+    {
+        ViewModel.RoomSelected -= OnRoomSelected;
+        ViewModel.RoomSelected += OnRoomSelected;
+    }
 
     private void OnPageUnloaded(object sender, RoutedEventArgs args)
     {

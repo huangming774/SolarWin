@@ -107,7 +107,7 @@ public partial class UserProfileViewModel : ObservableObject
             return;
         }
 
-        Title = args.DisplayName is { Length: > 0 } d ? d : $"@{args.Name}";
+        Title = !string.IsNullOrWhiteSpace(args.DisplayName) ? args.DisplayName : $"@{args.Name.TrimStart('@')}";
         Handle = $"@{args.Name.TrimStart('@')}";
         _ = LoadAsync(args.Name.TrimStart('@'));
     }
@@ -202,10 +202,20 @@ public partial class UserProfileViewModel : ObservableObject
                         c.Provider ?? Guid.NewGuid().ToString("N"), c.Provider ?? "连接",
                         c.ProvidedIdentifier ?? "", c.Url ?? "", c))).ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+            // Session switch / navigation cancel.
+        }
         catch (SolarApiException ex)
         {
             ErrorMessage = ex.Message;
             _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            ErrorMessage = ex.Message;
+            _toast.Error("加载用户主页失败");
         }
         finally
         {
@@ -224,7 +234,10 @@ public partial class UserProfileViewModel : ObservableObject
                   (string.IsNullOrWhiteSpace(status.Label) ? "" : $" · {status.Label}") +
                   (status.IsOnline ? " · 在线" : "");
         }
-        catch (SolarApiException)
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
         {
             StatusText = "状态未知";
         }
@@ -240,7 +253,10 @@ public partial class UserProfileViewModel : ObservableObject
                 : $"关系：{rel.Status}" +
                   (string.IsNullOrWhiteSpace(rel.Alias) ? "" : $"（备注 {rel.Alias}）");
         }
-        catch (SolarApiException)
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
         {
             RelationshipText = "关系未知";
         }
@@ -273,9 +289,17 @@ public partial class UserProfileViewModel : ObservableObject
                 DirectChatReady?.Invoke(this, item);
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            _toast.Error("无法发起私聊");
         }
         finally
         {
@@ -297,9 +321,17 @@ public partial class UserProfileViewModel : ObservableObject
             _toast.Success("已发送好友请求");
             RelationshipText = "好友请求已发送";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            _toast.Error("发送好友请求失败");
         }
     }
 
@@ -317,9 +349,17 @@ public partial class UserProfileViewModel : ObservableObject
             _toast.Success("已拉黑");
             RelationshipText = "已拉黑";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            _toast.Error("操作失败");
         }
     }
 
@@ -337,9 +377,17 @@ public partial class UserProfileViewModel : ObservableObject
             _toast.Success("已取消拉黑");
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            _toast.Error("操作失败");
         }
     }
 
@@ -357,9 +405,17 @@ public partial class UserProfileViewModel : ObservableObject
             _toast.Success("已静音");
             RelationshipText = "已静音";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            _toast.Error("操作失败");
         }
     }
 
@@ -377,9 +433,17 @@ public partial class UserProfileViewModel : ObservableObject
             _toast.Success("已取消静音");
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            _toast.Error("操作失败");
         }
     }
 
@@ -397,16 +461,28 @@ public partial class UserProfileViewModel : ObservableObject
             _toast.Success("已设为密友");
             RelationshipText = "密友";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            _toast.Error("操作失败");
         }
     }
 
     private void ApplyAccount(SnAccount acc)
     {
         var profile = acc.Profile;
-        DisplayName = acc.Nick ?? acc.Name ?? "用户";
+        DisplayName = !string.IsNullOrWhiteSpace(acc.Nick)
+            ? acc.Nick
+            : !string.IsNullOrWhiteSpace(acc.Name)
+                ? acc.Name
+                : "用户";
         Handle = string.IsNullOrWhiteSpace(acc.Name) ? string.Empty : $"@{acc.Name}";
         Bio = profile?.Bio ?? "（无简介）";
         Meta =
@@ -450,7 +526,10 @@ public partial class UserProfileViewModel : ObservableObject
                 target.Add(map(item));
             }
         }
-        catch (SolarApiException)
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
         {
         }
     }

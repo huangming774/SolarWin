@@ -222,6 +222,10 @@ public sealed partial class ShellPage : Page
         if (account == _pageAccountId && account is not null) return;
 
         _pageAccountId = account;
+        // Isolate account-scoped singleton ViewModels across in-place account switches as well as logouts.
+        try { App.Services.GetRequiredService<OrderViewModel>().BindAccount(account); } catch { }
+        try { App.Services.GetRequiredService<AiViewModel>().BindAccount(account); } catch { }
+        try { App.Services.GetRequiredService<ChatViewModel>().ResetAccountUiState(); } catch { }
         // Account switching can happen inside Settings without recreating the shell.
         // Drop cached page instances as well as history parameters from the old account.
         ContentFrame.CacheSize = 0;
@@ -275,6 +279,29 @@ public sealed partial class ShellPage : Page
     {
         SelectNavTag("ai");
         NavigateContent(typeof(AiPage));
+    }
+
+    /// <summary>Deep link: open settings page inside shell content frame.</summary>
+    public void NavigateToSettings()
+    {
+        SelectNavTag("settings");
+        NavigateContent(typeof(SettingsPage));
+    }
+
+    /// <summary>Deep link: fetch post by ID and open PostDetailPage.</summary>
+    public async Task NavigateToPostByIdAsync(Guid postId)
+    {
+        try
+        {
+            var api = App.Services.GetRequiredService<ISolarApiClient>();
+            var post = await api.GetPostAsync(postId).ConfigureAwait(true);
+            SelectNavTag("posts");
+            NavigateContent(typeof(PostDetailPage), new PostItemViewModel(post));
+        }
+        catch (Exception ex)
+        {
+            _toast.Warning($"无法打开帖子：{ex.Message}");
+        }
     }
 
     private void SelectNavTag(string tag)

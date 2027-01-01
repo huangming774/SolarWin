@@ -31,7 +31,15 @@ public partial class MainPageViewModel : ObservableObject
     [RelayCommand]
     private async Task LogoutAsync()
     {
-        await _authService.LogoutAsync().ConfigureAwait(true);
+        try
+        {
+            await _authService.LogoutAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+        }
+
         LoggedOut?.Invoke(this, EventArgs.Empty);
     }
 
@@ -45,7 +53,12 @@ public partial class MainPageViewModel : ObservableObject
             return;
         }
 
-        Greeting = $"你好，{account.Nick ?? account.Name ?? "用户"}";
+        var displayName = !string.IsNullOrWhiteSpace(account.Nick)
+            ? account.Nick
+            : !string.IsNullOrWhiteSpace(account.Name)
+                ? account.Name
+                : "用户";
+        Greeting = $"你好，{displayName}";
         AccountSummary = $"@{account.Name} · Lv{account.Profile?.Level ?? 0} · Perk {account.PerkLevel}";
     }
 }

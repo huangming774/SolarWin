@@ -153,21 +153,27 @@ public partial class ChatDetailViewModel
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ToggleComposerDrawerAsync()
     {
-        if (IsVoiceComposeMode)
+        try
         {
-            if (IsRecording)
+            if (IsVoiceComposeMode)
             {
-                await CancelVoiceRecordAsync().ConfigureAwait(true);
+                if (IsRecording)
+                {
+                    await CancelVoiceRecordAsync().ConfigureAwait(true);
+                }
+
+                IsVoiceComposeMode = false;
+                return;
             }
 
-            IsVoiceComposeMode = false;
-            return;
+            IsComposerDrawerOpen = !IsComposerDrawerOpen;
         }
-
-        IsComposerDrawerOpen = !IsComposerDrawerOpen;
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     [RelayCommand]
@@ -206,15 +212,21 @@ public partial class ChatDetailViewModel
         IsVoiceComposeMode = true;
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task ExitVoiceComposeModeAsync()
     {
-        if (IsRecording)
+        try
         {
-            await CancelVoiceRecordAsync().ConfigureAwait(true);
-        }
+            if (IsRecording)
+            {
+                await CancelVoiceRecordAsync().ConfigureAwait(true);
+            }
 
-        IsVoiceComposeMode = false;
+            IsVoiceComposeMode = false;
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     // —— Multi-Attachments & Pending Feature Embeds ——
@@ -483,7 +495,7 @@ public partial class ChatDetailViewModel
     [RelayCommand]
     private void SelectManualFileSubTab() => AttachmentSubTabIndex = 2;
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadRecentUploadsAsync()
     {
         if (IsLoadingRecentUploads)
@@ -504,6 +516,9 @@ public partial class ChatDetailViewModel
             _recentUploadsLoadedOnce = true;
             RecentUploadsStatusText = items.Count == 0 ? "暂无最近上传文件" : string.Empty;
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             RecentUploadsStatusText = "加载失败：" + ((ex as SolarApiException)?.ApiMessage ?? ex.Message);
@@ -514,14 +529,14 @@ public partial class ChatDetailViewModel
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private Task RefreshIndexedFilesAsync()
     {
         var current = _indexedFolderStack.Count > 0 ? _indexedFolderStack.Peek() : (null, "根目录");
         return LoadIndexedFilesAsync(current.Item1, current.Item2, resetRoot: false, pushStack: false);
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private Task NavigateIndexedUpAsync()
     {
         if (_indexedFolderStack.Count > 0)
@@ -601,6 +616,9 @@ public partial class ChatDetailViewModel
             _indexedFilesLoadedOnce = true;
             IndexedFilesStatusText = items.Count == 0 ? "当前目录暂无已索引文件" : string.Empty;
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             IndexedFilesStatusText = "加载失败：" + ((ex as SolarApiException)?.ApiMessage ?? ex.Message);
@@ -626,7 +644,7 @@ public partial class ChatDetailViewModel
         OnPropertyChanged(nameof(IndexedUpButtonVisibility));
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task AddManualCloudFileAsync()
     {
         if (IsAddingManualFile)
@@ -668,6 +686,9 @@ public partial class ChatDetailViewModel
             ManualFileIdInput = string.Empty;
             ManualFileStatusText = $"已关联文件：{name}";
             _toast.Success($"已关联文件：{name}");
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (SolarApiException ex)
         {

@@ -22,8 +22,8 @@ public partial class ChatMemberItemViewModel : ObservableObject
             _ => "全部",
         };
         IsTimedOut = member.TimeoutUntil is { } t && t > DateTimeOffset.UtcNow;
-        TimeoutText = IsTimedOut
-            ? $"禁言至 {member.TimeoutUntil:MM-dd HH:mm}"
+        TimeoutText = IsTimedOut && member.TimeoutUntil is { } until
+            ? $"禁言至 {until.ToLocalTime():MM-dd HH:mm}"
             : string.Empty;
     }
 

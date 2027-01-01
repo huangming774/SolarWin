@@ -154,7 +154,15 @@ public sealed class VideoMediaCache
         CancellationToken cancellationToken = default)
     {
         var url = NormalizeSource(source);
-        if (url is null || _mediaSession.Capture() is not { } scope) return null;
+        if (url is null) return null;
+
+        if (TryResolveLocalPath(url, out var directLocalPath))
+        {
+            return await Task.Run(() => IsUsable(directLocalPath) ? directLocalPath : null, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (_mediaSession.Capture() is not { } scope) return null;
         using var scopedCancellation = _mediaSession.LinkCancellation(scope, cancellationToken);
         try
         {
@@ -177,6 +185,15 @@ public sealed class VideoMediaCache
         long maxBytes)
     {
         _mediaSession.EnsureCurrent(scope);
+        if (TryResolveLocalPath(url, out var directLocalPath))
+        {
+            return await Task.Run(() =>
+            {
+                _mediaSession.EnsureCurrent(scope);
+                return IsUsable(directLocalPath) ? directLocalPath : null;
+            }, cancellationToken).ConfigureAwait(false);
+        }
+
         var key = Hash(url);
         var directory = Path.Combine(_videoRoot, scope.DirectoryName);
         var extension = ResolveExtension(fileName, mimeType, url);
@@ -185,7 +202,6 @@ public sealed class VideoMediaCache
         var localHit = await Task.Run(() =>
         {
             _mediaSession.EnsureCurrent(scope);
-            if (Path.IsPathRooted(url) && File.Exists(url)) return url;
             EnsureDirectory(directory);
             return FindCachedVideo(directory, key);
         }, cancellationToken).ConfigureAwait(false);
@@ -375,10 +391,41 @@ public sealed class VideoMediaCache
     {
         if (string.IsNullOrWhiteSpace(source)) return null;
         var trimmed = source.Trim();
-        if (Path.IsPathRooted(trimmed)) return trimmed;
+        if (TryResolveLocalPath(trimmed, out var localPath)) return localPath;
         return trimmed.StartsWith("http", StringComparison.OrdinalIgnoreCase)
             ? trimmed
             : CloudFileUrlHelper.DriveFileUrl(trimmed);
+    }
+
+    private static bool TryResolveLocalPath(string candidate, out string localPath)
+    {
+        localPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+
+        if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri))
+        {
+            if (uri.IsFile)
+            {
+                localPath = uri.LocalPath;
+                return !string.IsNullOrWhiteSpace(localPath);
+            }
+
+            if (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            {
+                return false;
+            }
+        }
+
+        if (Path.IsPathRooted(candidate))
+        {
+            localPath = candidate;
+            return true;
+        }
+
+        return false;
     }
 
     private static string ResolveExtension(string? fileName, string? mimeType, string url)

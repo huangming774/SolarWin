@@ -30,12 +30,12 @@
 
   <!-- Link pure helper / mapper sources (no WinUI / Windows Runtime package identity) -->
   <ItemGroup>
+    <Compile Include="..\SolarWin\Models\**\*.cs" LinkBase="Models" />
     <Compile Include="..\SolarWin\Services\MlsEnvelopeJournal.cs" Link="Services\MlsEnvelopeJournal.cs" />
     <Compile Include="..\SolarWin\Services\MlsPendingInbox.cs" Link="Services\MlsPendingInbox.cs" />
     <Compile Include="..\SolarWin\Services\MlsFanoutOutbox.cs" Link="Services\MlsFanoutOutbox.cs" />
     <Compile Include="..\SolarWin\Services\ChatOutgoingRequest.cs" Link="Services\ChatOutgoingRequest.cs" />
     <Compile Include="..\SolarWin\Data\DatabaseFileCleanup.cs" Link="Data\DatabaseFileCleanup.cs" />
-    <Compile Include="..\SolarWin\Models\ChatApiRequests.cs" Link="Models\ChatApiRequests.cs" />
     <Compile Include="..\SolarWin\Collections\ObservableRangeCollection.cs" Link="Collections\ObservableRangeCollection.cs" />
     <Compile Include="..\SolarWin\Helpers\ApiErrorParser.cs" Link="Helpers\ApiErrorParser.cs" />
     <Compile Include="..\SolarWin\Helpers\ImagePreviewLayout.cs" Link="Helpers\ImagePreviewLayout.cs" />
@@ -43,8 +43,6 @@
     <Compile Include="..\SolarWin\Services\WeatherService.cs" Link="Services\WeatherService.cs" />
     <Compile Include="..\SolarWin\Services\IWeatherService.cs" Link="Services\IWeatherService.cs" />
     <Compile Include="..\SolarWin\Services\QrLoginRoutes.cs" Link="Services\QrLoginRoutes.cs" />
-    <Compile Include="..\SolarWin\Models\PadlockSecurityModels.cs" Link="Models\PadlockSecurityModels.cs" />
-    <Compile Include="..\SolarWin\Models\SnAuthChallenge.cs" Link="Models\SnAuthChallenge.cs" />
     <Compile Include="..\SolarWin\ViewModels\WeatherViewModel.cs" Link="ViewModels\WeatherViewModel.cs" />
     <Compile Include="..\SolarWin\Helpers\VideoPreviewLayout.cs" Link="Helpers\VideoPreviewLayout.cs" />
     <Compile Include="..\SolarWin\Helpers\ChatMessageReconciliation.cs" Link="Helpers\ChatMessageReconciliation.cs" />
@@ -106,7 +104,6 @@
     <Compile Include="..\SolarWin\Services\LuckinProductAttrs.cs" Link="Services\LuckinProductAttrs.cs" />
     <Compile Include="..\SolarWin\Services\LuckinMenuSweep.cs" Link="Services\LuckinMenuSweep.cs" />
     <Compile Include="..\SolarWin\Services\GeoCityRanking.cs" Link="Services\GeoCityRanking.cs" />
-    <Compile Include="..\SolarWin\Models\WeatherModels.cs" Link="Models\WeatherModels.cs" />
     <Compile Include="..\SolarWin\ViewModels\PostItemHandleRules.cs" Link="ViewModels\PostItemHandleRules.cs" />
     <Compile Include="..\SolarWin\ViewModels\PostPresentationRules.cs" Link="ViewModels\PostPresentationRules.cs" />
     <Compile Include="..\SolarWin\Data\ChatMessageMapper.cs" Link="Data\ChatMessageMapper.cs" />
@@ -123,22 +120,12 @@
     <Compile Include="..\SolarWin\Data\IAccountDbContextFactory.cs" Link="Data\IAccountDbContextFactory.cs" />
     <Compile Include="..\SolarWin\Data\SolarWinDbContext.cs" Link="Data\SolarWinDbContext.cs" />
     <Compile Include="..\SolarWin\Data\Entities\ChatRoomEntity.cs" Link="Data\Entities\ChatRoomEntity.cs" />
-    <Compile Include="..\SolarWin\Models\ChatSummaryResponse.cs" Link="Models\ChatSummaryResponse.cs" />
     <Compile Include="..\SolarWin\Helpers\CloudFileUrlHelper.cs" Link="Helpers\CloudFileUrlHelper.cs" />
     <Compile Include="..\SolarWin\Data\Entities\ChatMessageEntity.cs" Link="Data\Entities\ChatMessageEntity.cs" />
+    <Compile Include="..\SolarWin\Data\Entities\ChatMessagePayloadEntity.cs" Link="Data\Entities\ChatMessagePayloadEntity.cs" />
     <Compile Include="..\SolarWin\Data\Entities\ChatMessageSource.cs" Link="Data\Entities\ChatMessageSource.cs" />
-    <Compile Include="..\SolarWin\Models\Enums.cs" Link="Models\Enums.cs" />
-    <Compile Include="..\SolarWin\Models\SnChatMessage.cs" Link="Models\SnChatMessage.cs" />
-    <Compile Include="..\SolarWin\Models\SnPost.cs" Link="Models\SnPost.cs" />
-    <Compile Include="..\SolarWin\Models\SnPublisher.cs" Link="Models\SnPublisher.cs" />
-    <Compile Include="..\SolarWin\Models\SnChatRoom.cs" Link="Models\SnChatRoom.cs" />
-    <Compile Include="..\SolarWin\Models\SnCloudFile.cs" Link="Models\SnCloudFile.cs" />
-    <Compile Include="..\SolarWin\Models\SnAccount.cs" Link="Models\SnAccount.cs" />
-    <Compile Include="..\SolarWin\Models\SnAccountBadge.cs" Link="Models\SnAccountBadge.cs" />
-    <Compile Include="..\SolarWin\Models\SnAccountProfile.cs" Link="Models\SnAccountProfile.cs" />
-    <Compile Include="..\SolarWin\Models\SnAccountStatus.cs" Link="Models\SnAccountStatus.cs" />
-    <Compile Include="..\SolarWin\Models\SnRealm.cs" Link="Models\SnRealm.cs" />
-    <Compile Include="..\SolarWin\Models\MlsModels.cs" Link="Models\MlsModels.cs" />
+    <Compile Include="..\SolarWin\Services\IChatDataCache.cs" Link="Services\IChatDataCache.cs" />
+    <Compile Include="..\SolarWin\Services\ChatDataCache.cs" Link="Services\ChatDataCache.cs" />
     <Compile Include="..\SolarWin\Services\IMlsDeviceIdProvider.cs" Link="Services\IMlsDeviceIdProvider.cs" />
     <Compile Include="..\SolarWin\Services\PersistentMlsDeviceIdProvider.cs" Link="Services\PersistentMlsDeviceIdProvider.cs" />
     <Compile Include="..\SolarWin\Services\MlsApiRoutes.cs" Link="Services\MlsApiRoutes.cs" />
@@ -148,14 +135,6 @@
     <Compile Include="..\SolarWin\Services\MlsNativeModels.cs" Link="Services\MlsNativeModels.cs" />
     <Compile Include="..\SolarWin\Services\IMlsNativeEngine.cs" Link="Services\IMlsNativeEngine.cs" />
     <Compile Include="..\SolarWin\Services\MlsNativeEngine.cs" Link="Services\MlsNativeEngine.cs" />
-    <Compile Include="..\SolarWin\Models\Analytics\AnalyticsFilter.cs" Link="Models\Analytics\AnalyticsFilter.cs" />
-    <Compile Include="..\SolarWin\Models\Analytics\ActivityHeatmapCell.cs" Link="Models\Analytics\ActivityHeatmapCell.cs" />
-    <Compile Include="..\SolarWin\Models\Analytics\MessageTrendPoint.cs" Link="Models\Analytics\MessageTrendPoint.cs" />
-    <Compile Include="..\SolarWin\Models\Analytics\GroupContributionItem.cs" Link="Models\Analytics\GroupContributionItem.cs" />
-    <Compile Include="..\SolarWin\Models\Analytics\HourlyActivityPoint.cs" Link="Models\Analytics\HourlyActivityPoint.cs" />
-    <Compile Include="..\SolarWin\Models\Analytics\WordFrequencyItem.cs" Link="Models\Analytics\WordFrequencyItem.cs" />
-    <Compile Include="..\SolarWin\Models\Analytics\WordCloudItem.cs" Link="Models\Analytics\WordCloudItem.cs" />
-    <Compile Include="..\SolarWin\Models\Analytics\ChatAnalyticsSummary.cs" Link="Models\Analytics\ChatAnalyticsSummary.cs" />
     <Compile Include="..\SolarWin\Data\IDbConnectionFactory.cs" Link="Data\IDbConnectionFactory.cs" />
     <Compile Include="..\SolarWin\Repositories\IChatAnalyticsRepository.cs" Link="Repositories\IChatAnalyticsRepository.cs" />
     <Compile Include="..\SolarWin\Repositories\ChatAnalyticsRepository.cs" Link="Repositories\ChatAnalyticsRepository.cs" />
@@ -164,11 +143,18 @@
     <Compile Include="..\SolarWin\Services\IWordCloudLayoutService.cs" Link="Services\IWordCloudLayoutService.cs" />
     <Compile Include="..\SolarWin\Services\IChatAnalyticsService.cs" Link="Services\IChatAnalyticsService.cs" />
     <Compile Include="..\SolarWin\Services\ChatAnalyticsService.cs" Link="Services\ChatAnalyticsService.cs" />
-    <Compile Include="..\SolarWin\Models\ChatSearchResult.cs" Link="Models\ChatSearchResult.cs" />
     <Compile Include="..\SolarWin\Services\IChatSearchService.cs" Link="Services\IChatSearchService.cs" />
     <Compile Include="..\SolarWin\Services\ChatSearchService.cs" Link="Services\ChatSearchService.cs" />
     <Compile Include="..\SolarWin\Data\ChatMessagesFtsDdl.cs" Link="Data\ChatMessagesFtsDdl.cs" />
+    <Compile Include="..\SolarWin\Data\Migrations\20260724114248_InitialChatMessages.cs" Link="Data\Migrations\20260724114248_InitialChatMessages.cs" />
+    <Compile Include="..\SolarWin\Data\Migrations\20260724114248_InitialChatMessages.Designer.cs" Link="Data\Migrations\20260724114248_InitialChatMessages.Designer.cs" />
+    <Compile Include="..\SolarWin\Data\Migrations\20260724123859_AddChatRooms.cs" Link="Data\Migrations\20260724123859_AddChatRooms.cs" />
+    <Compile Include="..\SolarWin\Data\Migrations\20260724123859_AddChatRooms.Designer.cs" Link="Data\Migrations\20260724123859_AddChatRooms.Designer.cs" />
+    <Compile Include="..\SolarWin\Data\Migrations\20260913140000_AddChatMessagesFts.cs" Link="Data\Migrations\20260913140000_AddChatMessagesFts.cs" />
+    <Compile Include="..\SolarWin\Data\Migrations\20261206000100_AddChatAnalyticsTimeIndexes.cs" Link="Data\Migrations\20261206000100_AddChatAnalyticsTimeIndexes.cs" />
     <Compile Include="..\SolarWin\Data\Migrations\20261207000100_OptimizeChatMessageMaintenance.cs" Link="Data\Migrations\20261207000100_OptimizeChatMessageMaintenance.cs" />
+    <Compile Include="..\SolarWin\Data\Migrations\20270101000100_SplitChatMessagePayloadsAndUnixTimeIndexes.cs" Link="Data\Migrations\20270101000100_SplitChatMessagePayloadsAndUnixTimeIndexes.cs" />
+    <Compile Include="..\SolarWin\Data\Migrations\SolarWinDbContextModelSnapshot.cs" Link="Data\Migrations\SolarWinDbContextModelSnapshot.cs" />
     <Compile Include="..\SolarWin\Repositories\IChatSearchRepository.cs" Link="Repositories\IChatSearchRepository.cs" />
     <Compile Include="..\SolarWin\Repositories\ChatSearchRepository.cs" Link="Repositories\ChatSearchRepository.cs" />
     <Compile Include="..\SolarWin\Helpers\ChatNotificationKeywords.cs" Link="Helpers\ChatNotificationKeywords.cs" />
@@ -177,10 +163,31 @@
     <Compile Include="..\SolarWin\Helpers\ChatRoomNotifyLevelResolver.cs" Link="Helpers\ChatRoomNotifyLevelResolver.cs" />
     <Compile Include="..\SolarWin\Services\IChatRoomNotifyLevelStore.cs" Link="Services\IChatRoomNotifyLevelStore.cs" />
     <Compile Include="..\SolarWin\Services\ChatRoomNotifyLevelStore.cs" Link="Services\ChatRoomNotifyLevelStore.cs" />
+    <Compile Include="..\SolarWin\Services\SolarApiClient.cs" Link="Services\SolarApiClient.cs" />
+    <Compile Include="..\SolarWin\Services\ISolarApiClient.cs" Link="Services\ISolarApiClient.cs" />
+    <Compile Include="..\SolarWin\Services\StickerResolverService.cs" Link="Services\StickerResolverService.cs" />
+    <Compile Include="..\SolarWin\Services\ITokenStorage.cs" Link="Services\ITokenStorage.cs" />
+    <Compile Include="..\SolarWin\Services\AuthSessionGate.cs" Link="Services\AuthSessionGate.cs" />
+    <Compile Include="..\SolarWin\Services\MediaSession.cs" Link="Services\MediaSession.cs" />
+    <Compile Include="..\SolarWin\Services\VideoMediaCache.cs" Link="Services\VideoMediaCache.cs" />
+    <Compile Include="..\SolarWin\Services\NativeVideoThumbnailer.cs" Link="Services\NativeVideoThumbnailer.cs" />
+    <Compile Include="..\SolarWin\Services\SolarApiException.cs" Link="Services\SolarApiException.cs" />
+    <Compile Include="..\SolarWin\Services\ChatWebSocketService.cs" Link="Services\ChatWebSocketService.cs" />
+    <Compile Include="..\SolarWin\Services\IChatWebSocketService.cs" Link="Services\IChatWebSocketService.cs" />
+    <Compile Include="..\SolarWin\Helpers\ProgressStream.cs" Link="Helpers\ProgressStream.cs" />
+    <Compile Include="..\SolarWin\Helpers\TimelinePostExtractor.cs" Link="Helpers\TimelinePostExtractor.cs" />
+    <Compile Include="..\SolarWin\Helpers\AppVersionHelper.cs" Link="Helpers\AppVersionHelper.cs" />
+    <Compile Include="..\SolarWin\Services\IGitHubUpdateService.cs" Link="Services\IGitHubUpdateService.cs" />
+    <Compile Include="..\SolarWin\Services\GitHubUpdateService.cs" Link="Services\GitHubUpdateService.cs" />
   </ItemGroup>
 
-  <ItemGroup Condition="Exists('..\SolarWin.Mls.Native\target\win-x64\SolarWin.Mls.Native.dll')">
+  <ItemGroup Condition="'$(Platform)' != 'ARM64' and Exists('..\SolarWin.Mls.Native\target\win-x64\SolarWin.Mls.Native.dll')">
     <Content Include="..\SolarWin.Mls.Native\target\win-x64\SolarWin.Mls.Native.dll" Link="SolarWin.Mls.Native.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup Condition="'$(Platform)' != 'ARM64' and !Exists('..\SolarWin.Mls.Native\target\win-x64\SolarWin.Mls.Native.dll') and Exists('..\SolarWin.Mls.Native\runtimes\win-x64\native\SolarWin.Mls.Native.dll')">
+    <Content Include="..\SolarWin.Mls.Native\runtimes\win-x64\native\SolarWin.Mls.Native.dll" Link="SolarWin.Mls.Native.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
@@ -191,27 +198,4 @@
     </Content>
   </ItemGroup>
 
-  <ItemGroup>
-    <Compile Remove="..\SolarWin\Models\**\*.cs" />
-    <Compile Include="..\SolarWin\Models\**\*.cs" LinkBase="Models" />
-    <Compile Include="..\SolarWin\Services\SolarApiClient.cs" Link="Services\SolarApiClient.cs" />
-    <Compile Include="..\SolarWin\Services\ISolarApiClient.cs" Link="Services\ISolarApiClient.cs" />
-    <Compile Include="..\SolarWin\Services\StickerResolverService.cs" Link="Services\StickerResolverService.cs" />
-    <Compile Include="..\SolarWin\Services\ITokenStorage.cs" Link="Services\ITokenStorage.cs" />
-    <Compile Include="..\SolarWin\Services\AuthSessionGate.cs" Link="Services\AuthSessionGate.cs" />
-    <Compile Include="..\SolarWin\Services\MediaSession.cs" Link="Services\MediaSession.cs" />
-    <Compile Include="..\SolarWin\Services\VideoMediaCache.cs" Link="Services\VideoMediaCache.cs" />
-    <Compile Include="..\SolarWin\Services\NativeVideoThumbnailer.cs" Link="Services\NativeVideoThumbnailer.cs" />
-    <Compile Include="..\SolarWin\Services\SolarApiException.cs" Link="Services\SolarApiException.cs" />
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Remove="SolarApiOriginTestStub.cs" />
-    <Compile Include="../SolarWin/Services/ChatWebSocketService.cs" Link="Services/ChatWebSocketService.cs" />
-    <Compile Include="../SolarWin/Services/IChatWebSocketService.cs" Link="Services/IChatWebSocketService.cs" />
-    <Compile Include="../SolarWin/Helpers/ProgressStream.cs" Link="Helpers/ProgressStream.cs" />
-    <Compile Include="../SolarWin/Helpers/TimelinePostExtractor.cs" Link="Helpers/TimelinePostExtractor.cs" />
-    <Compile Include="..\SolarWin\Helpers\AppVersionHelper.cs" Link="Helpers\AppVersionHelper.cs" />
-    <Compile Include="..\SolarWin\Services\IGitHubUpdateService.cs" Link="Services\IGitHubUpdateService.cs" />
-    <Compile Include="..\SolarWin\Services\GitHubUpdateService.cs" Link="Services\GitHubUpdateService.cs" />
-  </ItemGroup>
 </Project>

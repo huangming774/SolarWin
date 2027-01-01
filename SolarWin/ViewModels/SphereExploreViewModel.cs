@@ -20,6 +20,16 @@ public partial class SphereExploreViewModel : ObservableObject
     private readonly IStickerResolverService _stickerResolver;
     private readonly bool[] _tabLoaded = new bool[5];
     private int _activeTabIndex;
+    private int _publisherSearchGeneration;
+    private CancellationTokenSource? _publisherSearchCts;
+    private int _collectionsGeneration;
+    private CancellationTokenSource? _collectionsCts;
+    private int _stickerSearchGeneration;
+    private CancellationTokenSource? _stickerSearchCts;
+    private int _openPackGeneration;
+    private CancellationTokenSource? _openPackCts;
+    private int _awardsGeneration;
+    private CancellationTokenSource? _awardsCts;
     internal NavigationRefresh RefreshOnEntry { get; } = new(TimeSpan.FromMinutes(1));
 
     public SphereExploreViewModel(
@@ -260,11 +270,50 @@ public partial class SphereExploreViewModel : ObservableObject
         return LoadTabCoreAsync(_activeTabIndex, forceRefresh: false);
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private Task LoadAsync()
     {
         Array.Clear(_tabLoaded);
         return LoadTabCoreAsync(_activeTabIndex, forceRefresh: true);
+    }
+
+    private static CancellationTokenSource ResetCts(ref CancellationTokenSource? slot)
+    {
+        var next = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref slot, next);
+        if (prev is not null)
+        {
+            try
+            {
+                prev.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            prev.Dispose();
+        }
+
+        return next;
+    }
+
+    private static void CancelCts(ref CancellationTokenSource? slot)
+    {
+        var prev = Interlocked.Exchange(ref slot, null);
+        if (prev is null)
+        {
+            return;
+        }
+
+        try
+        {
+            prev.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        prev.Dispose();
     }
 
     private async Task LoadTabCoreAsync(int tabIndex, bool forceRefresh)
@@ -325,6 +374,10 @@ public partial class SphereExploreViewModel : ObservableObject
         catch (SolarApiException ex)
         {
             ErrorMessage = ex.ApiMessage ?? ex.Message;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
         }
         finally
         {
@@ -541,33 +594,59 @@ public partial class SphereExploreViewModel : ObservableObject
         NotifyStickerProperties();
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SearchPublishersAsync()
     {
         var query = PublisherSearchQuery.Trim();
+        var generation = Interlocked.Increment(ref _publisherSearchGeneration);
         if (string.IsNullOrWhiteSpace(query))
         {
+            CancelCts(ref _publisherSearchCts);
+            IsSearchingPublishers = false;
             SearchPublishers.Clear();
             HasSearchedPublishers = false;
             NotifySearchPublisherProperties();
             return;
         }
 
+        var ct = ResetCts(ref _publisherSearchCts).Token;
         try
         {
             IsSearchingPublishers = true;
             HasSearchedPublishers = true;
-            var list = await _api.SearchPublishersAsync(query).ConfigureAwait(true);
+            var list = await _api.SearchPublishersAsync(query, cancellationToken: ct).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            if (generation != Volatile.Read(ref _publisherSearchGeneration))
+            {
+                return;
+            }
+
             ReplaceAll(SearchPublishers, list.Select(ToPublisherItem));
             NotifySearchPublisherProperties();
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.ApiMessage ?? ex.Message);
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _publisherSearchGeneration))
+            {
+                _toast.Error(ex.ApiMessage ?? ex.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _publisherSearchGeneration))
+            {
+                _toast.Error(ex.Message);
+            }
         }
         finally
         {
-            IsSearchingPublishers = false;
+            if (generation == Volatile.Read(ref _publisherSearchGeneration))
+            {
+                IsSearchingPublishers = false;
+            }
         }
     }
 
@@ -584,7 +663,7 @@ public partial class SphereExploreViewModel : ObservableObject
         NavigateToPublisher?.Invoke(this, new PublisherNavArgs(name, item?.Title));
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CreatePublisherAsync()
     {
         var handle = NewPublisherName.Trim();
@@ -606,13 +685,20 @@ public partial class SphereExploreViewModel : ObservableObject
             NewPublisherNick = string.Empty;
             await SafeCollectAsync(LoadPublishersAsync, null).ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
         }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task AcceptPublisherInviteAsync(SocialListItemViewModel? item)
     {
         var name = item?.Slug;
@@ -627,13 +713,20 @@ public partial class SphereExploreViewModel : ObservableObject
             _toast.Success("已接受邀请");
             await SafeCollectAsync(LoadPublishersAsync, null).ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
         }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task DeclinePublisherInviteAsync(SocialListItemViewModel? item)
     {
         var name = item?.Slug;
@@ -648,13 +741,20 @@ public partial class SphereExploreViewModel : ObservableObject
             _toast.Success("已拒绝邀请");
             await SafeCollectAsync(LoadPublishersAsync, null).ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
         }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task UnsubscribePublisherAsync(SocialListItemViewModel? item)
     {
         var name = item?.Slug;
@@ -669,9 +769,16 @@ public partial class SphereExploreViewModel : ObservableObject
             _toast.Success("已取消订阅");
             await SafeCollectAsync(LoadSubscriptionsAsync, null).ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
         }
     }
 
@@ -686,7 +793,7 @@ public partial class SphereExploreViewModel : ObservableObject
         NavigateToPost?.Invoke(this, item);
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task OpenSubscribedPostAsync(SocialListItemViewModel? item)
     {
         if (item?.Payload is not SnPostSubscription sub || sub.PostId == Guid.Empty)
@@ -699,13 +806,20 @@ public partial class SphereExploreViewModel : ObservableObject
             var post = await _api.GetPostAsync(sub.PostId).ConfigureAwait(true);
             NavigateToPost?.Invoke(this, new PostItemViewModel(post, _imageLoader));
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error("无法打开帖子：" + (ex.ApiMessage ?? ex.Message));
         }
+        catch (Exception ex)
+        {
+            _toast.Error("无法打开帖子：" + ex.Message);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task UnbookmarkPostAsync(PostItemViewModel? item)
     {
         if (item is null)
@@ -720,9 +834,16 @@ public partial class SphereExploreViewModel : ObservableObject
             NotifyBookmarkProperties();
             _toast.Success("已取消收藏");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
         }
     }
 
@@ -770,7 +891,7 @@ public partial class SphereExploreViewModel : ObservableObject
             new PostFeedNavArgs(PostFeedKind.Collection, slug, item?.Title, pub));
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SubscribeTagAsync(SocialListItemViewModel? item)
     {
         var slug = item?.Slug;
@@ -784,13 +905,20 @@ public partial class SphereExploreViewModel : ObservableObject
             await _api.SubscribeTagAsync(slug).ConfigureAwait(true);
             _toast.Success($"已订阅标签 #{item?.Title ?? slug}");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
         }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task UnsubscribeTagAsync(SocialListItemViewModel? item)
     {
         var slug = item?.Slug;
@@ -804,13 +932,20 @@ public partial class SphereExploreViewModel : ObservableObject
             await _api.UnsubscribeTagAsync(slug).ConfigureAwait(true);
             _toast.Success($"已取消订阅标签 #{item?.Title ?? slug}");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
         }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SubscribeCategoryAsync(SocialListItemViewModel? item)
     {
         var slug = item?.Slug;
@@ -824,13 +959,20 @@ public partial class SphereExploreViewModel : ObservableObject
             await _api.SubscribeCategoryAsync(slug).ConfigureAwait(true);
             _toast.Success($"已订阅分类 {item?.Title ?? slug}");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
         }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task UnsubscribeCategoryAsync(SocialListItemViewModel? item)
     {
         var slug = item?.Slug;
@@ -844,18 +986,28 @@ public partial class SphereExploreViewModel : ObservableObject
             await _api.UnsubscribeCategoryAsync(slug).ConfigureAwait(true);
             _toast.Success($"已取消订阅分类 {item?.Title ?? slug}");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
         }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadCollectionsAsync()
     {
         var pub = CollectionPublisherName.Trim();
+        var generation = Interlocked.Increment(ref _collectionsGeneration);
         if (string.IsNullOrWhiteSpace(pub))
         {
+            CancelCts(ref _collectionsCts);
+            IsLoadingCollections = false;
             Collections.Clear();
             HasLoadedCollections = false;
             NotifyCollectionProperties();
@@ -863,11 +1015,18 @@ public partial class SphereExploreViewModel : ObservableObject
             return;
         }
 
+        var ct = ResetCts(ref _collectionsCts).Token;
         try
         {
             IsLoadingCollections = true;
             HasLoadedCollections = true;
-            var list = await _api.GetPublisherCollectionsAsync(pub).ConfigureAwait(true);
+            var list = await _api.GetPublisherCollectionsAsync(pub, ct).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            if (generation != Volatile.Read(ref _collectionsGeneration))
+            {
+                return;
+            }
+
             ReplaceAll(Collections, list.Select(c => new SocialListItemViewModel(
                 c.Slug ?? c.Id.ToString("D"),
                 c.Name ?? c.Slug ?? "合集",
@@ -879,17 +1038,33 @@ public partial class SphereExploreViewModel : ObservableObject
             }));
             NotifyCollectionProperties();
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.ApiMessage ?? ex.Message);
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _collectionsGeneration))
+            {
+                _toast.Error(ex.ApiMessage ?? ex.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _collectionsGeneration))
+            {
+                _toast.Error(ex.Message);
+            }
         }
         finally
         {
-            IsLoadingCollections = false;
+            if (generation == Volatile.Read(ref _collectionsGeneration))
+            {
+                IsLoadingCollections = false;
+            }
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SubscribeCollectionAsync(SocialListItemViewModel? item)
     {
         var pub = CollectionPublisherName.Trim();
@@ -904,24 +1079,38 @@ public partial class SphereExploreViewModel : ObservableObject
             await _api.SubscribeCollectionAsync(pub, slug).ConfigureAwait(true);
             _toast.Success("已订阅合集");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
         }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SearchStickersAsync()
     {
         var query = (StickerSearchQuery ?? string.Empty).Trim();
+        var generation = Interlocked.Increment(ref _stickerSearchGeneration);
+        var ct = ResetCts(ref _stickerSearchCts).Token;
         try
         {
             IsSearchingStickers = true;
             HasSearchedStickers = true;
 
-            var packsTask = FetchSectionAsync(() => _api.SearchStickerPacksAsync(query));
-            var stickersTask = FetchSectionAsync(() => _api.SearchStickersAsync(query));
+            var packsTask = FetchSectionAsync(() => _api.SearchStickerPacksAsync(query, cancellationToken: ct));
+            var stickersTask = FetchSectionAsync(() => _api.SearchStickersAsync(query, cancellationToken: ct));
             await Task.WhenAll(packsTask, stickersTask).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            if (generation != Volatile.Read(ref _stickerSearchGeneration))
+            {
+                return;
+            }
 
             var (packs, packsError) = await packsTask.ConfigureAwait(true);
             var (stickers, stickersError) = await stickersTask.ConfigureAwait(true);
@@ -946,17 +1135,33 @@ public partial class SphereExploreViewModel : ObservableObject
                 _toast.Error(message ?? "贴纸搜索有部分失败");
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.ApiMessage ?? ex.Message);
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _stickerSearchGeneration))
+            {
+                _toast.Error(ex.ApiMessage ?? ex.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _stickerSearchGeneration))
+            {
+                _toast.Error(ex.Message);
+            }
         }
         finally
         {
-            IsSearchingStickers = false;
+            if (generation == Volatile.Read(ref _stickerSearchGeneration))
+            {
+                IsSearchingStickers = false;
+            }
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task OpenStickerPackAsync(StickerPackItemViewModel? item)
     {
         if (item is null || item.PackId == Guid.Empty)
@@ -984,6 +1189,8 @@ public partial class SphereExploreViewModel : ObservableObject
             return;
         }
 
+        var generation = Interlocked.Increment(ref _openPackGeneration);
+        var ct = ResetCts(ref _openPackCts).Token;
         try
         {
             IsLoadingPack = true;
@@ -992,7 +1199,13 @@ public partial class SphereExploreViewModel : ObservableObject
             HasOpenPack = true;
             NotifyOpenPackProperties();
 
-            var stickers = await _api.GetStickerPackContentAsync(packId).ConfigureAwait(true);
+            var stickers = await _api.GetStickerPackContentAsync(packId, ct).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            if (generation != Volatile.Read(ref _openPackGeneration))
+            {
+                return;
+            }
+
             _stickerResolver.RememberPack(pack, stickers);
             ReplaceAll(
                 OpenPackStickers,
@@ -1000,26 +1213,45 @@ public partial class SphereExploreViewModel : ObservableObject
                     .Select(s => new StickerItemViewModel(s, _imageLoader)));
             NotifyOpenPackProperties();
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.ApiMessage ?? ex.Message);
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _openPackGeneration))
+            {
+                _toast.Error(ex.ApiMessage ?? ex.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _openPackGeneration))
+            {
+                _toast.Error(ex.Message);
+            }
         }
         finally
         {
-            IsLoadingPack = false;
+            if (generation == Volatile.Read(ref _openPackGeneration))
+            {
+                IsLoadingPack = false;
+            }
         }
     }
 
     [RelayCommand]
     private void CloseOpenPack()
     {
+        Interlocked.Increment(ref _openPackGeneration);
+        CancelCts(ref _openPackCts);
+        IsLoadingPack = false;
         HasOpenPack = false;
         OpenPackStickers.Clear();
         OpenPackTitle = string.Empty;
         NotifyOpenPackProperties();
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task OwnStickerPackAsync(StickerPackItemViewModel? item)
     {
         var packId = item?.PackId ?? Guid.Empty;
@@ -1034,17 +1266,27 @@ public partial class SphereExploreViewModel : ObservableObject
             _toast.Success("已添加到我的贴纸包");
             await SafeCollectAsync(LoadStickersAsync, null).ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             _toast.Error(ex.ApiMessage ?? ex.Message);
         }
+        catch (Exception ex)
+        {
+            _toast.Error(ex.Message);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAwardsAsync()
     {
+        var generation = Interlocked.Increment(ref _awardsGeneration);
         if (!Guid.TryParse(AwardPostIdText.Trim(), out var postId))
         {
+            CancelCts(ref _awardsCts);
+            IsLoadingAwards = false;
             Awards.Clear();
             HasLoadedAwards = false;
             NotifyAwardProperties();
@@ -1052,10 +1294,17 @@ public partial class SphereExploreViewModel : ObservableObject
             return;
         }
 
+        var ct = ResetCts(ref _awardsCts).Token;
         try
         {
             IsLoadingAwards = true;
-            var list = await _api.GetPostAwardsAsync(postId).ConfigureAwait(true);
+            var list = await _api.GetPostAwardsAsync(postId, cancellationToken: ct).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            if (generation != Volatile.Read(ref _awardsGeneration))
+            {
+                return;
+            }
+
             ReplaceAll(Awards, list.Select(a => new SocialListItemViewModel(
                 a.Id.ToString("D"),
                 $"打赏 {a.Amount:0.##}",
@@ -1065,17 +1314,33 @@ public partial class SphereExploreViewModel : ObservableObject
             HasLoadedAwards = true;
             NotifyAwardProperties();
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.ApiMessage ?? ex.Message);
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _awardsGeneration))
+            {
+                _toast.Error(ex.ApiMessage ?? ex.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _awardsGeneration))
+            {
+                _toast.Error(ex.Message);
+            }
         }
         finally
         {
-            IsLoadingAwards = false;
+            if (generation == Volatile.Read(ref _awardsGeneration))
+            {
+                IsLoadingAwards = false;
+            }
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task AwardPostAsync()
     {
         if (!Guid.TryParse(AwardPostIdText.Trim(), out var postId))
@@ -1084,7 +1349,7 @@ public partial class SphereExploreViewModel : ObservableObject
             return;
         }
 
-        if (!double.TryParse(AwardAmountText.Trim(), out var amount) || amount <= 0)
+        if (!SphereAmountParser.TryParsePositiveAmount(AwardAmountText, out var amount))
         {
             _toast.Warning("请填写有效的打赏金额");
             return;
@@ -1106,10 +1371,18 @@ public partial class SphereExploreViewModel : ObservableObject
             AwardMessage = string.Empty;
             await LoadAwardsAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             MonetizeStatus = $"打赏失败：{ex.ApiMessage ?? ex.Message}";
             _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        catch (Exception ex)
+        {
+            MonetizeStatus = $"打赏失败：{ex.Message}";
+            _toast.Error(ex.Message);
         }
         finally
         {
@@ -1117,7 +1390,7 @@ public partial class SphereExploreViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SponsorPostAsync()
     {
         if (!Guid.TryParse(AwardPostIdText.Trim(), out var postId))
@@ -1126,7 +1399,7 @@ public partial class SphereExploreViewModel : ObservableObject
             return;
         }
 
-        if (!double.TryParse(SponsorAmountText.Trim(), out var amount) || amount <= 0)
+        if (!SphereAmountParser.TryParsePositiveAmount(SponsorAmountText, out var amount))
         {
             _toast.Warning("请填写有效的赞助金额");
             return;
@@ -1142,10 +1415,18 @@ public partial class SphereExploreViewModel : ObservableObject
                 : $"赞助成功 · {confirmedAmount:0.##} · 订单号 {result.OrderId.ToString("D")[..8]}";
             _toast.Success("赞助成功");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
             MonetizeStatus = $"赞助失败：{ex.ApiMessage ?? ex.Message}";
             _toast.Error(ex.ApiMessage ?? ex.Message);
+        }
+        catch (Exception ex)
+        {
+            MonetizeStatus = $"赞助失败：{ex.Message}";
+            _toast.Error(ex.Message);
         }
         finally
         {
@@ -1281,12 +1562,17 @@ public partial class SphereExploreViewModel : ObservableObject
         {
             await action().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (SolarApiException ex)
         {
             failures?.Add(ex.ApiMessage ?? ex.Message);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            failures?.Add(ex.Message);
         }
     }
 }

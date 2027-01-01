@@ -27,6 +27,7 @@ public partial class WalletViewModel : ObservableObject
     private int _offset;
     private bool _hasMore;
     private int _loadVersion;
+    private int _statsVersion;
     private string? _direction;
 
     private int _fundsOffset;
@@ -46,6 +47,7 @@ public partial class WalletViewModel : ObservableObject
     private string? _invoiceStatusFilter;
 
     private bool _isRealtimeAttached;
+    private bool _pendingRealtimeRefresh;
 
     public WalletViewModel(
         ISolarApiClient api,
@@ -330,6 +332,30 @@ public partial class WalletViewModel : ObservableObject
 
         _webSocket.PacketReceived -= OnWebSocketPacketReceived;
         _isRealtimeAttached = false;
+        _pendingRealtimeRefresh = false;
+    }
+
+    partial void OnTransactionFilterIndexChanged(int value)
+    {
+        _direction = ResolveDirectionForFilter(value);
+    }
+
+    private static string? ResolveDirectionForFilter(int filterIndex) => filterIndex switch
+    {
+        1 => "income",
+        2 => "outcome",
+        _ => null,
+    };
+
+    private void TriggerPendingRealtimeRefreshIfIdle()
+    {
+        if (!_pendingRealtimeRefresh || IsBusy || IsMutating || !_isRealtimeAttached)
+        {
+            return;
+        }
+
+        _pendingRealtimeRefresh = false;
+        _ = LoadAsync();
     }
 
     [RelayCommand]
@@ -346,10 +372,12 @@ public partial class WalletViewModel : ObservableObject
         ApplyPocket(SelectedPocket);
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAsync()
     {
         var version = ++_loadVersion;
+        _pendingRealtimeRefresh = false;
+        _direction = ResolveDirectionForFilter(TransactionFilterIndex);
         var preferredWalletId = SelectedWallet?.Id ?? _walletId;
 
         try
@@ -404,6 +432,9 @@ public partial class WalletViewModel : ObservableObject
                 }
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             SetError(ex, "无法加载钱包，请稍后重试。");
@@ -415,11 +446,12 @@ public partial class WalletViewModel : ObservableObject
             {
                 IsBusy = false;
                 RaiseListStateChanged();
+                TriggerPendingRealtimeRefreshIfIdle();
             }
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RetryStatsAsync()
     {
         if (_walletId is null || SelectedPocket?.Currency is not { Length: > 0 } currency)
@@ -430,7 +462,7 @@ public partial class WalletViewModel : ObservableObject
         await LoadStatsForCurrencyAsync(_walletId.Value, currency, _loadVersion);
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadMoreAsync()
     {
         if (_walletId is null || IsLoadingMore || IsBusy || !_hasMore)
@@ -465,6 +497,9 @@ public partial class WalletViewModel : ObservableObject
             _hasMore = page.Count >= PageSize && _rawTransactions.Count < MaxListItems;
             UpdateStatus();
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             if (ViewModelRaceOwnership.OwnsWalletPage(
@@ -487,7 +522,7 @@ public partial class WalletViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadMoreFundsAsync()
     {
         if (IsLoadingMoreFunds || IsLoadingFunds || !_hasMoreFunds)
@@ -516,6 +551,9 @@ public partial class WalletViewModel : ObservableObject
             _hasMoreFunds = page.Count >= PageSize && Funds.Count < MaxListItems;
             UpdateStatus();
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             if (ViewModelRaceOwnership.OwnsWalletCursorPage(version, _fundsVersion, offset, _fundsOffset))
@@ -530,7 +568,7 @@ public partial class WalletViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadMoreOrdersAsync()
     {
         if (IsLoadingMoreOrders || IsLoadingOrders || !_hasMoreOrders)
@@ -559,6 +597,9 @@ public partial class WalletViewModel : ObservableObject
             _hasMoreOrders = page.Count >= PageSize && Orders.Count < MaxListItems;
             UpdateStatus();
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             if (ViewModelRaceOwnership.OwnsWalletCursorPage(version, _ordersVersion, offset, _ordersOffset))
@@ -573,7 +614,7 @@ public partial class WalletViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadMoreInvoicesAsync()
     {
         if (IsLoadingMoreInvoices || IsLoadingInvoices || !_hasMoreInvoices)
@@ -608,6 +649,9 @@ public partial class WalletViewModel : ObservableObject
             _invoicesOffset += page.Count;
             _hasMoreInvoices = page.Count >= PageSize && Invoices.Count < MaxListItems;
             UpdateStatus();
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {
@@ -699,6 +743,9 @@ public partial class WalletViewModel : ObservableObject
             ApplyWallet(wallet, keepPocketCurrency: true);
             await LoadSelectedWalletDataAsync(version);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             SetError(ex, "无法切换钱包。");
@@ -710,6 +757,7 @@ public partial class WalletViewModel : ObservableObject
             {
                 IsBusy = false;
                 RaiseListStateChanged();
+                TriggerPendingRealtimeRefreshIfIdle();
             }
         }
     }
@@ -742,12 +790,7 @@ public partial class WalletViewModel : ObservableObject
         }
 
         TransactionFilterIndex = filterIndex;
-        _direction = filterIndex switch
-        {
-            1 => "income",
-            2 => "outcome",
-            _ => null,
-        };
+        _direction = ResolveDirectionForFilter(filterIndex);
 
         if (_walletId is null)
         {
@@ -761,6 +804,9 @@ public partial class WalletViewModel : ObservableObject
             ErrorMessage = null;
             await LoadTransactionsAsync(_walletId.Value, version);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             SetError(ex, "无法筛选交易记录。");
@@ -771,6 +817,7 @@ public partial class WalletViewModel : ObservableObject
             {
                 IsBusy = false;
                 RaiseListStateChanged();
+                TriggerPendingRealtimeRefreshIfIdle();
             }
         }
     }
@@ -849,6 +896,10 @@ public partial class WalletViewModel : ObservableObject
             ActionMessage = msg;
             return true;
         }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
         catch (Exception ex)
         {
             SetError(ex, "创建钱包失败。");
@@ -857,10 +908,11 @@ public partial class WalletViewModel : ObservableObject
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SetDefaultAsync()
     {
         if (_walletId is null || SelectedWallet is null || SelectedWallet.IsPrimary || SelectedWallet.RealmId is not null)
@@ -881,6 +933,9 @@ public partial class WalletViewModel : ObservableObject
             await LoadAsync();
             ActionMessage = "已设为默认钱包。";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             SetError(ex, "设置默认钱包失败。");
@@ -888,10 +943,11 @@ public partial class WalletViewModel : ObservableObject
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task TogglePublicIdAsync()
     {
         if (_walletId is null || SelectedWallet is null)
@@ -918,6 +974,9 @@ public partial class WalletViewModel : ObservableObject
 
             ActionMessage = enable ? "钱包 ID 已启用。" : "钱包 ID 已禁用。";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             SetError(ex, enable ? "启用钱包 ID 失败。" : "禁用钱包 ID 失败。");
@@ -925,6 +984,7 @@ public partial class WalletViewModel : ObservableObject
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
@@ -987,6 +1047,10 @@ public partial class WalletViewModel : ObservableObject
                     : "转账成功创建！";
             return true;
         }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
         catch (Exception ex)
         {
             SetError(ex, "转账失败，请检查收款方、余额与 PIN 码。");
@@ -995,6 +1059,7 @@ public partial class WalletViewModel : ObservableObject
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
@@ -1049,6 +1114,10 @@ public partial class WalletViewModel : ObservableObject
             ActionMessage = msg;
             return true;
         }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
         catch (Exception ex)
         {
             SetError(ex, "兑换失败，请检查可用余额后重试。");
@@ -1057,6 +1126,7 @@ public partial class WalletViewModel : ObservableObject
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
@@ -1072,11 +1142,13 @@ public partial class WalletViewModel : ObservableObject
         }
 
         request.PayerWalletId ??= _walletId;
+        var createdOnServer = false;
         try
         {
             IsMutating = true;
             ErrorMessage = null;
             var fund = await _api.CreateWalletFundAsync(request);
+            createdOnServer = true;
 
             // Original Solian flow: if fund.status != 0, create order and pay via Solarpay.
             if (fund.Status != 0)
@@ -1088,9 +1160,10 @@ public partial class WalletViewModel : ObservableObject
                     pinToPay = await resolveOrderPinAsync(order);
                     if (pinToPay == "__CANCEL__")
                     {
-                        ActionMessage = "支票订单已生成，可在“订单”页继续完成支付。";
+                        _fundsLoaded = false;
                         _ordersLoaded = false;
-                        await LoadFundsCoreAsync(force: true);
+                        await LoadAsync();
+                        ActionMessage = "支票订单已生成，可在“订单”页继续完成支付。";
                         return false;
                     }
                 }
@@ -1105,18 +1178,37 @@ public partial class WalletViewModel : ObservableObject
             _fundsLoaded = false;
             _ordersLoaded = false;
             await LoadAsync();
-            await LoadFundsCoreAsync(force: true);
             ActionMessage = "支票创建成功！";
             return true;
         }
         catch (Exception ex)
         {
-            SetError(ex, "创建支票失败。");
+            if (createdOnServer)
+            {
+                _fundsLoaded = false;
+                _ordersLoaded = false;
+                try
+                {
+                    await LoadAsync();
+                }
+                catch
+                {
+                    // Best-effort refresh so held funds and the created order/cheque are visible.
+                }
+
+                SetError(ex, "支票已创建，但自动完成支付未成功；请在“我的支票”或“订单与账单”中查看并继续支付，请勿重复创建。");
+            }
+            else if (ex is not OperationCanceledException)
+            {
+                SetError(ex, "创建支票失败。");
+            }
+
             return false;
         }
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
@@ -1130,10 +1222,14 @@ public partial class WalletViewModel : ObservableObject
             IsMutating = true;
             ErrorMessage = null;
             await _api.ReceiveWalletFundAsync(fundId);
+            _fundsLoaded = false;
             await LoadAsync();
-            await LoadFundsCoreAsync(force: true);
             ActionMessage = "支票领取成功！";
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
         catch (Exception ex)
         {
@@ -1143,6 +1239,7 @@ public partial class WalletViewModel : ObservableObject
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
@@ -1153,10 +1250,14 @@ public partial class WalletViewModel : ObservableObject
             IsMutating = true;
             ErrorMessage = null;
             await _api.ContributeWalletFundAsync(fundId, amount);
+            _fundsLoaded = false;
             await LoadAsync();
-            await LoadFundsCoreAsync(force: true);
             ActionMessage = "支票捐款成功！";
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
         catch (Exception ex)
         {
@@ -1166,6 +1267,7 @@ public partial class WalletViewModel : ObservableObject
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
@@ -1176,10 +1278,14 @@ public partial class WalletViewModel : ObservableObject
             IsMutating = true;
             ErrorMessage = null;
             await _api.DeleteWalletFundAsync(fundId);
+            _fundsLoaded = false;
             await LoadAsync();
-            await LoadFundsCoreAsync(force: true);
             ActionMessage = "支票已删除。";
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
         catch (Exception ex)
         {
@@ -1189,6 +1295,7 @@ public partial class WalletViewModel : ObservableObject
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
@@ -1207,10 +1314,14 @@ public partial class WalletViewModel : ObservableObject
                 PinCode = string.IsNullOrWhiteSpace(pinCode) ? null : pinCode.Trim(),
             });
             _ordersLoaded = false;
+            _fundsLoaded = false;
             await LoadAsync();
-            await LoadOrdersCoreAsync(force: true);
             ActionMessage = "付款成功！";
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
         catch (Exception ex)
         {
@@ -1220,6 +1331,7 @@ public partial class WalletViewModel : ObservableObject
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
@@ -1235,13 +1347,16 @@ public partial class WalletViewModel : ObservableObject
             await _api.PayMyWalletInvoiceAsync(invoiceId);
             _invoicesLoaded = false;
             await LoadAsync();
-            await LoadInvoicesCoreAsync(force: true);
             ActionMessage = "账单支付成功！";
             return true;
         }
         catch (SolarApiException ex) when (ex.StatusCode == HttpStatusCode.PaymentRequired)
         {
             ErrorMessage = "钱包余额不足，无法支付此账单。";
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
             return false;
         }
         catch (Exception ex)
@@ -1252,6 +1367,7 @@ public partial class WalletViewModel : ObservableObject
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
@@ -1274,6 +1390,10 @@ public partial class WalletViewModel : ObservableObject
             ActionMessage = accept ? "交易已确认！" : "交易已拒绝并退款。";
             return true;
         }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
         catch (Exception ex)
         {
             SetError(ex, accept ? "确认交易失败。" : "拒绝交易失败。");
@@ -1282,6 +1402,7 @@ public partial class WalletViewModel : ObservableObject
         finally
         {
             IsMutating = false;
+            TriggerPendingRealtimeRefreshIfIdle();
         }
     }
 
@@ -1313,18 +1434,28 @@ public partial class WalletViewModel : ObservableObject
 
     private async Task LoadStatsForCurrencyAsync(Guid walletId, string currency, int version)
     {
+        var statsVersion = ++_statsVersion;
+        bool OwnsStats() =>
+            version == _loadVersion
+            && statsVersion == _statsVersion
+            && _walletId == walletId
+            && string.Equals(_selectedCurrencyCode, currency, StringComparison.OrdinalIgnoreCase);
+
         try
         {
             HasStatsError = false;
             var stats = await _api.GetWalletStatsAsync(walletId, currency, StatsPeriodDays);
-            if (version == _loadVersion && _walletId == walletId)
+            if (OwnsStats())
             {
                 ApplyStats(stats, currency);
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch
         {
-            if (version == _loadVersion && _walletId == walletId)
+            if (OwnsStats())
             {
                 HasStatsError = true;
                 ResetStats("统计暂不可用", currency);
@@ -1338,9 +1469,13 @@ public partial class WalletViewModel : ObservableObject
         Transactions.Clear();
         _offset = 0;
         _hasMore = true;
+        _direction = ResolveDirectionForFilter(TransactionFilterIndex);
+        var requestedDirection = _direction;
 
-        var page = await _api.GetTransactionsAsync(walletId, 0, PageSize, _direction);
-        if (version != _loadVersion)
+        var page = await _api.GetTransactionsAsync(walletId, 0, PageSize, requestedDirection);
+        if (version != _loadVersion
+            || _walletId != walletId
+            || !string.Equals(requestedDirection, _direction, StringComparison.Ordinal))
         {
             return;
         }
@@ -1381,6 +1516,9 @@ public partial class WalletViewModel : ObservableObject
             _hasMoreFunds = page.Count >= PageSize && Funds.Count < MaxListItems;
             _fundsLoaded = true;
             UpdateStatus();
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {
@@ -1430,6 +1568,9 @@ public partial class WalletViewModel : ObservableObject
             _ordersLoaded = true;
             UpdateStatus();
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             if (version == _ordersVersion)
@@ -1478,6 +1619,9 @@ public partial class WalletViewModel : ObservableObject
             _hasMoreInvoices = page.Count >= PageSize && Invoices.Count < MaxListItems;
             _invoicesLoaded = true;
             UpdateStatus();
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {
@@ -1659,13 +1803,92 @@ public partial class WalletViewModel : ObservableObject
 
     private void AppendTransactions(IEnumerable<SnWalletTransaction> page, Guid walletId)
     {
-        var remaining = MaxListItems - _rawTransactions.Count;
-        foreach (var tx in page.Take(Math.Max(0, remaining)))
+        var startIndex = _rawTransactions.Count;
+        var remaining = MaxListItems - startIndex;
+        if (remaining <= 0)
+        {
+            return;
+        }
+
+        foreach (var tx in page.Take(remaining))
         {
             _rawTransactions.Add(tx);
         }
 
-        RebuildTransactionItems(walletId);
+        var endIndex = _rawTransactions.Count;
+        if (endIndex <= startIndex)
+        {
+            return;
+        }
+
+        if (startIndex == 0 || Transactions.Count != startIndex)
+        {
+            RebuildTransactionItems(walletId);
+            return;
+        }
+
+        // Incremental page append: avoid Transactions.Clear() and avoid recreating existing items.
+        // Map any date already present in [0..startIndex) to its first index so we update at most
+        // that single existing day-header row if the newly loaded page straddles the same day.
+        var existingDayHeaderIndex = new Dictionary<DateOnly, int>();
+        for (var i = 0; i < startIndex; i++)
+        {
+            var date = GetTransactionLocalDate(_rawTransactions[i]);
+            existingDayHeaderIndex.TryAdd(date, i);
+        }
+
+        var newSlice = new SnWalletTransaction[endIndex - startIndex];
+        var touchedExistingDates = new HashSet<DateOnly>();
+        for (var i = startIndex; i < endIndex; i++)
+        {
+            var tx = _rawTransactions[i];
+            newSlice[i - startIndex] = tx;
+            var date = GetTransactionLocalDate(tx);
+            if (existingDayHeaderIndex.ContainsKey(date))
+            {
+                touchedExistingDates.Add(date);
+            }
+        }
+
+        foreach (var touchedDate in touchedExistingDates)
+        {
+            var headerIdx = existingDayHeaderIndex[touchedDate];
+            var allForDate = new List<SnWalletTransaction>();
+            for (var i = 0; i < endIndex; i++)
+            {
+                if (GetTransactionLocalDate(_rawTransactions[i]) == touchedDate)
+                {
+                    allForDate.Add(_rawTransactions[i]);
+                }
+            }
+
+            var updatedGroups = WalletFormatting.GroupTransactionsByDay(allForDate, walletId);
+            updatedGroups.TryGetValue(0, out var updatedHeaderGroup);
+            Transactions[headerIdx] = new WalletTransactionItemViewModel(
+                _rawTransactions[headerIdx],
+                walletId,
+                updatedHeaderGroup);
+        }
+
+        var sliceDayGroups = WalletFormatting.GroupTransactionsByDay(newSlice, walletId);
+        for (var i = 0; i < newSlice.Length; i++)
+        {
+            var tx = newSlice[i];
+            var date = GetTransactionLocalDate(tx);
+            TransactionDayGroup? dayGroup = null;
+            if (!existingDayHeaderIndex.ContainsKey(date))
+            {
+                sliceDayGroups.TryGetValue(i, out dayGroup);
+            }
+
+            Transactions.Add(new WalletTransactionItemViewModel(tx, walletId, dayGroup));
+        }
+    }
+
+    private static DateOnly GetTransactionLocalDate(SnWalletTransaction transaction)
+    {
+        var local = (transaction.CreatedAt ?? DateTimeOffset.MinValue).ToLocalTime();
+        return DateOnly.FromDateTime(local.DateTime);
     }
 
     private void RebuildTransactionItems(Guid walletId)
@@ -1756,6 +1979,10 @@ public partial class WalletViewModel : ObservableObject
             if (!IsBusy && !IsMutating)
             {
                 await LoadAsync();
+            }
+            else
+            {
+                _pendingRealtimeRefresh = true;
             }
         });
     }

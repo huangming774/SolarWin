@@ -9,12 +9,23 @@ namespace SolarWin.Services;
 /// </summary>
 public interface IChatRoomNotifyLevelStore
 {
+    long Epoch { get; }
+
     bool TryGet(Guid roomId, out ChatRoomMembership membership);
 
     void Set(Guid roomId, ChatRoomMembership membership);
 
-    /// <summary>Update only the level, keeping the known member id. No-op when the room is unknown.</summary>
+    /// <summary>
+    /// Stores a background-fetched default membership only if the store epoch still matches
+    /// and no explicit entry/override already exists for <paramref name="roomId"/>.
+    /// </summary>
+    bool TrySetFetchedDefault(Guid roomId, ChatRoomMembership membership, long expectedEpoch);
+
+    /// <summary>Upsert the room's notify level, keeping any known member id.</summary>
     void SetNotify(Guid roomId, ChatMemberNotify notify);
+
+    /// <summary>Upsert the room's notify level from a raw wire integer value.</summary>
+    void SetNotify(Guid roomId, int notifyLevel);
 
     void Clear();
 }

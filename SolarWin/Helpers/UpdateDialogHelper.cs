@@ -134,7 +134,7 @@ public static class UpdateDialogHelper
                 DefaultButton = ContentDialogButton.Primary,
             };
 
-            var choice = await dialog.ShowAsync();
+            var choice = await dialog.ShowSafeAsync();
             if (choice == ContentDialogResult.Primary)
             {
                 if (Uri.TryCreate(result.PreferredOpenUrl, UriKind.Absolute, out var targetUri))

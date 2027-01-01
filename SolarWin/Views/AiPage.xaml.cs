@@ -12,6 +12,7 @@ namespace SolarWin.Views;
 public sealed partial class AiPage : Page
 {
     private readonly NotifyCollectionChangedEventHandler _messagesChangedHandler;
+    private bool _scrollPending;
 
     public AiViewModel ViewModel { get; }
 
@@ -25,7 +26,7 @@ public sealed partial class AiPage : Page
         _messagesChangedHandler = (_, _) =>
         {
             UpdateEmptyState();
-            ScrollToBottom();
+            ScheduleScrollToBottom();
         };
         Loaded += OnLoaded;
     }
@@ -41,6 +42,7 @@ public sealed partial class AiPage : Page
         base.OnNavigatedTo(e);
         ViewModel.LoadSettingsFromStore();
         SyncApiKeyBox();
+        ViewModel.Messages.CollectionChanged -= _messagesChangedHandler;
         ViewModel.Messages.CollectionChanged += _messagesChangedHandler;
         UpdateEmptyState();
 
@@ -57,7 +59,31 @@ public sealed partial class AiPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        _scrollPending = false;
         ViewModel.Messages.CollectionChanged -= _messagesChangedHandler;
+    }
+
+    private void ScheduleScrollToBottom()
+    {
+        if (_scrollPending || ViewModel.Messages.Count == 0)
+        {
+            return;
+        }
+
+        _scrollPending = true;
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _scrollPending = false;
+            if (!IsLoaded)
+            {
+                return;
+            }
+
+            ScrollToBottom();
+        }))
+        {
+            _scrollPending = false;
+        }
     }
 
     private void SyncApiKeyBox()

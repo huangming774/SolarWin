@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using SolarWin.Helpers;
 using SolarWin.Models;
 using SolarWin.Views;
 
@@ -43,7 +44,7 @@ public sealed class CaptchaService : ICaptchaService
             XamlRoot = xamlRoot,
         };
 
-        _ = await dialog.ShowAsync();
+        _ = await dialog.ShowSafeAsync();
         cancellationToken.ThrowIfCancellationRequested();
         return dialog.Token;
     }

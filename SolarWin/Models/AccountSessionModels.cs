@@ -27,7 +27,7 @@ public sealed class SavedAccountProfile
                 return $"{Nick} (@{Name})";
             }
 
-            return Nick ?? Name ?? AccountId.ToString("D")[..8];
+            return FirstNonEmpty(Nick, Name) ?? AccountId.ToString("D")[..8];
         }
     }
 
@@ -36,10 +36,17 @@ public sealed class SavedAccountProfile
     {
         get
         {
-            var src = !string.IsNullOrWhiteSpace(Nick) ? Nick : Name;
-            return string.IsNullOrWhiteSpace(src) ? "?" : src.Trim()[..1].ToUpperInvariant();
+            var src = FirstNonEmpty(Nick, Name);
+            return src is null ? "?" : src.Trim()[..1].ToUpperInvariant();
         }
     }
+
+    private static string? FirstNonEmpty(string? primary, string? secondary)
+        => !string.IsNullOrWhiteSpace(primary)
+            ? primary
+            : !string.IsNullOrWhiteSpace(secondary)
+                ? secondary
+                : null;
 
     [JsonIgnore]
     public string LastUsedText =>

@@ -12,6 +12,7 @@ namespace SolarWin.Views;
 public sealed partial class HomePage : Page
 {
     private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private int _layoutBucket = -1;
     public HomeViewModel ViewModel { get; }
 
     public HomePage()
@@ -51,14 +52,26 @@ public sealed partial class HomePage : Page
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        await ViewModel.InitializeAsync();
+        try
+        {
+            await ViewModel.InitializeAsync();
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private async void Sections_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (sender is Pivot pivot)
         {
-            await ViewModel.LoadSectionAsync(pivot.SelectedIndex);
+            try
+            {
+                await ViewModel.LoadSectionAsync(pivot.SelectedIndex);
+            }
+            catch (OperationCanceledException)
+            {
+            }
         }
     }
 
@@ -110,10 +123,14 @@ public sealed partial class HomePage : Page
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        ViewModel.NavigateToUserProfile -= OnNavigateToUserProfile;
+        ViewModel.NavigateToRealmDetail -= OnNavigateToRealmDetail;
+        ViewModel.NavigateToChatDetail -= OnNavigateToChatDetail;
         ViewModel.NavigateToUserProfile += OnNavigateToUserProfile;
         ViewModel.NavigateToRealmDetail += OnNavigateToRealmDetail;
         ViewModel.NavigateToChatDetail += OnNavigateToChatDetail;
         ViewModel.UpdateClock();
+        _clockTimer.Tick -= Clock_OnTick;
         _clockTimer.Tick += Clock_OnTick;
         _clockTimer.Start();
         ArrangeDashboard(DashboardGrid.ActualWidth);
@@ -125,8 +142,10 @@ public sealed partial class HomePage : Page
 
     private void ArrangeDashboard(double width)
     {
-        if (SocialColumn is null || TodayColumn is null || DiscoverColumn is null) return;
+        if (width <= 0 || SocialColumn is null || TodayColumn is null || DiscoverColumn is null) return;
         var columns = width >= 1080 ? 3 : width >= 700 ? 2 : 1;
+        if (_layoutBucket == columns) return;
+        _layoutBucket = columns;
         DashboardColumn2.Width = columns >= 2 ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         DashboardColumn3.Width = columns == 3 ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         // Avoid reserving gutters for collapsed columns at compact widths.

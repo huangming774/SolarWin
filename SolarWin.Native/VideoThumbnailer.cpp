@@ -10,8 +10,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <limits>
 #include <mutex>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
@@ -63,6 +66,7 @@ namespace
         ComPtr<IMFSourceReader>& reader,
         UINT& sourceWidth,
         UINT& sourceHeight,
+        LONG& defaultStride,
         UINT requestedWidth,
         UINT requestedHeight,
         UINT& targetWidth,
@@ -105,6 +109,24 @@ namespace
             static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), &actualType));
         RETURN_IF_FAILED(MFGetAttributeSize(actualType.Get(), MF_MT_FRAME_SIZE, &sourceWidth, &sourceHeight));
 
+        UINT32 strideAttr = 0;
+        if (SUCCEEDED(actualType->GetUINT32(MF_MT_DEFAULT_STRIDE, &strideAttr)))
+        {
+            defaultStride = static_cast<LONG>(strideAttr);
+        }
+        else
+        {
+            LONG computedStride = 0;
+            if (SUCCEEDED(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, sourceWidth, &computedStride)))
+            {
+                defaultStride = computedStride;
+            }
+            else
+            {
+                defaultStride = static_cast<LONG>(sourceWidth * 4);
+            }
+        }
+
         const double actualRatio = std::min(
             static_cast<double>(requestedWidth) / std::max(1u, sourceWidth),
             static_cast<double>(requestedHeight) / std::max(1u, sourceHeight));
@@ -127,7 +149,8 @@ namespace
     {
         g_lastStage = 4;
         // MFVideoFormat_RGB32 stores BGRX (padding/undefined alpha byte).
-        // Wrapping as 32bppBGR ensures WIC treats the frame as opaque and avoids copying.
+        // CreateBitmapFromMemory copies the caller's scanlines into an owned WIC bitmap
+        // using 32bppBGR so WIC ignores the undefined alpha channel.
         ComPtr<IWICBitmap> bitmap;
         RETURN_IF_FAILED(factory->CreateBitmapFromMemory(
             sourceWidth,
@@ -194,11 +217,43 @@ namespace
         return encoder->Commit();
     }
 
+    HRESULT StageRowsToContiguousTopDown(
+        const BYTE* scanline0,
+        LONG pitch,
+        UINT positiveStride,
+        UINT rowBytes,
+        UINT sourceHeight,
+        std::vector<BYTE>& stagedOut)
+    {
+        if (positiveStride < rowBytes || sourceHeight == 0)
+        {
+            return E_INVALIDARG;
+        }
+
+        const size_t totalBytes = static_cast<size_t>(positiveStride) * static_cast<size_t>(sourceHeight);
+        if (totalBytes / sourceHeight != positiveStride
+            || totalBytes > static_cast<size_t>((std::numeric_limits<UINT>::max)()))
+        {
+            return E_OUTOFMEMORY;
+        }
+
+        stagedOut.assign(totalBytes, 0);
+        for (UINT y = 0; y < sourceHeight; ++y)
+        {
+            const BYTE* srcRow = scanline0 + static_cast<ptrdiff_t>(y) * static_cast<ptrdiff_t>(pitch);
+            BYTE* dstRow = stagedOut.data() + static_cast<size_t>(y) * positiveStride;
+            std::memcpy(dstRow, srcRow, rowBytes);
+        }
+
+        return S_OK;
+    }
+
     HRESULT ReadAndWriteThumbnail(
         IMFSourceReader* reader,
         IWICImagingFactory* factory,
         UINT sourceWidth,
         UINT sourceHeight,
+        LONG defaultStride,
         UINT targetWidth,
         UINT targetHeight,
         LONGLONG position,
@@ -212,7 +267,13 @@ namespace
         PropVariantClear(&seek);
         if (FAILED(seekHr) && position != 0) return seekHr;
 
+        if (sourceWidth == 0 || sourceHeight == 0 || sourceWidth > (std::numeric_limits<UINT>::max)() / 4)
+        {
+            return E_INVALIDARG;
+        }
+
         const UINT rowBytes = sourceWidth * 4;
+        std::vector<BYTE> staged;
         for (int attempt = 0; attempt < 120; ++attempt)
         {
             DWORD flags = 0;
@@ -242,13 +303,13 @@ namespace
                 g_diagnostics[2] = pitch;
                 g_diagnostics[3] = bufferLength;
 
-                const UINT positiveStride = static_cast<UINT>(pitch < 0 ? -pitch : pitch);
-                const UINT minRequired = (sourceHeight > 1 ? (sourceHeight - 1) * positiveStride : 0) + rowBytes;
-                HRESULT hr = MF_E_END_OF_STREAM;
+                const UINT positiveStride = static_cast<UINT>(std::llabs(static_cast<long long>(pitch)));
+                const size_t minRequired =
+                    (sourceHeight > 1 ? static_cast<size_t>(sourceHeight - 1) * positiveStride : 0) + rowBytes;
                 if (positiveStride >= rowBytes && bufferLength >= minRequired)
                 {
                     const bool flipVertical = pitch < 0;
-                    BYTE* basePtr = flipVertical
+                    const BYTE* basePtr = flipVertical
                         ? scanline0 + static_cast<ptrdiff_t>(sourceHeight - 1) * pitch
                         : scanline0;
                     const size_t availBytes =
@@ -257,11 +318,13 @@ namespace
                             : 0;
                     if (availBytes >= minRequired)
                     {
-                        hr = EncodeBitmapToPng(
-                            factory, basePtr, positiveStride, static_cast<UINT>(availBytes),
-                            flipVertical, sourceWidth, sourceHeight, targetWidth, targetHeight, outputPath);
+                        const HRESULT stageHr = StageRowsToContiguousTopDown(
+                            scanline0, pitch, positiveStride, rowBytes, sourceHeight, staged);
                         buffer2d2->Unlock2D();
-                        return hr;
+                        if (FAILED(stageHr)) return stageHr;
+                        return EncodeBitmapToPng(
+                            factory, staged.data(), positiveStride, static_cast<UINT>(staged.size()),
+                            /*flipVertical=*/false, sourceWidth, sourceHeight, targetWidth, targetHeight, outputPath);
                     }
                 }
                 buffer2d2->Unlock2D();
@@ -276,43 +339,53 @@ namespace
                 RETURN_IF_FAILED(buffer2d->Lock2D(&scanline0, &pitch));
                 g_diagnostics[2] = pitch;
 
-                const UINT positiveStride = static_cast<UINT>(pitch < 0 ? -pitch : pitch);
+                const UINT positiveStride = static_cast<UINT>(std::llabs(static_cast<long long>(pitch)));
                 if (positiveStride < rowBytes)
                 {
                     buffer2d->Unlock2D();
                     continue;
                 }
 
-                const bool flipVertical = pitch < 0;
-                BYTE* basePtr = flipVertical
-                    ? scanline0 + static_cast<ptrdiff_t>(sourceHeight - 1) * pitch
-                    : scanline0;
-                const UINT requiredBytes = (sourceHeight > 1 ? (sourceHeight - 1) * positiveStride : 0) + rowBytes;
-                const HRESULT hr = EncodeBitmapToPng(
-                    factory, basePtr, positiveStride, requiredBytes,
-                    flipVertical, sourceWidth, sourceHeight, targetWidth, targetHeight, outputPath);
+                const HRESULT stageHr = StageRowsToContiguousTopDown(
+                    scanline0, pitch, positiveStride, rowBytes, sourceHeight, staged);
                 buffer2d->Unlock2D();
-                return hr;
+                if (FAILED(stageHr)) return stageHr;
+                return EncodeBitmapToPng(
+                    factory, staged.data(), positiveStride, static_cast<UINT>(staged.size()),
+                    /*flipVertical=*/false, sourceWidth, sourceHeight, targetWidth, targetHeight, outputPath);
             }
 
             BYTE* data = nullptr;
             DWORD maxLength = 0;
             DWORD currentLength = 0;
             RETURN_IF_FAILED(buffer->Lock(&data, &maxLength, &currentLength));
-            g_diagnostics[2] = rowBytes;
+            const LONG effectiveStride = defaultStride != 0 ? defaultStride : static_cast<LONG>(rowBytes);
+            const UINT positiveStride = std::max<UINT>(
+                rowBytes,
+                static_cast<UINT>(std::llabs(static_cast<long long>(effectiveStride))));
+            g_diagnostics[2] = effectiveStride;
             g_diagnostics[3] = currentLength;
-            const UINT required = rowBytes * sourceHeight;
-            if (currentLength < required)
+            const size_t minRequired =
+                (sourceHeight > 1 ? static_cast<size_t>(sourceHeight - 1) * positiveStride : 0) + rowBytes;
+            if (currentLength < minRequired)
             {
                 buffer->Unlock();
                 continue;
             }
 
-            const HRESULT hr = EncodeBitmapToPng(
-                factory, data, rowBytes, currentLength,
-                /*flipVertical=*/false, sourceWidth, sourceHeight, targetWidth, targetHeight, outputPath);
+            const BYTE* scanline0 = effectiveStride < 0
+                ? data + static_cast<size_t>(sourceHeight - 1) * positiveStride
+                : data;
+            const LONG pitch = effectiveStride < 0
+                ? -static_cast<LONG>(positiveStride)
+                : static_cast<LONG>(positiveStride);
+            const HRESULT stageHr = StageRowsToContiguousTopDown(
+                scanline0, pitch, positiveStride, rowBytes, sourceHeight, staged);
             buffer->Unlock();
-            return hr;
+            if (FAILED(stageHr)) return stageHr;
+            return EncodeBitmapToPng(
+                factory, staged.data(), positiveStride, static_cast<UINT>(staged.size()),
+                /*flipVertical=*/false, sourceWidth, sourceHeight, targetWidth, targetHeight, outputPath);
         }
 
         return MF_E_END_OF_STREAM;
@@ -352,24 +425,25 @@ long __stdcall SolarWin_GenerateVideoThumbnail(
         ComPtr<IMFSourceReader> reader;
         UINT sourceWidth = 0;
         UINT sourceHeight = 0;
+        LONG defaultStride = 0;
         UINT targetWidth = 0;
         UINT targetHeight = 0;
         g_lastStage = 2;
         hr = ConfigureReader(
-            inputPath, reader, sourceWidth, sourceHeight,
+            inputPath, reader, sourceWidth, sourceHeight, defaultStride,
             outputWidth, outputHeight, targetWidth, targetHeight);
         if (FAILED(hr)) return hr;
 
         g_lastStage = 3;
         hr = ReadAndWriteThumbnail(
             reader.Get(), factory.Get(),
-            sourceWidth, sourceHeight, targetWidth, targetHeight,
+            sourceWidth, sourceHeight, defaultStride, targetWidth, targetHeight,
             position100ns, outputPath);
         if (FAILED(hr) && position100ns > 0)
         {
             hr = ReadAndWriteThumbnail(
                 reader.Get(), factory.Get(),
-                sourceWidth, sourceHeight, targetWidth, targetHeight,
+                sourceWidth, sourceHeight, defaultStride, targetWidth, targetHeight,
                 0, outputPath);
         }
         if (FAILED(hr)) return hr;

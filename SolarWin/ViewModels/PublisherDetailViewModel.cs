@@ -96,8 +96,49 @@ public partial class PublisherDetailViewModel : ObservableObject
     }
 
     private int _loadGeneration;
+    private CancellationTokenSource? _loadCts;
 
-    [RelayCommand]
+    public void Cleanup()
+    {
+        Interlocked.Increment(ref _loadGeneration);
+        var prev = Interlocked.Exchange(ref _loadCts, null);
+        if (prev is not null)
+        {
+            try
+            {
+                prev.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            prev.Dispose();
+        }
+
+        IsBusy = false;
+    }
+
+    private CancellationToken ResetLoadCts()
+    {
+        var next = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _loadCts, next);
+        if (prev is not null)
+        {
+            try
+            {
+                prev.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            prev.Dispose();
+        }
+
+        return next.Token;
+    }
+
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAsync()
     {
         if (string.IsNullOrWhiteSpace(_name))
@@ -106,13 +147,14 @@ public partial class PublisherDetailViewModel : ObservableObject
         }
 
         var generation = Interlocked.Increment(ref _loadGeneration);
+        var ct = ResetLoadCts();
         try
         {
             IsBusy = true;
             ErrorMessage = null;
 
-            var pub = await _api.GetPublisherAsync(_name).ConfigureAwait(true);
-            if (generation != _loadGeneration)
+            var pub = await _api.GetPublisherAsync(_name, ct).ConfigureAwait(true);
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
@@ -128,16 +170,27 @@ public partial class PublisherDetailViewModel : ObservableObject
 
             await Task.WhenAll(
                 LoadPictureAsync(pub.Picture),
-                LoadPublisherStatsAsync(generation),
-                LoadPublisherSubscriptionAsync(generation),
-                LoadPublisherMembershipAsync(generation),
-                LoadPublisherMembersAsync(generation),
-                LoadPublisherFeaturesAsync(generation),
-                LoadPublisherCollectionsAsync(generation)).ConfigureAwait(true);
+                LoadPublisherStatsAsync(generation, ct),
+                LoadPublisherSubscriptionAsync(generation, ct),
+                LoadPublisherMembershipAsync(generation, ct),
+                LoadPublisherMembersAsync(generation, ct),
+                LoadPublisherFeaturesAsync(generation, ct),
+                LoadPublisherCollectionsAsync(generation, ct)).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (SolarApiException ex)
         {
-            if (generation == _loadGeneration)
+            if (!ct.IsCancellationRequested && generation == _loadGeneration)
+            {
+                ErrorMessage = ex.Message;
+                _toast.Error(ex.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested && generation == _loadGeneration)
             {
                 ErrorMessage = ex.Message;
                 _toast.Error(ex.Message);
@@ -152,12 +205,12 @@ public partial class PublisherDetailViewModel : ObservableObject
         }
     }
 
-    private async Task LoadPublisherStatsAsync(int generation)
+    private async Task LoadPublisherStatsAsync(int generation, CancellationToken ct)
     {
         try
         {
-            var stats = await _api.GetPublisherStatsAsync(_name).ConfigureAwait(true);
-            if (generation != _loadGeneration)
+            var stats = await _api.GetPublisherStatsAsync(_name, ct).ConfigureAwait(true);
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
@@ -165,62 +218,71 @@ public partial class PublisherDetailViewModel : ObservableObject
                 ? "统计暂无"
                 : $"帖子 {stats.PostsCreated} · 订阅者 {stats.SubscribersCount} · 赞 {stats.UpvoteReceived} · 踩 {stats.DownvoteReceived}";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException)
         {
-            if (generation == _loadGeneration)
+            if (!ct.IsCancellationRequested && generation == _loadGeneration)
             {
                 StatsText = "统计未加载";
             }
         }
     }
 
-    private async Task LoadPublisherSubscriptionAsync(int generation)
+    private async Task LoadPublisherSubscriptionAsync(int generation, CancellationToken ct)
     {
         try
         {
-            var sub = await _api.GetPublisherSubscriptionAsync(_name).ConfigureAwait(true);
-            if (generation != _loadGeneration)
+            var sub = await _api.GetPublisherSubscriptionAsync(_name, ct).ConfigureAwait(true);
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
             IsSubscribed = sub is { IsActive: true };
             SubscriptionText = IsSubscribed ? "已订阅" : "未订阅";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException)
         {
-            if (generation == _loadGeneration)
+            if (!ct.IsCancellationRequested && generation == _loadGeneration)
             {
                 SubscriptionText = "订阅状态未知";
             }
         }
     }
 
-    private async Task LoadPublisherMembershipAsync(int generation)
+    private async Task LoadPublisherMembershipAsync(int generation, CancellationToken ct)
     {
         try
         {
-            var me = await _api.GetMyPublisherMembershipAsync(_name).ConfigureAwait(true);
-            if (generation != _loadGeneration)
+            var me = await _api.GetMyPublisherMembershipAsync(_name, ct).ConfigureAwait(true);
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
             MembershipText = me is null ? "非成员" : $"我的角色：{me.Role}";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException)
         {
-            if (generation == _loadGeneration)
+            if (!ct.IsCancellationRequested && generation == _loadGeneration)
             {
                 MembershipText = "成员身份未知";
             }
         }
     }
 
-    private async Task LoadPublisherMembersAsync(int generation)
+    private async Task LoadPublisherMembersAsync(int generation, CancellationToken ct)
     {
         try
         {
-            var members = await _api.GetPublisherMembersAsync(_name).ConfigureAwait(true);
-            if (generation != _loadGeneration)
+            var members = await _api.GetPublisherMembersAsync(_name, cancellationToken: ct).ConfigureAwait(true);
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
@@ -240,17 +302,20 @@ public partial class PublisherDetailViewModel : ObservableObject
                 });
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException)
         {
         }
     }
 
-    private async Task LoadPublisherFeaturesAsync(int generation)
+    private async Task LoadPublisherFeaturesAsync(int generation, CancellationToken ct)
     {
         try
         {
-            var features = await _api.GetPublisherFeaturesAsync(_name).ConfigureAwait(true);
-            if (generation != _loadGeneration)
+            var features = await _api.GetPublisherFeaturesAsync(_name, ct).ConfigureAwait(true);
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
@@ -266,17 +331,20 @@ public partial class PublisherDetailViewModel : ObservableObject
                     kv));
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException)
         {
         }
     }
 
-    private async Task LoadPublisherCollectionsAsync(int generation)
+    private async Task LoadPublisherCollectionsAsync(int generation, CancellationToken ct)
     {
         try
         {
-            var cols = await _api.GetPublisherCollectionsAsync(_name).ConfigureAwait(true);
-            if (generation != _loadGeneration)
+            var cols = await _api.GetPublisherCollectionsAsync(_name, ct).ConfigureAwait(true);
+            if (ct.IsCancellationRequested || generation != _loadGeneration)
             {
                 return;
             }
@@ -295,12 +363,15 @@ public partial class PublisherDetailViewModel : ObservableObject
                 });
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException)
         {
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SubscribeAsync()
     {
         try
@@ -310,13 +381,20 @@ public partial class PublisherDetailViewModel : ObservableObject
             SubscriptionText = "已订阅";
             _toast.Success("已订阅发布者");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task UnsubscribeAsync()
     {
         try
@@ -326,13 +404,20 @@ public partial class PublisherDetailViewModel : ObservableObject
             SubscriptionText = "未订阅";
             _toast.Success("已取消订阅");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SaveProfileAsync()
     {
         try
@@ -345,13 +430,20 @@ public partial class PublisherDetailViewModel : ObservableObject
             _toast.Success("已保存");
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task InviteMemberAsync()
     {
         if (!Guid.TryParse(InviteUserId.Trim(), out var userId))
@@ -370,13 +462,20 @@ public partial class PublisherDetailViewModel : ObservableObject
             _toast.Success("已发送邀请");
             InviteUserId = string.Empty;
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task RemoveMemberAsync(SocialListItemViewModel? item)
     {
         if (item?.AccountId is not { } id)
@@ -390,13 +489,20 @@ public partial class PublisherDetailViewModel : ObservableObject
             _toast.Success("已移除成员");
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LeaveAsync()
     {
         try
@@ -406,13 +512,20 @@ public partial class PublisherDetailViewModel : ObservableObject
             MembershipText = "非成员";
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task AddFeatureAsync()
     {
         if (string.IsNullOrWhiteSpace(NewFeatureFlag))
@@ -431,7 +544,14 @@ public partial class PublisherDetailViewModel : ObservableObject
             NewFeatureFlag = string.Empty;
             await LoadAsync().ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }
@@ -467,7 +587,7 @@ public partial class PublisherDetailViewModel : ObservableObject
             new PostFeedNavArgs(PostFeedKind.Publisher, _name, Title));
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task SubscribeCollectionAsync(SocialListItemViewModel? item)
     {
         var slug = item?.Slug;
@@ -481,7 +601,14 @@ public partial class PublisherDetailViewModel : ObservableObject
             await _api.SubscribeCollectionAsync(_name, slug).ConfigureAwait(true);
             _toast.Success("已订阅合集");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
+        {
+            _toast.Error(ex.Message);
+        }
+        catch (Exception ex)
         {
             _toast.Error(ex.Message);
         }

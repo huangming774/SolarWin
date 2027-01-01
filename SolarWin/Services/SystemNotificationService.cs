@@ -7,22 +7,32 @@ namespace SolarWin.Services;
 /// </summary>
 public sealed class SystemNotificationService : ISystemNotificationService
 {
-    private static int _hooked;
+    private static readonly object HookLock = new();
+    private static volatile bool _hooked;
 
     public static void EnsureComActivatorRegistered()
     {
-        if (Interlocked.Exchange(ref _hooked, 1) == 1)
+        if (_hooked)
         {
             return;
         }
 
-        try
+        lock (HookLock)
         {
-            ToastNotificationManagerCompat.OnActivated += OnToastActivated;
-        }
-        catch
-        {
-            // ignore
+            if (_hooked)
+            {
+                return;
+            }
+
+            try
+            {
+                ToastNotificationManagerCompat.OnActivated += OnToastActivated;
+                _hooked = true;
+            }
+            catch
+            {
+                // Leave _hooked false so transient activation failures can retry on next notification.
+            }
         }
     }
 

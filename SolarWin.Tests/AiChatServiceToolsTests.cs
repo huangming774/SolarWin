@@ -200,11 +200,16 @@ public sealed class AiChatServiceToolsTests
             {
                 Role = "assistant",
                 Content = string.Empty,
-                ToolCalls = [new AiToolCall("call_1", "list_conversations", "{}")],
+                ToolCalls =
+                [
+                    new AiToolCall("call_1", "list_conversations", "{}"),
+                    new AiToolCall("call_2", "search_messages", """{"query":"露营"}"""),
+                ],
             },
             new() { Role = "tool", Content = "命中 2 条", ToolCallId = "call_1" },
+            new() { Role = "tool", Content = "命中 3 条", ToolCallId = "call_2" },
         };
-        for (var i = 0; i < 39; i++)
+        for (var i = 0; i < 38; i++)
         {
             messages.Add(new AiChatTurn { Role = i % 2 == 0 ? "user" : "assistant", Content = $"消息{i}" });
         }
@@ -217,7 +222,17 @@ public sealed class AiChatServiceToolsTests
         Assert.True(result.Ok);
         using var body = JsonDocument.Parse(Assert.Single(handler.Bodies));
         var sent = body.RootElement.GetProperty("messages");
-        Assert.NotEqual("tool", sent[0].GetProperty("role").GetString());
+
+        // 41 total turns -> TakeLast(40) drops the leading assistant tool-call turn,
+        // and orphan stripping removes both leading tool turns, leaving exactly the 38 user/assistant turns.
+        Assert.Equal(38, sent.GetArrayLength());
+        Assert.Equal("user", sent[0].GetProperty("role").GetString());
+        Assert.Equal("消息0", sent[0].GetProperty("content").GetString());
+        Assert.Equal("assistant", sent[37].GetProperty("role").GetString());
+        Assert.Equal("消息37", sent[37].GetProperty("content").GetString());
+        Assert.All(
+            sent.EnumerateArray(),
+            turn => Assert.NotEqual("tool", turn.GetProperty("role").GetString()));
     }
 
     [Fact]

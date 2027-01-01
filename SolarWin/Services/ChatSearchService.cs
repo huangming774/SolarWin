@@ -22,6 +22,7 @@ public sealed class ChatSearchService : IChatSearchService
     internal const int SnippetPadding = 24;
 
     private readonly IChatSearchRepository _repository;
+    private CancellationTokenSource? _activeSearchCts;
 
     public ChatSearchService(IChatSearchRepository repository)
     {
@@ -35,53 +36,75 @@ public sealed class ChatSearchService : IChatSearchService
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var query = (request.Query ?? string.Empty).Trim();
-        if (query.Length == 0)
+        var currentCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var previousCts = Interlocked.Exchange(ref _activeSearchCts, currentCts);
+        if (previousCts is not null)
         {
+            try { previousCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        try
+        {
+            var token = currentCts.Token;
+            var query = (request.Query ?? string.Empty).Trim();
+            if (query.Length == 0)
+            {
+                return new ChatSearchPage(
+                    Rows: Array.Empty<ChatSearchResult>(),
+                    TotalApproximate: 0,
+                    Source: ChatSearchSource.Fts,
+                    Query: string.Empty,
+                    RoomIdFilter: request.Filter?.RoomId);
+            }
+
+            var isFts = query.EnumerateRunes().Count() >= FtsMinChars;
+            var maxTake = isFts ? 200 : 100;
+            var maxOffset = isFts ? 10_000 : 1_000;
+            var take = Math.Clamp(request.Filter?.Take ?? 100, 1, maxTake);
+            var offset = Math.Clamp(request.Filter?.Offset ?? 0, 0, maxOffset);
+
+            ChatSearchSource source;
+            IReadOnlyList<ChatSearchRow> rows;
+            // SQLite trigram counts Unicode scalars, not UTF-16 code units.
+            if (isFts)
+            {
+                source = ChatSearchSource.Fts;
+                rows = await _repository
+                    .SearchByFtsAsync(BuildFtsPhrase(query), request.Filter?.RoomId, take, offset, token)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                source = ChatSearchSource.Like;
+                rows = await _repository
+                    .SearchByLikeAsync(BuildLikePattern(query), request.Filter?.RoomId, take, offset, token)
+                    .ConfigureAwait(false);
+            }
+
+            token.ThrowIfCancellationRequested();
+
+            var results = new List<ChatSearchResult>(rows.Count);
+            foreach (var row in rows)
+            {
+                results.Add(new ChatSearchResult(
+                    Row: row,
+                    Snippet: BuildSnippet(row.Content, query, SnippetPadding),
+                    HighlightedQuery: query));
+            }
+
             return new ChatSearchPage(
-                Rows: Array.Empty<ChatSearchResult>(),
-                TotalApproximate: 0,
-                Source: ChatSearchSource.Fts,
-                Query: string.Empty,
+                Rows: results,
+                TotalApproximate: results.Count, // v1: no separate count query
+                Source: source,
+                Query: query,
                 RoomIdFilter: request.Filter?.RoomId);
         }
-
-        var take = Math.Max(1, request.Filter?.Take ?? 100);
-        var offset = Math.Max(0, request.Filter?.Offset ?? 0);
-
-        ChatSearchSource source;
-        IReadOnlyList<ChatSearchRow> rows;
-        // SQLite trigram counts Unicode scalars, not UTF-16 code units.
-        if (query.EnumerateRunes().Count() >= FtsMinChars)
+        finally
         {
-            source = ChatSearchSource.Fts;
-            rows = await _repository
-                .SearchByFtsAsync(BuildFtsPhrase(query), request.Filter?.RoomId, take, offset, cancellationToken)
-                .ConfigureAwait(false);
+            Interlocked.CompareExchange(ref _activeSearchCts, null, currentCts);
+            currentCts.Dispose();
         }
-        else
-        {
-            source = ChatSearchSource.Like;
-            rows = await _repository
-                .SearchByLikeAsync(BuildLikePattern(query), request.Filter?.RoomId, take, offset, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        var results = new List<ChatSearchResult>(rows.Count);
-        foreach (var row in rows)
-        {
-            results.Add(new ChatSearchResult(
-                Row: row,
-                Snippet: BuildSnippet(row.Content, query, SnippetPadding),
-                HighlightedQuery: query));
-        }
-
-        return new ChatSearchPage(
-            Rows: results,
-            TotalApproximate: results.Count, // v1: no separate count query
-            Source: source,
-            Query: query,
-            RoomIdFilter: request.Filter?.RoomId);
     }
 
     /// <summary>

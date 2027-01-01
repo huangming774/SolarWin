@@ -74,8 +74,14 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         {
             var context = await EnsureContextLockedAsync(version, cancellationToken).ConfigureAwait(false);
             var native = await context.Engine.GetMemberAddOutboxAsync(null, cancellationToken).ConfigureAwait(false);
-            groups = context.Outbox.Snapshot().Select(item => item.GroupId)
-                .Concat(native.Select(item => item.GroupId)).Distinct(StringComparer.Ordinal).ToArray();
+            context.PendingNativeOutboxGroups = native
+                .Select(item => item.GroupId)
+                .Where(id => !string.IsNullOrEmpty(id))
+                .ToHashSet(StringComparer.Ordinal);
+            groups = context.PendingLegacyOutboxGroups
+                .Concat(context.PendingNativeOutboxGroups)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
         }
         finally { _gate.Release(); }
 
@@ -137,6 +143,26 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         }
     }
 
+    public bool IsRoomReadyLocally(SnChatRoom? room)
+    {
+        if (room is null || !MlsRoomSendPolicy.RequiresLocalMlsState(room))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(room.MlsGroupId))
+        {
+            return false;
+        }
+
+        var context = _context;
+        return context is not null
+               && context.SessionVersion == _authSession.Version
+               && context.AccountId == _accounts.ActiveAccountId
+               && context.VerifiedActiveGroups.ContainsKey(room.MlsGroupId)
+               && !context.Inbox.BlockedGroups.Contains(room.MlsGroupId);
+    }
+
     public async Task EnsureRoomAsync(SnChatRoom room, bool addMissingMembers = false, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(room);
@@ -165,6 +191,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
                 await AddRoomMembersLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
             }
             await PublishGroupInfoLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
+            context.VerifiedActiveGroups[groupId] = 1;
         }
         finally { _gate.Release(); }
     }
@@ -226,6 +253,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
 
                 var ciphertext = encrypted.Ciphertext;
                 var epoch = encrypted.Epoch;
+                context.VerifiedActiveGroups[groupId] = 1;
                 var deviceId = await _deviceIds.GetDeviceIdAsync(cancellationToken).ConfigureAwait(false);
                 _authSession.ThrowIfChanged(version);
                 var header = JsonSerializer.SerializeToUtf8Bytes(new { v = 1, scheme = "mls", device_id = deviceId, epoch }, JsonDefaults.Options);
@@ -302,7 +330,6 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
 
                 await PreparePendingGroupLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
                 var groupBytes = Encoding.UTF8.GetBytes(groupId);
-                if (!await IsActiveAsync(context.Engine, groupBytes, cancellationToken).ConfigureAwait(false)) return false;
 
                 try
                 {
@@ -321,8 +348,22 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
                 }
                 catch (MlsNativeException) when (meta.Epoch is { } remoteEpoch)
                 {
-                    var localEpoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
-                    if (remoteEpoch <= localEpoch || attempt != 0) return false;
+                    if (attempt != 0) return false;
+                    long localEpoch;
+                    try
+                    {
+                        localEpoch = await context.Engine.GetEpochAsync(groupBytes, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (MlsNativeException)
+                    {
+                        return false;
+                    }
+
+                    if (remoteEpoch <= localEpoch) return false;
+                }
+                catch (MlsNativeException)
+                {
+                    return false;
                 }
             }
             finally { _gate.Release(); }
@@ -485,10 +526,26 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
                 }, cancellationToken).ConfigureAwait(false);
                 try { await context.Engine.DeleteGroupAsync(groupBytes, cancellationToken).ConfigureAwait(false); }
                 catch (MlsNativeException ex) when (ex.Message == "No group found in storage") { }
+                try
+                {
+                    var nativeOutbox = await context.Engine.GetMemberAddOutboxAsync(groupBytes, cancellationToken).ConfigureAwait(false);
+                    foreach (var item in nativeOutbox)
+                    {
+                        await context.Engine.ClearMemberAddOutboxAsync(groupBytes, item.OperationId, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                catch (MlsNativeException)
+                {
+                }
+
+                context.PendingNativeOutboxGroups?.Remove(groupId);
                 foreach (var pending in context.Outbox.Snapshot().Where(item => item.GroupId == groupId))
                 {
                     context.Outbox.Remove(pending.OperationId);
                 }
+                context.PendingLegacyOutboxGroups.Remove(groupId);
+                context.Journal.ClearGroup(groupId);
+                context.VerifiedActiveGroups.TryRemove(groupId, out _);
                 context.Inbox.ForgetGroup(groupId);
                 context.ProcessedMessages.Clear();
                 await BootstrapOrRecoverLockedAsync(context, room, cancellationToken).ConfigureAwait(false);
@@ -709,37 +766,64 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
             pair => pair.Key.ToString("D"),
             pair => pair.Value,
             StringComparer.OrdinalIgnoreCase);
+        context.PendingNativeOutboxGroups?.Add(groupId);
         await context.Engine.AddMembersWithOutboxAsync(
             groupBytes, context.Identity.Signer, packages, operationId, recipients, cancellationToken).ConfigureAwait(false);
+        context.PendingNativeOutboxGroups?.Add(groupId);
         await ResumeFanoutLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
         await PublishGroupInfoLockedAsync(context, groupId, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ResumeFanoutLockedAsync(Context context, string groupId, CancellationToken cancellationToken)
     {
-        var groupBytes = Encoding.UTF8.GetBytes(groupId);
-        var native = await context.Engine.GetMemberAddOutboxAsync(groupBytes, cancellationToken).ConfigureAwait(false);
-
-        // Drain records written by releases that stored the ciphertext in JSON.
-        foreach (var legacy in context.Outbox.Snapshot().Where(item => item.GroupId == groupId))
+        if (context.PendingNativeOutboxGroups is null)
         {
-            await DeliverAsync(legacy).ConfigureAwait(false);
-            context.Outbox.Remove(legacy.OperationId);
+            var allPending = await context.Engine.GetMemberAddOutboxAsync(null, cancellationToken).ConfigureAwait(false);
+            context.PendingNativeOutboxGroups = allPending
+                .Select(item => item.GroupId)
+                .Where(id => !string.IsNullOrEmpty(id))
+                .ToHashSet(StringComparer.Ordinal);
         }
 
-        foreach (var item in native)
+        var hasLegacy = context.PendingLegacyOutboxGroups.Contains(groupId);
+        var hasNative = context.PendingNativeOutboxGroups.Contains(groupId);
+        if (!hasLegacy && !hasNative)
         {
-            var pending = new MlsFanoutOutbox.Pending
+            return;
+        }
+
+        // Drain records written by releases that stored the ciphertext in JSON.
+        if (hasLegacy)
+        {
+            foreach (var legacy in context.Outbox.Snapshot().Where(item => item.GroupId == groupId))
             {
-                OperationId = item.OperationId,
-                GroupId = item.GroupId,
-                Epoch = item.Epoch,
-                Commit = item.Commit,
-                Welcome = item.Welcome,
-                Targets = item.Targets,
-            };
-            await DeliverAsync(pending).ConfigureAwait(false);
-            await context.Engine.ClearMemberAddOutboxAsync(groupBytes, item.OperationId, cancellationToken).ConfigureAwait(false);
+                await DeliverAsync(legacy).ConfigureAwait(false);
+                context.Outbox.Remove(legacy.OperationId);
+            }
+
+            context.PendingLegacyOutboxGroups.Remove(groupId);
+        }
+
+        if (hasNative)
+        {
+            var groupBytes = Encoding.UTF8.GetBytes(groupId);
+            var native = await context.Engine.GetMemberAddOutboxAsync(groupBytes, cancellationToken).ConfigureAwait(false);
+            foreach (var item in native)
+            {
+                var pending = new MlsFanoutOutbox.Pending
+                {
+                    OperationId = item.OperationId,
+                    GroupId = item.GroupId,
+                    Epoch = item.Epoch,
+                    Commit = item.Commit,
+                    Welcome = item.Welcome,
+                    Targets = item.Targets,
+                };
+                await DeliverAsync(pending).ConfigureAwait(false);
+                await context.Engine.ClearMemberAddOutboxAsync(groupBytes, item.OperationId, cancellationToken).ConfigureAwait(false);
+            }
+
+            context.PendingNativeOutboxGroups.Remove(groupId);
         }
 
         async Task DeliverAsync(MlsFanoutOutbox.Pending pending)
@@ -880,6 +964,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
                         if (failedGroups.Contains(envelope.GroupId!))
                         {
                             context.Inbox.BlockedGroups.Add(envelope.GroupId!);
+                            context.VerifiedActiveGroups.TryRemove(envelope.GroupId!, out _);
                             continue;
                         }
                         if (await ProcessEnvelopeLockedAsync(context, envelope, cancellationToken).ConfigureAwait(false))
@@ -970,21 +1055,36 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
                 || envelope.Type is not (4 or 5 or 7) || context.Journal.IsUncertain(envelope.Id))
             {
                 context.Inbox.BlockedGroups.Add(groupId);
+                context.VerifiedActiveGroups.TryRemove(groupId, out _);
                 return false;
             }
 
             var groupBytes = Encoding.UTF8.GetBytes(groupId);
             if (!context.Journal.IsApplied(envelope.Id))
             {
-                context.Journal.Mark(envelope.Id, applied: false);
-                if (envelope.Type == 5)
-                    await context.Engine.JoinWelcomeAsync(context.Identity.Signer, ciphertext, null, cancellationToken).ConfigureAwait(false);
-                else
+                context.Journal.Mark(envelope.Id, applied: false, groupId);
+                try
                 {
-                    var result = await context.Engine.ProcessAsync(groupBytes, ciphertext, cancellationToken).ConfigureAwait(false);
-                    if (result.ApplicationMessage is { } plaintext) CryptographicOperations.ZeroMemory(plaintext);
+                    if (envelope.Type == 5)
+                    {
+                        await context.Engine.JoinWelcomeAsync(context.Identity.Signer, ciphertext, null, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        var result = await context.Engine.ProcessAsync(groupBytes, ciphertext, cancellationToken).ConfigureAwait(false);
+                        if (result.ApplicationMessage is { } plaintext) CryptographicOperations.ZeroMemory(plaintext);
+                    }
                 }
-                context.Journal.Mark(envelope.Id, applied: true);
+                catch (MlsNativeException ex) when (IsDeterministicNativeRejection(ex))
+                {
+                    // Clean structured error response from the Rust engine (not a process crash or
+                    // broken FFI bridge): state was not committed, so clear the unapplied mark
+                    // while still blocking the group for this drain pass.
+                    context.Journal.Remove(envelope.Id);
+                    throw;
+                }
+
+                context.Journal.Mark(envelope.Id, applied: true, groupId);
             }
 
             operation.CancelAfter(PendingRequestTimeout);
@@ -1012,6 +1112,7 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
             or System.Net.Http.HttpRequestException or OperationCanceledException or IOException)
         {
             context.Inbox.BlockedGroups.Add(groupId);
+            context.VerifiedActiveGroups.TryRemove(groupId, out _);
             System.Diagnostics.Debug.WriteLine($"[MLS] pending group blocked: {ex.GetType().Name}");
             return false;
         }
@@ -1030,6 +1131,11 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
             RatchetTree = snapshot.RatchetTree,
         }, cancellationToken).ConfigureAwait(false);
     }
+
+    private static bool IsDeterministicNativeRejection(MlsNativeException ex)
+        => !ex.Message.StartsWith("MLS 原生桥接", StringComparison.Ordinal)
+           && !ex.Message.StartsWith("无法加载 MLS 原生引擎", StringComparison.Ordinal)
+           && !ex.Message.StartsWith("无法打开 MLS SQLCipher", StringComparison.Ordinal);
 
     private static async Task<bool> IsActiveAsync(IMlsNativeEngine engine, byte[] groupId, CancellationToken cancellationToken)
     {
@@ -1099,13 +1205,20 @@ public sealed class MlsClientService : IMlsClientService, IAsyncDisposable
         public long SessionVersion { get; } = sessionVersion;
         public MlsSecureIdentity Identity { get; } = identity;
         public IMlsNativeEngine Engine { get; } = engine;
-        public bool IsNewIdentity { get; set; }
+        public bool IsNewIdentity { get; set; } = isNewIdentity;
         public bool RefillInProgress { get; set; }
         public long? NextRefillAt { get; set; }
         // Only accessed under the pending fetch gate. Sends still require a fresh check.
         public long DecryptPollRetryAt { get; set; }
         public MlsEnvelopeJournal Journal { get; } = journal;
         public MlsFanoutOutbox Outbox { get; } = outbox;
+        public HashSet<string> PendingLegacyOutboxGroups { get; } = outbox
+            .Snapshot()
+            .Select(item => item.GroupId)
+            .Where(id => !string.IsNullOrEmpty(id))
+            .ToHashSet(StringComparer.Ordinal);
+        public HashSet<string>? PendingNativeOutboxGroups { get; set; }
+        public System.Collections.Concurrent.ConcurrentDictionary<string, byte> VerifiedActiveGroups { get; } = new(StringComparer.Ordinal);
         public MlsPendingInbox Inbox { get; } = new();
         public BoundedMlsSet<(string GroupId, Guid MessageId, string CiphertextHash)> ProcessedMessages { get; } = new(4096);
     }

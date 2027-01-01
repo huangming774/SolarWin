@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using SolarWin.Helpers;
 using SolarWin.ViewModels;
 using Windows.System;
 
@@ -162,7 +163,7 @@ public sealed partial class OrderPage : Page
             CloseButtonText = "保留",
             DefaultButton = ContentDialogButton.Close,
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && ViewModel.ClearTokenCommand.CanExecute(null))
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary && ViewModel.ClearTokenCommand.CanExecute(null))
         {
             await ViewModel.ClearTokenCommand.ExecuteAsync(null);
         }
@@ -314,7 +315,12 @@ public sealed partial class OrderPage : Page
         }
 
         RenderLoading();
-        var showTask = dialog.ShowAsync().AsTask();
+        var showTask = dialog.ShowSafeAsync();
+        if (showTask.IsCompleted)
+        {
+            return;
+        }
+
         state = await ViewModel.LoadCustomizeAsync(product);
         if (state is null)
         {
@@ -352,7 +358,7 @@ public sealed partial class OrderPage : Page
             CloseButtonText = "返回检查",
             DefaultButton = ContentDialogButton.Close,
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary)
         {
             if (!string.Equals(confirmationSignature, ViewModel.CurrentDraftSignature, StringComparison.Ordinal)
                 || !ViewModel.HasValidPreview)
@@ -394,7 +400,7 @@ public sealed partial class OrderPage : Page
             CloseButtonText = "保留订单",
             DefaultButton = ContentDialogButton.Close,
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && ViewModel.CancelOrderCommand.CanExecute(null))
+        if (await dialog.ShowSafeAsync() == ContentDialogResult.Primary && ViewModel.CancelOrderCommand.CanExecute(null))
         {
             await ViewModel.CancelOrderCommand.ExecuteAsync(null);
         }

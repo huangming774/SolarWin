@@ -96,6 +96,7 @@ public partial class PostsViewModel : ObservableObject
             _searchWindow = null;
             _usingTimeline = FeedModeIndex == 0;
             Items.Clear();
+            _window.NotifyClearOrReplace();
             PendingAttachments.Clear();
             PostStickerItems.Clear();
             PostStickerPacks.Clear();
@@ -344,6 +345,9 @@ public partial class PostsViewModel : ObservableObject
             SelectedPostStickerPackIndex = 0;
             ShowPostStickerPack(0);
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex) when (accountVersion == _accountVersion)
         {
             PostStickerStatus = ex.ApiMessage ?? ex.Message;
@@ -354,7 +358,7 @@ public partial class PostsViewModel : ObservableObject
             PostStickerStatus = ex.Message;
             _toast.Error("贴纸加载失败");
         }
-        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
+        catch (Exception) when (accountVersion != _accountVersion) { }
         finally
         {
             if (accountVersion == _accountVersion)
@@ -485,10 +489,10 @@ public partial class PostsViewModel : ObservableObject
         _ = LoadCoreAsync(switchFeed: true);
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private Task LoadAsync() => LoadCoreAsync(switchFeed: false);
 
-    [RelayCommand(AllowConcurrentExecutions = true)]
+    [RelayCommand(AllowConcurrentExecutions = true, FlowExceptionsToTaskScheduler = true)]
     private Task SearchAsync()
     {
         var trimmed = SearchQuery?.Trim() ?? string.Empty;
@@ -501,7 +505,7 @@ public partial class PostsViewModel : ObservableObject
         return LoadCoreAsync(switchFeed: true);
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private Task ClearSearchAsync()
     {
         if (string.IsNullOrEmpty(SearchQuery) && string.IsNullOrEmpty(ActiveSearchQuery))
@@ -558,6 +562,7 @@ public partial class PostsViewModel : ObservableObject
                 _window = ResolveWindow();
                 // Bind a different list only on a real change of feed.
                 Items.ReplaceAll(_window.Rows);
+                _window.NotifyClearOrReplace();
                 _offset = _window.Offset;
                 _usingTimeline = _window.Timeline;
                 HasMore = _window.HasMore;
@@ -571,6 +576,7 @@ public partial class PostsViewModel : ObservableObject
                 }
             }
 
+            var fetchStartMutationVersion = _window.MutationVersion;
             IsBusy = true;
             IsLoadingMore = false;
             NotifyFeedUiState();
@@ -628,7 +634,7 @@ public partial class PostsViewModel : ObservableObject
             ct.ThrowIfCancellationRequested();
             if (generation != _loadGeneration) return;
 
-            await PostFeedWindow.RefreshAsync(Items, prepared, ct);
+            await _window.RefreshAsync(Items, prepared, ct, fetchStartMutationVersion);
             ct.ThrowIfCancellationRequested();
             if (generation != _loadGeneration) return;
             CommitPage(page, initial: true);
@@ -670,7 +676,7 @@ public partial class PostsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadMoreAsync()
     {
         var accountVersion = _accountVersion;
@@ -705,6 +711,7 @@ public partial class PostsViewModel : ObservableObject
 
             var added = MaterializeFeedItems(prepared).ToList();
             await Items.AppendWindowAsync(added, MaxFeedItems, ct);
+            _window.BumpMutationVersion();
             ct.ThrowIfCancellationRequested();
             if (generation != _loadGeneration) return;
             CommitPage(page, initial: false);
@@ -717,6 +724,10 @@ public partial class PostsViewModel : ObservableObject
         catch (SolarApiException ex) when (accountVersion == _accountVersion && generation == _loadGeneration)
         {
             _toast.Error($"加载更多失败：{ex.ApiMessage ?? ex.Message}");
+        }
+        catch (Exception ex) when (accountVersion == _accountVersion && generation == _loadGeneration)
+        {
+            _toast.Error($"加载更多失败：{ex.Message}");
         }
         finally
         {
@@ -760,8 +771,18 @@ public partial class PostsViewModel : ObservableObject
             return;
         }
 
-        using var cts = _session.LinkCancellation(_sessionVersion, CancellationToken.None);
-        await item.TranslateOrToggleAsync(_translator, forceRefresh, cts.Token).ConfigureAwait(true);
+        try
+        {
+            using var cts = _session.LinkCancellation(_sessionVersion, CancellationToken.None);
+            await item.TranslateOrToggleAsync(_translator, forceRefresh, cts.Token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _toast.Error($"翻译失败：{ex.Message}");
+        }
     }
 
     public async Task ToggleLikeAsync(PostItemViewModel? item)
@@ -796,10 +817,14 @@ public partial class PostsViewModel : ObservableObject
                 item.Upvotes++;
             }
         }
-        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
+        catch (OperationCanceledException) { }
         catch (SolarApiException ex) when (accountVersion == _accountVersion)
         {
             _toast.Error($"点赞失败：{ex.ApiMessage ?? ex.Message}");
+        }
+        catch (Exception ex) when (accountVersion == _accountVersion)
+        {
+            _toast.Error($"点赞失败：{ex.Message}");
         }
         finally
         {
@@ -828,6 +853,8 @@ public partial class PostsViewModel : ObservableObject
                 if (FeedModeIndex == 2 && !HasActiveSearch)
                 {
                     Items.Remove(item);
+                    _window.NotifyItemRemoved(item.Id);
+                    _window.Rows = Items.ToArray();
                     StatusText = FormatStatusText();
                     NotifyFeedUiState();
                 }
@@ -839,10 +866,14 @@ public partial class PostsViewModel : ObservableObject
                 _toast.Success("已收藏");
             }
         }
-        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
+        catch (OperationCanceledException) { }
         catch (SolarApiException ex) when (accountVersion == _accountVersion)
         {
             _toast.Error($"收藏操作失败：{ex.ApiMessage ?? ex.Message}");
+        }
+        catch (Exception ex) when (accountVersion == _accountVersion)
+        {
+            _toast.Error($"收藏操作失败：{ex.Message}");
         }
         finally
         {
@@ -967,6 +998,201 @@ public partial class PostsViewModel : ObservableObject
         }
     }
 
+    public readonly record struct LocalImageUploadItem(
+        string FileName,
+        string ContentType,
+        Func<Task<(Stream Stream, long Size)>> OpenAsync);
+
+    /// <summary>
+    /// Reads and uploads multiple local images with bounded concurrency without stalling the UI thread.
+    /// </summary>
+    public async Task AttachLocalImagesBatchAsync(
+        IReadOnlyList<LocalImageUploadItem> items,
+        int maxConcurrency = 3)
+    {
+        if (items is null || items.Count == 0 || IsPosting || IsUploadingImage)
+        {
+            return;
+        }
+
+        var accountVersion = _accountVersion;
+        var availableSlots = MaxPendingAttachments - PendingAttachments.Count;
+        if (availableSlots <= 0)
+        {
+            _toast.Warning($"每条帖子最多添加 {MaxPendingAttachments} 个附件");
+            return;
+        }
+
+        var count = Math.Min(items.Count, availableSlots);
+        var perFileProgress = new double[count];
+        var uploaded = new PendingPostAttachment?[count];
+        var progressGate = new object();
+        using var cts = _session.LinkCancellation(_sessionVersion, CancellationToken.None);
+        var ct = cts.Token;
+
+        try
+        {
+            IsUploadingImage = true;
+            UploadProgress = 0;
+            ErrorMessage = null;
+
+            var operations = new Func<Task>[count];
+            for (var index = 0; index < count; index++)
+            {
+                var slot = index;
+                var entry = items[slot];
+                operations[slot] = async () =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    EnsureAccount(accountVersion);
+
+                    Stream? stream = null;
+                    try
+                    {
+                        var opened = await entry.OpenAsync().ConfigureAwait(false);
+                        stream = opened.Stream;
+                        var size = opened.Size;
+                        if (size > MaxPostImageBytes)
+                        {
+                            await RunOnUiAsync(() =>
+                            {
+                                if (accountVersion == _accountVersion)
+                                {
+                                    _toast.Warning($"{entry.FileName} 超过 25 MB，已跳过");
+                                }
+                            }).ConfigureAwait(false);
+                            return;
+                        }
+
+                        var fileProgress = new Progress<double>(p =>
+                        {
+                            if (accountVersion != _accountVersion)
+                            {
+                                return;
+                            }
+
+                            double total;
+                            lock (progressGate)
+                            {
+                                perFileProgress[slot] = Math.Clamp(p, 0, 1);
+                                total = 0;
+                                for (var i = 0; i < count; i++)
+                                {
+                                    total += perFileProgress[i];
+                                }
+                            }
+
+                            UploadProgress = total / count;
+                        });
+
+                        const long chunkedUploadThreshold = 5L * 1024 * 1024;
+                        var file = size >= chunkedUploadThreshold
+                            ? await _api.UploadFileChunkedAsync(
+                                stream, entry.FileName, entry.ContentType, size, parentId: null, fileProgress, ct)
+                                .ConfigureAwait(false)
+                            : await _api.UploadFileDirectAsync(
+                                stream, entry.FileName, entry.ContentType, size, parentId: null, fileProgress, ct)
+                                .ConfigureAwait(false);
+
+                        var id = file.Id ?? CloudFileUrlHelper.ResolveFileId(file);
+                        if (string.IsNullOrWhiteSpace(id))
+                        {
+                            throw new SolarApiException("上传成功但未返回文件 id。");
+                        }
+
+                        uploaded[slot] = new PendingPostAttachment
+                        {
+                            FileId = id,
+                            FileName = file.Name ?? entry.FileName,
+                            MimeType = file.MimeType ?? entry.ContentType,
+                            IsVideo = false,
+                        };
+
+                        lock (progressGate)
+                        {
+                            perFileProgress[slot] = 1;
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (SolarApiException ex)
+                    {
+                        await RunOnUiAsync(() =>
+                        {
+                            if (accountVersion == _accountVersion)
+                            {
+                                ErrorMessage = ex.Message;
+                                _toast.Error($"图片上传失败（{entry.FileName}）：{ex.ApiMessage ?? ex.Message}");
+                            }
+                        }).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        await RunOnUiAsync(() =>
+                        {
+                            if (accountVersion == _accountVersion)
+                            {
+                                ErrorMessage = ex.Message;
+                                _toast.Error($"添加失败（{entry.FileName}）：{ex.Message}");
+                            }
+                        }).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        if (stream is not null)
+                        {
+                            await stream.DisposeAsync().ConfigureAwait(false);
+                        }
+                    }
+                };
+            }
+
+            await AsyncConcurrencyHelper.RunAsync(Math.Clamp(maxConcurrency, 1, 4), operations).ConfigureAwait(true);
+            EnsureAccount(accountVersion);
+
+            var addedCount = 0;
+            for (var i = 0; i < count; i++)
+            {
+                if (uploaded[i] is { } attachment && PendingAttachments.Count < MaxPendingAttachments)
+                {
+                    PendingAttachments.Add(attachment);
+                    addedCount++;
+                }
+            }
+
+            if (addedCount > 0)
+            {
+                UploadProgress = 1;
+                NotifyComposer();
+                _toast.Success(addedCount == 1 ? "图片已添加" : $"已添加 {addedCount} 张图片");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (accountVersion == _accountVersion)
+            {
+                IsUploadingImage = false;
+                NotifyComposer();
+            }
+        }
+    }
+
+    private static Task RunOnUiAsync(Action action)
+    {
+        if (App.DispatcherQueue is { } dq && !dq.HasThreadAccess)
+        {
+            return UiDispatcher.RunAsync(dq, action);
+        }
+
+        action();
+        return Task.CompletedTask;
+    }
+
     /// <summary>Upload a local image to Drive and queue it as a post attachment.</summary>
     public async Task AttachLocalImageAsync(Stream stream, string fileName, string contentType, long size)
         => await AttachLocalMediaAsync(stream, fileName, contentType, size, isVideo: false).ConfigureAwait(true);
@@ -1031,6 +1257,9 @@ public partial class PostsViewModel : ObservableObject
             NotifyComposer();
             _toast.Success(isVideo ? "视频已添加" : "图片已添加");
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex) when (accountVersion == _accountVersion)
         {
             ErrorMessage = ex.Message;
@@ -1041,7 +1270,6 @@ public partial class PostsViewModel : ObservableObject
             ErrorMessage = ex.Message;
             _toast.Error((isVideo ? "视频" : "图片") + "上传失败");
         }
-        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
         finally
         {
             if (accountVersion == _accountVersion)
@@ -1086,7 +1314,7 @@ public partial class PostsViewModel : ObservableObject
         CreatePostCommand.NotifyCanExecuteChanged();
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CreatePostAsync()
     {
         var accountVersion = _accountVersion;
@@ -1136,6 +1364,8 @@ public partial class PostsViewModel : ObservableObject
                 {
                     var createdCard = new PostItemViewModel(created, _imageLoader, bindCachedImages: false);
                     Items.Insert(0, createdCard);
+                    _window.NotifyItemPrepended(createdCard);
+                    _window.Rows = Items.ToArray();
                     _ = PostStickerHydrator.HydrateSingleAsync(_stickerResolver, createdCard);
                 }
                 catch
@@ -1150,6 +1380,9 @@ public partial class PostsViewModel : ObservableObject
             NotifyComposer();
             StatusText = FormatStatusText();
             _toast.Success(attachmentIds.Count > 0 ? "已发布（含媒体）" : "已发布");
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (SolarApiException ex) when (accountVersion == _accountVersion)
         {
@@ -1173,6 +1406,8 @@ public partial class PostsViewModel : ObservableObject
                     {
                         var createdCard = new PostItemViewModel(created, _imageLoader, bindCachedImages: false);
                         Items.Insert(0, createdCard);
+                        _window.NotifyItemPrepended(createdCard);
+                        _window.Rows = Items.ToArray();
                         _ = PostStickerHydrator.HydrateSingleAsync(_stickerResolver, createdCard);
                     }
 
@@ -1184,11 +1419,17 @@ public partial class PostsViewModel : ObservableObject
                     _toast.Success("已发布（含图片）");
                     return;
                 }
-                catch (OperationCanceledException) when (accountVersion != _accountVersion) { return; }
+                catch (OperationCanceledException) { return; }
                 catch (SolarApiException retryEx) when (accountVersion == _accountVersion)
                 {
                     ErrorMessage = retryEx.Message;
                     _toast.Error("发布失败：" + (retryEx.ApiMessage ?? retryEx.Message));
+                    return;
+                }
+                catch (Exception retryEx) when (accountVersion == _accountVersion)
+                {
+                    ErrorMessage = retryEx.Message;
+                    _toast.Error("发布失败：" + retryEx.Message);
                     return;
                 }
             }
@@ -1196,7 +1437,11 @@ public partial class PostsViewModel : ObservableObject
             ErrorMessage = ex.Message;
             _toast.Error("发布失败：" + (ex.ApiMessage ?? ex.Message));
         }
-        catch (OperationCanceledException) when (accountVersion != _accountVersion) { }
+        catch (Exception ex) when (accountVersion == _accountVersion)
+        {
+            ErrorMessage = ex.Message;
+            _toast.Error("发布失败：" + ex.Message);
+        }
         finally
         {
             if (accountVersion == _accountVersion)
@@ -1312,7 +1557,6 @@ public partial class PostsViewModel : ObservableObject
             return _publisherName;
         }
 
-        _publisherResolved = true;
         var accountId = _auth.CurrentAccount?.Id ?? Guid.Empty;
         if (accountId == Guid.Empty)
         {
@@ -1323,10 +1567,16 @@ public partial class PostsViewModel : ObservableObject
         {
             var publishers = await ForAccountAsync(_api.GetAccountPublishersAsync(accountId), accountVersion).ConfigureAwait(true);
             _publisherName = publishers.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Name))?.Name;
+            _publisherResolved = true;
         }
-        catch (SolarApiException) when (accountVersion == _accountVersion)
+        catch (SolarApiException ex) when (accountVersion == _accountVersion)
         {
-            // Best-effort; post without pub.
+            if (ex.StatusCode is System.Net.HttpStatusCode.NotFound)
+            {
+                _publisherName = null;
+                _publisherResolved = true;
+            }
+            // Leave _publisherResolved = false on transient errors so later attempts retry.
         }
 
         return _publisherName;

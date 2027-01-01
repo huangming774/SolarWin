@@ -56,7 +56,7 @@ public partial class StellarProgramViewModel : ObservableObject
         ? Visibility.Collapsed
         : Visibility.Visible;
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAsync()
     {
         if (IsBusy)
@@ -80,13 +80,18 @@ public partial class StellarProgramViewModel : ObservableObject
             ErrorMessage = ex.Message;
             MembershipStatusText = "会员状态暂不可用";
         }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            MembershipStatusText = "会员状态暂不可用";
+        }
         finally
         {
             IsBusy = false;
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task CancelCurrentAsync()
     {
         if (IsBusy || string.IsNullOrWhiteSpace(_currentIdentifier))
@@ -107,7 +112,12 @@ public partial class StellarProgramViewModel : ObservableObject
             ApplyGroup(group);
             LastUpdatedText = $"更新于 {DateTimeOffset.Now:HH:mm}";
         }
+        catch (OperationCanceledException) { /* Account changed while cancelling/reloading. */ }
         catch (SolarApiException ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        catch (Exception ex)
         {
             ErrorMessage = ex.Message;
         }
@@ -128,8 +138,7 @@ public partial class StellarProgramViewModel : ObservableObject
 
         MembershipStatusText = hasCurrent ? "恒星计划成员" : "当前未订阅";
         CurrentPlanName = hasCurrent
-            ? current?.Definition?.DisplayName
-              ?? current?.Subscription.DisplayName
+            ? FirstNonEmpty(current?.Definition?.DisplayName, current?.Subscription.DisplayName)
               ?? FriendlyTierName(_currentIdentifier!)
             : "尚未加入";
         CurrentPlanDetail = hasCurrent
@@ -152,7 +161,7 @@ public partial class StellarProgramViewModel : ObservableObject
         QueueSummaryText = queued.Count switch
         {
             0 => "暂无待生效方案",
-            1 => $"1 个方案等待生效：{queued[0].Definition?.DisplayName ?? FriendlyTierName(queued[0].Subscription.Identifier)}",
+            1 => $"1 个方案等待生效：{FirstNonEmpty(queued[0].Definition?.DisplayName, queued[0].Subscription.DisplayName) ?? FriendlyTierName(queued[0].Subscription.Identifier)}",
             _ => $"{queued.Count} 个方案正在等待生效",
         };
 
@@ -197,8 +206,21 @@ public partial class StellarProgramViewModel : ObservableObject
             "solian.stellar.primary" => "恒星 Stellar",
             "solian.stellar.nova" => "新星 Nova",
             "solian.stellar.supernova" or "solian.stellar.tertiary" => "超新星 Supernova",
-            _ => identifier.Split('.').LastOrDefault() ?? "恒星计划",
+            _ => FirstNonEmpty(identifier.Split('.').LastOrDefault()) ?? "恒星计划",
         };
+
+    private static string? FirstNonEmpty(params ReadOnlySpan<string?> values)
+    {
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
 }
 
 public sealed class StellarPlanItemViewModel

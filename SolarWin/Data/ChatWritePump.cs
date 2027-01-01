@@ -250,6 +250,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                 if (_disposed || !_accepting || _drainTask is { IsCompleted: false })
                 {
                     Interlocked.Increment(ref _droppedTotal);
+                    op.CommitResult?.TrySetResult(false);
                     Debug.WriteLine($"[ChatWritePump] Dropped op {op.GetType().Name} (pump stopped).");
                     return ValueTask.CompletedTask;
                 }
@@ -261,6 +262,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         catch (Exception ex)
         {
             Interlocked.Increment(ref _droppedTotal);
+            op.CommitResult?.TrySetResult(false);
             Debug.WriteLine($"[ChatWritePump] Enqueue failed: {ex.Message}");
             return ValueTask.CompletedTask;
         }
@@ -453,6 +455,11 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         }
         finally
         {
+            while (reader.TryRead(out var leftover))
+            {
+                CountDropped(leftover);
+            }
+
             _cleanupComplete.TrySetResult();
         }
     }
@@ -500,7 +507,11 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         {
             if (next is RunFullEvictionOp)
             {
-                reader.TryRead(out _);
+                if (reader.TryRead(out var eviction))
+                {
+                    eviction?.CommitResult?.TrySetResult(true);
+                }
+
                 Volatile.Write(ref _cleanupRequested, 1);
                 continue;
             }
@@ -753,13 +764,17 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                 case UpdateRoomReadOp readWithReceipt:
                     roomReads.Remove((readWithReceipt.AccountId, readWithReceipt.RoomId));
                     break;
-                case DeleteRoomListOp deleteRoom when deleteRoom.RoomId != Guid.Empty:
+                case DeleteRoomListOp deleteRoom when deleteRoom.RoomId != Guid.Empty && deleteRoom.CommitResult is null:
                     roomReads.Remove((batch[i].AccountId, deleteRoom.RoomId));
                     if (!roomDeletes.Add(deleteRoom.RoomId))
                     {
                         keep[i] = false;
                     }
 
+                    break;
+                case DeleteRoomListOp deleteRoomWithReceipt when deleteRoomWithReceipt.RoomId != Guid.Empty:
+                    roomReads.Remove((batch[i].AccountId, deleteRoomWithReceipt.RoomId));
+                    roomDeletes.Add(deleteRoomWithReceipt.RoomId);
                     break;
                 case DeleteRoomMessagesOp clear when clear.RoomId != Guid.Empty:
                     roomReads.Remove((batch[i].AccountId, clear.RoomId));
@@ -814,6 +829,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             if (op.AccountId != Guid.Empty && op.AccountId != accountId)
             {
                 Interlocked.Increment(ref _droppedTotal);
+                op.CommitResult?.TrySetResult(false);
                 Debug.WriteLine($"[ChatWritePump] Skipped {op.GetType().Name} for account {op.AccountId}.");
                 continue;
             }
@@ -843,7 +859,8 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             .ConfigureAwait(false);
         try
         {
-            await PrefetchBatchRowsAsync(db, writeOps, cancellationToken).ConfigureAwait(false);
+            await EnsurePayloadCleanupTriggerAsync(db, transaction, cancellationToken).ConfigureAwait(false);
+            var messageIndex = await PrefetchBatchRowsAsync(db, writeOps, cancellationToken).ConfigureAwait(false);
 
             var roomIndex = new Dictionary<Guid, ChatRoomEntity>();
             foreach (var entry in db.ChangeTracker.Entries<ChatRoomEntity>())
@@ -851,14 +868,63 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                 roomIndex[entry.Entity.RoomId] = entry.Entity;
             }
 
-            MessageBatchIndex? messageIndex = null;
+            var pendingNativeMessages = new List<ChatMessageEntity>();
+            var pendingNativeIndex = new Dictionary<Guid, int>();
+
+            void EnqueueNativeMessage(ChatMessageEntity row)
+            {
+                if (pendingNativeIndex.TryGetValue(row.RowId, out var existingIdx))
+                {
+                    pendingNativeMessages[existingIdx] = row;
+                }
+                else
+                {
+                    pendingNativeIndex[row.RowId] = pendingNativeMessages.Count;
+                    pendingNativeMessages.Add(row);
+                }
+            }
+
+            void DiscardBufferedRow(Guid obsoleteRowId)
+            {
+                if (!pendingNativeIndex.Remove(obsoleteRowId, out var removeIdx))
+                {
+                    return;
+                }
+
+                pendingNativeMessages.RemoveAt(removeIdx);
+                for (var i = removeIdx; i < pendingNativeMessages.Count; i++)
+                {
+                    pendingNativeIndex[pendingNativeMessages[i].RowId] = i;
+                }
+            }
+
+            async Task FlushPendingNativeMessagesAsync()
+            {
+                if (pendingNativeMessages.Count == 0)
+                {
+                    return;
+                }
+
+                await FlushNativeMessageBatchAsync(db, transaction, pendingNativeMessages, cancellationToken).ConfigureAwait(false);
+                pendingNativeMessages.Clear();
+                pendingNativeIndex.Clear();
+            }
+
             foreach (var op in writeOps)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 switch (op)
                 {
                     case UpsertMessageOp upsert:
-                        var applied = UpsertOne(db, messageIndex ??= new MessageBatchIndex(db), upsert.RoomId, upsert.Message, upsert.Source);
+                        var applied = await UpsertOneAsync(
+                            db,
+                            messageIndex ??= new MessageBatchIndex(),
+                            EnqueueNativeMessage,
+                            DiscardBufferedRow,
+                            upsert.RoomId,
+                            upsert.Message,
+                            upsert.Source,
+                            cancellationToken).ConfigureAwait(false);
                         if (upsert.RoomId != Guid.Empty && applied is { Id: var id } && id != Guid.Empty)
                         {
                             if (applied.DeletedAt is null)
@@ -877,18 +943,28 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                     case UpsertMessagesBatchOp page:
                         foreach (var msg in page.Messages)
                         {
-                            UpsertOne(db, messageIndex ??= new MessageBatchIndex(db), page.RoomId, msg, page.Source);
+                            await UpsertOneAsync(
+                                db,
+                                messageIndex ??= new MessageBatchIndex(),
+                                EnqueueNativeMessage,
+                                DiscardBufferedRow,
+                                page.RoomId,
+                                msg,
+                                page.Source,
+                                cancellationToken).ConfigureAwait(false);
                         }
 
                         break;
 
                     case DeleteMessageOp del:
+                        await FlushPendingNativeMessagesAsync().ConfigureAwait(false);
                         await DeleteMessageAsync(db, del, cancellationToken).ConfigureAwait(false);
-                        messageIndex = null;
+                        messageIndex?.RemoveMatching(del.RoomId, del.MessageId, del.ClientMessageId);
                         break;
 
                     case DeleteRoomMessagesOp delRoom:
-                        messageIndex = null;
+                        await FlushPendingNativeMessagesAsync().ConfigureAwait(false);
+                        messageIndex?.RemoveRoom(delRoom.RoomId);
                         DetachTrackedRoomMessages(db, delRoom.RoomId);
                         await db.Messages
                             .Where(m => m.RoomId == delRoom.RoomId)
@@ -926,6 +1002,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                 }
             }
 
+            await FlushPendingNativeMessagesAsync().ConfigureAwait(false);
             db.ChangeTracker.DetectChanges();
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -958,18 +1035,35 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         await _dbFactory.WaitUntilReadyAsync(cancellationToken).ConfigureAwait(false);
         await using var db = _dbFactory.CreateDbContext(accountId.Value);
 
+        if (!job.AgeDone)
+        {
+            var deleted = await DeleteGlobalAgeSliceAsync(db, cancellationToken).ConfigureAwait(false);
+            if (deleted < EvictionDeleteBatch)
+            {
+                job.AgeDone = true;
+            }
+
+            return true;
+        }
+
         if (!job.RoomsLoaded)
         {
+            // Single index-only pass over IX_messages_room_seq_id to locate ONLY rooms exceeding the per-room cap.
             job.Rooms = await db.Messages
                 .AsNoTracking()
-                .Select(m => m.RoomId)
-                .Distinct()
+                .GroupBy(m => m.RoomId)
+                .Where(g => g.Count() > MaxMessagesPerRoom)
+                .Select(g => g.Key)
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
             job.RoomsLoaded = true;
             job.Index = 0;
-            job.AgeDone = false;
-            return true;
+            if (job.Rooms.Count > 0)
+            {
+                return true;
+            }
+
+            job.InFileSize = true;
         }
 
         if (!job.InFileSize)
@@ -981,22 +1075,10 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             }
 
             var roomId = job.Rooms[job.Index];
-            if (!job.AgeDone)
-            {
-                var deleted = await DeleteAgedSliceAsync(db, roomId, cancellationToken).ConfigureAwait(false);
-                if (deleted < EvictionDeleteBatch)
-                {
-                    job.AgeDone = true;
-                }
-
-                return true;
-            }
-
             var trimmed = await DeleteCountSliceAsync(db, roomId, cancellationToken).ConfigureAwait(false);
             if (trimmed < EvictionDeleteBatch)
             {
                 job.Index++;
-                job.AgeDone = false;
             }
 
             return true;
@@ -1109,6 +1191,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 
         var take = Math.Min(excess, EvictionDeleteBatch);
         var oldest = await db.Messages
+            .IgnoreAutoIncludes()
             .AsNoTracking()
             .Where(m => m.RoomId == roomId)
             .OrderBy(m => m.RoomSequence)
@@ -1123,6 +1206,10 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         }
 
         DetachTrackedMessages(db, oldest);
+        await db.MessagePayloads
+            .Where(p => oldest.Contains(p.RowId))
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
         await db.Messages
             .Where(m => oldest.Contains(m.RowId))
             .ExecuteDeleteAsync(cancellationToken)
@@ -1135,24 +1222,54 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         CancellationToken cancellationToken)
     {
         var cutoff = DateTimeOffset.UtcNow - MaxMessageAge;
-        var cutoffText = cutoff.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        var cutoffUnixMs = cutoff.ToUnixTimeMilliseconds();
+
+        // Fast O(log N) integer B-Tree range seek via IX_messages_effective_time.
         var oldIds = await db.Messages
-            .FromSqlInterpolated($"""
-                SELECT * FROM chat_messages
-                WHERE julianday(COALESCE(CreatedAt, SyncedAt)) < julianday({cutoffText})
-                """)
+            .IgnoreAutoIncludes()
             .AsNoTracking()
-            .OrderBy(m => m.RoomSequence)
+            .Where(m => m.EffectiveTimeUnixMs > 0 && m.EffectiveTimeUnixMs < cutoffUnixMs)
+            .OrderBy(m => m.EffectiveTimeUnixMs)
             .Select(m => m.RowId)
             .Take(EvictionDeleteBatch)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
+
+        if (oldIds.Count < EvictionDeleteBatch)
+        {
+            // Fallback only for rows inserted directly without EffectiveTimeUnixMs (= 0),
+            // still seeking the EffectiveTimeUnixMs = 0 prefix of IX_messages_effective_time.
+            var remaining = EvictionDeleteBatch - oldIds.Count;
+            var cutoffText = cutoff.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+            var legacyIds = await db.Messages
+                .FromSqlInterpolated($"""
+                    SELECT * FROM chat_messages
+                    WHERE EffectiveTimeUnixMs = 0
+                      AND julianday(COALESCE(CreatedAt, SyncedAt)) < julianday({cutoffText})
+                    """)
+                .IgnoreAutoIncludes()
+                .AsNoTracking()
+                .OrderBy(m => m.RoomSequence)
+                .Select(m => m.RowId)
+                .Take(remaining)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            if (legacyIds.Count > 0)
+            {
+                oldIds.AddRange(legacyIds);
+            }
+        }
+
         if (oldIds.Count == 0)
         {
             return 0;
         }
 
         DetachTrackedMessages(db, oldIds);
+        await db.MessagePayloads
+            .Where(p => oldIds.Contains(p.RowId))
+            .ExecuteDeleteAsync(cancellationToken)
+            .ConfigureAwait(false);
         await db.Messages
             .Where(m => oldIds.Contains(m.RowId))
             .ExecuteDeleteAsync(cancellationToken)
@@ -1160,7 +1277,7 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         return oldIds.Count;
     }
 
-    private static async Task PrefetchBatchRowsAsync(
+    private static async Task<MessageBatchIndex> PrefetchBatchRowsAsync(
         SolarWinDbContext db,
         IReadOnlyList<ChatWriteOp> batch,
         CancellationToken cancellationToken)
@@ -1250,18 +1367,27 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
                 .LoadAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        // Prefetch ONLY narrow hot chat_messages rows (IgnoreAutoIncludes().AsNoTracking()):
+        // skips loading ~11 KB chat_message_payloads and skips EF ChangeTracker registration.
+        var index = new MessageBatchIndex();
         foreach (var (roomId, ids) in messagesByRoom)
         {
             foreach (var chunk in ids.Chunk(400))
             {
                 var idChunk = chunk;
                 var scopedRoomId = roomId;
-                await db.Messages
+                var hotRows = await db.Messages
+                    .IgnoreAutoIncludes()
+                    .AsNoTracking()
                     .Where(message => message.RoomId == scopedRoomId
                                       && message.MessageId != Guid.Empty
                                       && idChunk.Contains(message.MessageId))
-                    .LoadAsync(cancellationToken)
+                    .ToListAsync(cancellationToken)
                     .ConfigureAwait(false);
+                foreach (var row in hotRows)
+                {
+                    index.Add(row);
+                }
             }
         }
 
@@ -1271,15 +1397,23 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             {
                 var idChunk = chunk;
                 var scopedRoomId = roomId;
-                await db.Messages
+                var hotRows = await db.Messages
+                    .IgnoreAutoIncludes()
+                    .AsNoTracking()
                     .Where(message => message.RoomId == scopedRoomId
                                       && message.ClientMessageId != null
                                       && message.ClientMessageId != ""
                                       && idChunk.Contains(message.ClientMessageId))
-                    .LoadAsync(cancellationToken)
+                    .ToListAsync(cancellationToken)
                     .ConfigureAwait(false);
+                foreach (var row in hotRows)
+                {
+                    index.Add(row);
+                }
             }
         }
+
+        return index;
     }
 
     private static void UpsertRoom(
@@ -1333,8 +1467,29 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             UpsertRoom(db, roomIndex, room, summary, batch.Source, lastReadSequence: null);
         }
 
-        if (!batch.RemoveMissing || serverIds.Count == 0)
+        if (!batch.RemoveMissing)
         {
+            return;
+        }
+
+        if (serverIds.Count == 0)
+        {
+            // Guard against malformed non-empty payloads whose IDs all parsed as Guid.Empty,
+            // while removing stale local rows when the authoritative server list genuinely became empty.
+            if (batch.Rooms.Count > 0)
+            {
+                return;
+            }
+
+            foreach (var entry in db.ChangeTracker.Entries<ChatRoomEntity>().ToList())
+            {
+                roomIndex.Remove(entry.Entity.RoomId);
+                entry.State = EntityState.Detached;
+            }
+
+            await db.Rooms
+                .ExecuteDeleteAsync(cancellationToken)
+                .ConfigureAwait(false);
             return;
         }
 
@@ -1490,12 +1645,15 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         row.SyncedAt = DateTimeOffset.UtcNow;
     }
 
-    private static SnChatMessage? UpsertOne(
+    private static async Task<SnChatMessage?> UpsertOneAsync(
         SolarWinDbContext db,
         MessageBatchIndex index,
+        Action<ChatMessageEntity> enqueueNativeWrite,
+        Action<Guid> discardBufferedRow,
         Guid roomId,
         SnChatMessage message,
-        ChatMessageSource source)
+        ChatMessageSource source,
+        CancellationToken cancellationToken)
     {
         if (message is null || message.Id == Guid.Empty && string.IsNullOrWhiteSpace(message.ClientMessageId))
         {
@@ -1517,8 +1675,8 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             }
 
             var row = ChatMessageMapper.ToEntity(message, effectiveRoom, source);
-            db.Messages.Add(row);
             index.Add(row);
+            enqueueNativeWrite(row);
             return message;
         }
 
@@ -1532,12 +1690,42 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             return null;
         }
 
+        // Fast nanosecond fingerprint check before touching ~11 KB cold PayloadJson or JSON serializer!
+        var incomingFingerprint = ChatMessageMapper.ComputeFastDtoFingerprint(message, effectiveRoom);
+        if (existing.DeletedAt is null
+            && message.DeletedAt is null
+            && existing.MessageId != Guid.Empty
+            && existing.MessageId == message.Id
+            && existing.PayloadHash != 0
+            && existing.PayloadHash == incomingFingerprint
+            && existing.RoomSequence == message.RoomSequence
+            && existing.CreatedAt == message.CreatedAt
+            && existing.UpdatedAt == message.UpdatedAt
+            && string.Equals(existing.Content, message.Content, StringComparison.Ordinal)
+            && existing.IsEncrypted == message.IsEncrypted)
+        {
+            return null;
+        }
+
+        // Lazy-load cold PayloadJson ONLY for this single mutating row when not yet hydrated in memory.
+        if (existing.ColdPayload is null && string.IsNullOrEmpty(existing.HotPayloadJson))
+        {
+            existing.ColdPayload = await db.MessagePayloads
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.RowId == existing.RowId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         if (existing.DeletedAt is null
             && message.DeletedAt is null
             && existing.MessageId != Guid.Empty
             && existing.MessageId == message.Id
             && ChatMessageMapper.IsPersistedStateUnchanged(existing, message, effectiveRoom, out _))
         {
+            if (existing.PayloadHash == 0)
+            {
+                existing.PayloadHash = incomingFingerprint;
+            }
             return null;
         }
 
@@ -1555,22 +1743,256 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 
         index.Remove(existing);
         ChatMessageMapper.UpdateEntity(existing, merged, effectiveRoom, source, syncedAt: null, preSerializedPayload: nextPayload);
+        foreach (var superseded in index.EvictConflictingOtherRows(existing))
+        {
+            discardBufferedRow(superseded.RowId);
+        }
+
         index.Add(existing);
+        enqueueNativeWrite(existing);
         return merged;
     }
+
+    private static async Task EnsurePayloadCleanupTriggerAsync(
+        SolarWinDbContext db,
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        var conn = db.Database.GetDbConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = Microsoft.EntityFrameworkCore.Storage.DbContextTransactionExtensions.GetDbTransaction(transaction);
+        cmd.CommandText = Migrations.SplitChatMessagePayloadsAndUnixTimeIndexes.CreatePayloadCleanupTriggerSql;
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Native prepared SQLite batch upsert bypassing EF Core ChangeTracker for high-volume message writes.
+    /// Reuses a single compiled INSERT ... ON CONFLICT(RowId) DO UPDATE statement for <c>chat_messages</c>
+    /// and a single compiled statement for <c>chat_message_payloads</c>.
+    /// </summary>
+    private static async Task FlushNativeMessageBatchAsync(
+        SolarWinDbContext db,
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction,
+        IReadOnlyList<ChatMessageEntity> rows,
+        CancellationToken cancellationToken)
+    {
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        var conn = (Microsoft.Data.Sqlite.SqliteConnection)db.Database.GetDbConnection();
+        var tx = (Microsoft.Data.Sqlite.SqliteTransaction)Microsoft.EntityFrameworkCore.Storage
+            .DbContextTransactionExtensions.GetDbTransaction(transaction);
+
+        await using var hotCmd = conn.CreateCommand();
+        hotCmd.Transaction = tx;
+        hotCmd.CommandText = """
+            INSERT INTO chat_messages (
+                RowId, MessageId, RoomId, RoomSequence,
+                CreatedAt, CreatedAtUnixMs, EffectiveTimeUnixMs, UpdatedAt, DeletedAt,
+                Type, Content, SenderId, SenderAccountId, SenderDisplayName,
+                ClientMessageId, IsEncrypted, RepliedMessageId, ForwardedMessageId,
+                Ciphertext, EncryptionHeader, EncryptionSignature,
+                EncryptionScheme, EncryptionEpoch, EncryptionMessageType, Nonce,
+                PayloadHash, PayloadJson, SyncedAt, Source
+            ) VALUES (
+                @rowId, @msgId, @roomId, @seq,
+                @createdAt, @createdUnix, @effectiveUnix, @updatedAt, @deletedAt,
+                @type, @content, @senderId, @senderAccount, @senderDisplay,
+                @clientId, @isEnc, @repliedId, @forwardedId,
+                @cipher, @encHeader, @encSig,
+                @encScheme, @encEpoch, @encMsgType, @nonce,
+                @payloadHash, @hotPayload, @syncedAt, @source
+            )
+            ON CONFLICT(RowId) DO UPDATE SET
+                MessageId = excluded.MessageId,
+                RoomId = excluded.RoomId,
+                RoomSequence = excluded.RoomSequence,
+                CreatedAt = excluded.CreatedAt,
+                CreatedAtUnixMs = excluded.CreatedAtUnixMs,
+                EffectiveTimeUnixMs = excluded.EffectiveTimeUnixMs,
+                UpdatedAt = excluded.UpdatedAt,
+                DeletedAt = excluded.DeletedAt,
+                Type = excluded.Type,
+                Content = excluded.Content,
+                SenderId = excluded.SenderId,
+                SenderAccountId = excluded.SenderAccountId,
+                SenderDisplayName = excluded.SenderDisplayName,
+                ClientMessageId = excluded.ClientMessageId,
+                IsEncrypted = excluded.IsEncrypted,
+                RepliedMessageId = excluded.RepliedMessageId,
+                ForwardedMessageId = excluded.ForwardedMessageId,
+                Ciphertext = excluded.Ciphertext,
+                EncryptionHeader = excluded.EncryptionHeader,
+                EncryptionSignature = excluded.EncryptionSignature,
+                EncryptionScheme = excluded.EncryptionScheme,
+                EncryptionEpoch = excluded.EncryptionEpoch,
+                EncryptionMessageType = excluded.EncryptionMessageType,
+                Nonce = excluded.Nonce,
+                PayloadHash = excluded.PayloadHash,
+                PayloadJson = excluded.PayloadJson,
+                SyncedAt = excluded.SyncedAt,
+                Source = excluded.Source;
+            """;
+
+        var pRowId = hotCmd.Parameters.Add("@rowId", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pMsgId = hotCmd.Parameters.Add("@msgId", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pRoomId = hotCmd.Parameters.Add("@roomId", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pSeq = hotCmd.Parameters.Add("@seq", Microsoft.Data.Sqlite.SqliteType.Integer);
+        var pCreatedAt = hotCmd.Parameters.Add("@createdAt", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pCreatedUnix = hotCmd.Parameters.Add("@createdUnix", Microsoft.Data.Sqlite.SqliteType.Integer);
+        var pEffectiveUnix = hotCmd.Parameters.Add("@effectiveUnix", Microsoft.Data.Sqlite.SqliteType.Integer);
+        var pUpdatedAt = hotCmd.Parameters.Add("@updatedAt", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pDeletedAt = hotCmd.Parameters.Add("@deletedAt", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pType = hotCmd.Parameters.Add("@type", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pContent = hotCmd.Parameters.Add("@content", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pSenderId = hotCmd.Parameters.Add("@senderId", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pSenderAccount = hotCmd.Parameters.Add("@senderAccount", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pSenderDisplay = hotCmd.Parameters.Add("@senderDisplay", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pClientId = hotCmd.Parameters.Add("@clientId", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pIsEnc = hotCmd.Parameters.Add("@isEnc", Microsoft.Data.Sqlite.SqliteType.Integer);
+        var pRepliedId = hotCmd.Parameters.Add("@repliedId", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pForwardedId = hotCmd.Parameters.Add("@forwardedId", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pCipher = hotCmd.Parameters.Add("@cipher", Microsoft.Data.Sqlite.SqliteType.Blob);
+        var pEncHeader = hotCmd.Parameters.Add("@encHeader", Microsoft.Data.Sqlite.SqliteType.Blob);
+        var pEncSig = hotCmd.Parameters.Add("@encSig", Microsoft.Data.Sqlite.SqliteType.Blob);
+        var pEncScheme = hotCmd.Parameters.Add("@encScheme", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pEncEpoch = hotCmd.Parameters.Add("@encEpoch", Microsoft.Data.Sqlite.SqliteType.Integer);
+        var pEncMsgType = hotCmd.Parameters.Add("@encMsgType", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pNonce = hotCmd.Parameters.Add("@nonce", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pPayloadHash = hotCmd.Parameters.Add("@payloadHash", Microsoft.Data.Sqlite.SqliteType.Integer);
+        var pHotPayload = hotCmd.Parameters.Add("@hotPayload", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pSyncedAt = hotCmd.Parameters.Add("@syncedAt", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pSource = hotCmd.Parameters.Add("@source", Microsoft.Data.Sqlite.SqliteType.Integer);
+        hotCmd.Prepare();
+
+        await using var coldUpsertCmd = conn.CreateCommand();
+        coldUpsertCmd.Transaction = tx;
+        coldUpsertCmd.CommandText = """
+            INSERT INTO chat_message_payloads (RowId, PayloadJson)
+            VALUES (@cRowId, @cPayload)
+            ON CONFLICT(RowId) DO UPDATE SET PayloadJson = excluded.PayloadJson;
+            """;
+        var pColdRowId = coldUpsertCmd.Parameters.Add("@cRowId", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pColdPayload = coldUpsertCmd.Parameters.Add("@cPayload", Microsoft.Data.Sqlite.SqliteType.Text);
+        coldUpsertCmd.Prepare();
+
+        await using var coldDeleteCmd = conn.CreateCommand();
+        coldDeleteCmd.Transaction = tx;
+        coldDeleteCmd.CommandText = "DELETE FROM chat_message_payloads WHERE RowId = @dRowId;";
+        var pDelRowId = coldDeleteCmd.Parameters.Add("@dRowId", Microsoft.Data.Sqlite.SqliteType.Text);
+
+        // Guard against dual-row uniqueness collision when an optimistic local row (MessageId = Empty, ClientMessageId = X)
+        // and a server row (MessageId = M, ClientMessageId = NULL) both existed prior to receiving (MessageId = M, ClientMessageId = X).
+        await using var dedupClientCmd = conn.CreateCommand();
+        dedupClientCmd.Transaction = tx;
+        dedupClientCmd.CommandText = """
+            DELETE FROM chat_messages
+            WHERE RoomId = @dcRoom AND ClientMessageId IS NOT NULL AND ClientMessageId != '' AND ClientMessageId = @dcClient AND RowId != @dcKeep;
+            """;
+        var pDcRoom = dedupClientCmd.Parameters.Add("@dcRoom", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pDcClient = dedupClientCmd.Parameters.Add("@dcClient", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pDcKeep = dedupClientCmd.Parameters.Add("@dcKeep", Microsoft.Data.Sqlite.SqliteType.Text);
+        dedupClientCmd.Prepare();
+
+        await using var dedupMsgCmd = conn.CreateCommand();
+        dedupMsgCmd.Transaction = tx;
+        dedupMsgCmd.CommandText = """
+            DELETE FROM chat_messages
+            WHERE RoomId = @dmRoom AND MessageId != '00000000-0000-0000-0000-000000000000' AND MessageId = @dmMsg AND RowId != @dmKeep;
+            """;
+        var pDmRoom = dedupMsgCmd.Parameters.Add("@dmRoom", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pDmMsg = dedupMsgCmd.Parameters.Add("@dmMsg", Microsoft.Data.Sqlite.SqliteType.Text);
+        var pDmKeep = dedupMsgCmd.Parameters.Add("@dmKeep", Microsoft.Data.Sqlite.SqliteType.Text);
+        dedupMsgCmd.Prepare();
+
+        static object BoxText(string? s) => s is null ? DBNull.Value : s;
+        static object BoxGuid(Guid? g) => g is { } v ? v.ToString("D").ToUpperInvariant() : DBNull.Value;
+        static object BoxTime(DateTimeOffset? t) => t is { } v ? FormatEfDateTimeOffset(v) : DBNull.Value;
+        static object BoxLong(long? l) => l is { } v ? v : DBNull.Value;
+        static object BoxBlob(byte[]? b) => b is null ? DBNull.Value : b;
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var r = rows[i];
+            var rowIdText = r.RowId.ToString("D").ToUpperInvariant();
+            var roomIdText = r.RoomId.ToString("D").ToUpperInvariant();
+            var msgIdText = r.MessageId.ToString("D").ToUpperInvariant();
+
+            if (!string.IsNullOrEmpty(r.ClientMessageId))
+            {
+                pDcRoom.Value = roomIdText;
+                pDcClient.Value = r.ClientMessageId;
+                pDcKeep.Value = rowIdText;
+                await dedupClientCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (r.MessageId != Guid.Empty)
+            {
+                pDmRoom.Value = roomIdText;
+                pDmMsg.Value = msgIdText;
+                pDmKeep.Value = rowIdText;
+                await dedupMsgCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            pRowId.Value = rowIdText;
+            pMsgId.Value = msgIdText;
+            pRoomId.Value = roomIdText;
+            pSeq.Value = r.RoomSequence;
+            pCreatedAt.Value = BoxTime(r.CreatedAt);
+            pCreatedUnix.Value = BoxLong(r.CreatedAtUnixMs);
+            pEffectiveUnix.Value = r.EffectiveTimeUnixMs;
+            pUpdatedAt.Value = BoxTime(r.UpdatedAt);
+            pDeletedAt.Value = BoxTime(r.DeletedAt);
+            pType.Value = BoxText(r.Type);
+            pContent.Value = BoxText(r.Content);
+            pSenderId.Value = r.SenderId.ToString("D").ToUpperInvariant();
+            pSenderAccount.Value = BoxText(r.SenderAccountId);
+            pSenderDisplay.Value = BoxText(r.SenderDisplayName);
+            pClientId.Value = BoxText(r.ClientMessageId);
+            pIsEnc.Value = r.IsEncrypted ? 1 : 0;
+            pRepliedId.Value = BoxGuid(r.RepliedMessageId);
+            pForwardedId.Value = BoxGuid(r.ForwardedMessageId);
+            pCipher.Value = BoxBlob(r.Ciphertext);
+            pEncHeader.Value = BoxBlob(r.EncryptionHeader);
+            pEncSig.Value = BoxBlob(r.EncryptionSignature);
+            pEncScheme.Value = BoxText(r.EncryptionScheme);
+            pEncEpoch.Value = BoxLong(r.EncryptionEpoch);
+            pEncMsgType.Value = BoxText(r.EncryptionMessageType);
+            pNonce.Value = BoxText(r.Nonce);
+            pPayloadHash.Value = r.PayloadHash;
+            pHotPayload.Value = BoxText(r.HotPayloadJson);
+            pSyncedAt.Value = FormatEfDateTimeOffset(r.SyncedAt);
+            pSource.Value = (int)r.Source;
+
+            await hotCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            var coldJson = r.ColdPayload?.PayloadJson;
+            if (!string.IsNullOrEmpty(coldJson))
+            {
+                pColdRowId.Value = rowIdText;
+                pColdPayload.Value = coldJson;
+                await coldUpsertCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                pDelRowId.Value = rowIdText;
+                await coldDeleteCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static string FormatEfDateTimeOffset(DateTimeOffset value)
+        => (value.Ticks % TimeSpan.TicksPerSecond) == 0
+            ? value.ToString(@"yyyy\-MM\-dd HH\:mm\:sszzz", CultureInfo.InvariantCulture)
+            : value.ToString(@"yyyy\-MM\-dd HH\:mm\:ss\.FFFFFFFzzz", CultureInfo.InvariantCulture);
 
     private sealed class MessageBatchIndex
     {
         private readonly Dictionary<(Guid Room, Guid Message), ChatMessageEntity> _messages = [];
         private readonly Dictionary<(Guid Room, string Client), ChatMessageEntity> _clients = [];
-
-        public MessageBatchIndex(SolarWinDbContext db)
-        {
-            foreach (var row in db.Messages.Local)
-            {
-                Add(row);
-            }
-        }
 
         public ChatMessageEntity? Find(Guid roomId, SnChatMessage message)
         {
@@ -1594,6 +2016,65 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
         {
             if (row.MessageId != Guid.Empty) _messages.Remove((row.RoomId, row.MessageId));
             if (!string.IsNullOrWhiteSpace(row.ClientMessageId)) _clients.Remove((row.RoomId, row.ClientMessageId));
+        }
+
+        public List<ChatMessageEntity> EvictConflictingOtherRows(ChatMessageEntity winner)
+        {
+            var evicted = new List<ChatMessageEntity>(2);
+            if (winner.MessageId != Guid.Empty
+                && _messages.TryGetValue((winner.RoomId, winner.MessageId), out var byMsg)
+                && byMsg.RowId != winner.RowId)
+            {
+                Remove(byMsg);
+                evicted.Add(byMsg);
+            }
+
+            if (!string.IsNullOrWhiteSpace(winner.ClientMessageId)
+                && _clients.TryGetValue((winner.RoomId, winner.ClientMessageId), out var byClient)
+                && byClient.RowId != winner.RowId)
+            {
+                Remove(byClient);
+                if (!evicted.Contains(byClient))
+                {
+                    evicted.Add(byClient);
+                }
+            }
+
+            return evicted;
+        }
+
+        public void RemoveMatching(Guid roomId, Guid messageId, string? clientMessageId)
+        {
+            if (roomId == Guid.Empty) return;
+            if (messageId != Guid.Empty && _messages.Remove((roomId, messageId), out var removedById))
+            {
+                if (!string.IsNullOrWhiteSpace(removedById.ClientMessageId))
+                {
+                    _clients.Remove((roomId, removedById.ClientMessageId));
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(clientMessageId) && _clients.Remove((roomId, clientMessageId), out var removedByClient))
+            {
+                if (removedByClient.MessageId != Guid.Empty)
+                {
+                    _messages.Remove((roomId, removedByClient.MessageId));
+                }
+            }
+        }
+
+        public void RemoveRoom(Guid roomId)
+        {
+            if (roomId == Guid.Empty) return;
+            foreach (var key in _messages.Keys.Where(k => k.Room == roomId).ToList())
+            {
+                _messages.Remove(key);
+            }
+
+            foreach (var key in _clients.Keys.Where(k => k.Room == roomId).ToList())
+            {
+                _clients.Remove(key);
+            }
         }
     }
 
@@ -2059,7 +2540,18 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
             // Fast path keeps the caller synchronous while a slot is free.
             // A full queue keeps this admit lock until WriteAsync enters, so a later
             // op cannot pass a delete that is already waiting.
-            if (!_admit.Wait(0, cancellationToken))
+            bool enteredAdmit;
+            try
+            {
+                enteredAdmit = _admit.Wait(0, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                _pump.CountDropped(op);
+                throw;
+            }
+
+            if (!enteredAdmit)
             {
                 return EnqueueSlowAsync(op, cancellationToken);
             }
@@ -2108,7 +2600,16 @@ public sealed class ChatWritePump : IChatWritePump, IAsyncDisposable
 
         private async ValueTask EnqueueSlowAsync(ChatWriteOp op, CancellationToken cancellationToken)
         {
-            await _admit.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await _admit.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                _pump.CountDropped(op);
+                throw;
+            }
+
             if (IsClosed)
             {
                 _pump.CountDropped(op);

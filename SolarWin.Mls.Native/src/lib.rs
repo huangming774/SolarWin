@@ -83,6 +83,26 @@ struct MemberAddOutboxRequest {
 }
 
 #[derive(Deserialize)]
+struct StoredMemberAddOutboxEntry {
+    group_id: String,
+    operation_id: String,
+    epoch: u64,
+    commit: Vec<u8>,
+    welcome: Vec<u8>,
+    targets: Value,
+}
+
+#[derive(Serialize)]
+struct MemberAddOutboxItem {
+    group_id: String,
+    operation_id: String,
+    epoch: u64,
+    commit: String,
+    welcome: String,
+    targets: Value,
+}
+
+#[derive(Deserialize)]
 struct RemoveMembersRequest {
     group_id: String,
     signer: String,
@@ -256,15 +276,22 @@ fn operation(engine: &MlsEngine, name: &str, request: &str) -> Result<Value, Str
             let req: MemberAddOutboxRequest = parse(request)?;
             let group = req.group_id.as_deref().map(|id| unb64(id, "group_id")).transpose()?;
             let entries = block_on(engine.member_add_outbox(group.as_deref()))?;
-            let items = entries.into_iter().map(|entry| -> Result<Value, String> {
-                let mut item: Value = serde_json::from_slice(&entry).map_err(|e| e.to_string())?;
-                for field in ["commit", "welcome"] {
-                    let bytes: Vec<u8> = serde_json::from_value(item[field].take()).map_err(|e| e.to_string())?;
-                    item[field] = json!(b64(bytes));
-                }
-                Ok(item)
-            }).collect::<Result<Vec<_>, _>>()?;
-            Ok(json!(items))
+            let items = entries
+                .into_iter()
+                .map(|entry| -> Result<MemberAddOutboxItem, String> {
+                    let parsed: StoredMemberAddOutboxEntry =
+                        serde_json::from_slice(&entry).map_err(|e| e.to_string())?;
+                    Ok(MemberAddOutboxItem {
+                        group_id: parsed.group_id,
+                        operation_id: parsed.operation_id,
+                        epoch: parsed.epoch,
+                        commit: b64(parsed.commit),
+                        welcome: b64(parsed.welcome),
+                        targets: parsed.targets,
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            serde_json::to_value(items).map_err(|e| e.to_string())
         }
         "clear_member_add_outbox" => {
             let req: MemberAddOutboxRequest = parse(request)?;

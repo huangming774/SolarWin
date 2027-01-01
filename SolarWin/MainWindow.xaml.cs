@@ -152,11 +152,11 @@ public sealed partial class MainWindow : Window
         TrayStateChanged?.Invoke(this, false);
     }
 
-    public void HideToTray()
+    public bool HideToTray()
     {
         if (_isInTray)
         {
-            return;
+            return true;
         }
 
         try
@@ -174,7 +174,7 @@ public sealed partial class MainWindow : Window
                         : "托盘失败：" + err);
                 }
 
-                return;
+                return false;
             }
 
             _isInTray = true;
@@ -183,10 +183,12 @@ public sealed partial class MainWindow : Window
             tray.SetToolTip("Solar Network — 已在托盘运行，点击恢复");
             tray.ShowBalloon("Solar Network", "已最小化到系统托盘。\n点击托盘图标可恢复窗口。");
             TrayStateChanged?.Invoke(this, true);
+            return true;
         }
         catch
         {
             _isInTray = false;
+            return false;
         }
     }
 
@@ -213,7 +215,21 @@ public sealed partial class MainWindow : Window
         args.Cancel = true;
         if (AppSettings.CloseToTray && !_shutdownStarted)
         {
-            if (App.DispatcherQueue?.TryEnqueue(() => HideToTray()) == true) return;
+            var tray = App.Services.GetService(typeof(ITrayService)) as ITrayService;
+            if (tray is { IsInitialized: true })
+            {
+                if (DispatcherQueue.HasThreadAccess)
+                {
+                    if (HideToTray()) return;
+                }
+                else if (App.DispatcherQueue?.TryEnqueue(() =>
+                         {
+                             if (!HideToTray()) ForceClose();
+                         }) == true)
+                {
+                    return;
+                }
+            }
         }
         ForceClose();
     }

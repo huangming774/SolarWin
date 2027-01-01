@@ -21,6 +21,10 @@ public partial class ThinkingViewModel : ObservableObject
 
     private string? _conversationId;
     private List<ThoughtAgent> _agents = [];
+    private CancellationTokenSource? _agentsLoadCts;
+    private CancellationTokenSource? _operationCts;
+    private int _conversationGeneration;
+    private bool _suppressAgentChangeReset;
 
     public ThinkingViewModel(ISolarApiClient api, IToastService toast)
     {
@@ -67,12 +71,20 @@ public partial class ThinkingViewModel : ObservableObject
     partial void OnSelectedAgentIndexChanged(int value)
     {
         RebuildModelList();
-        // Changing bot starts a new conversation (Solian behavior).
-        if (!string.IsNullOrWhiteSpace(_conversationId))
+        // Changing bot cancels any in-flight load/run and starts a new conversation (Solian behavior).
+        if (!_suppressAgentChangeReset)
         {
-            _conversationId = null;
-            Messages.Clear();
-            ConversationTitle = "新对话";
+            Interlocked.Increment(ref _conversationGeneration);
+            CancelCts(ref _operationCts);
+            IsSending = false;
+            if (!string.IsNullOrWhiteSpace(_conversationId) || Messages.Count > 0)
+            {
+                _conversationId = null;
+                Messages.Clear();
+                ConversationTitle = "新对话";
+            }
+
+            ErrorMessage = null;
         }
 
         OnPropertyChanged(nameof(CanSend));
@@ -85,16 +97,60 @@ public partial class ThinkingViewModel : ObservableObject
         SendCommand.NotifyCanExecuteChanged();
     }
 
-    [RelayCommand]
+    private static CancellationTokenSource ResetCts(ref CancellationTokenSource? slot)
+    {
+        var next = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref slot, next);
+        if (prev is not null)
+        {
+            try
+            {
+                prev.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            prev.Dispose();
+        }
+
+        return next;
+    }
+
+    private static void CancelCts(ref CancellationTokenSource? slot)
+    {
+        var prev = Interlocked.Exchange(ref slot, null);
+        if (prev is null)
+        {
+            return;
+        }
+
+        try
+        {
+            prev.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        prev.Dispose();
+    }
+
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadAsync()
     {
+        var cts = ResetCts(ref _agentsLoadCts);
+        var ct = cts.Token;
         try
         {
             IsBusy = true;
             ErrorMessage = null;
             StatusText = "加载机器人列表…";
 
-            _agents = await _api.GetThoughtAgentsAsync().ConfigureAwait(true);
+            var agents = await _api.GetThoughtAgentsAsync(ct).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+
+            _agents = agents;
             AgentNames.Clear();
             foreach (var a in _agents)
             {
@@ -114,20 +170,32 @@ public partial class ThinkingViewModel : ObservableObject
             RebuildModelList();
             StatusText = "选择机器人与模型后，在下方输入并发送";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            ErrorMessage = ex.ApiMessage ?? ex.Message;
-            StatusText = "加载失败";
-            _toast.Error(ErrorMessage);
+            if (!ct.IsCancellationRequested)
+            {
+                ErrorMessage = ex.ApiMessage ?? ex.Message;
+                StatusText = "加载失败";
+                _toast.Error(ErrorMessage);
+            }
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
-            StatusText = "加载失败";
+            if (!ct.IsCancellationRequested)
+            {
+                ErrorMessage = ex.Message;
+                StatusText = "加载失败";
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (ReferenceEquals(_agentsLoadCts, cts))
+            {
+                IsBusy = false;
+            }
         }
     }
 
@@ -184,15 +252,20 @@ public partial class ThinkingViewModel : ObservableObject
     [RelayCommand]
     private void NewConversation()
     {
+        Interlocked.Increment(ref _conversationGeneration);
+        CancelCts(ref _operationCts);
+        IsSending = false;
         _conversationId = null;
         Messages.Clear();
         ConversationTitle = "新对话";
         Draft = string.Empty;
         StatusText = "新对话 — 发送消息后将创建会话";
         ErrorMessage = null;
+        OnPropertyChanged(nameof(CanSend));
+        SendCommand.NotifyCanExecuteChanged();
     }
 
-    [RelayCommand(CanExecute = nameof(CanSend))]
+    [RelayCommand(CanExecute = nameof(CanSend), FlowExceptionsToTaskScheduler = true)]
     private async Task SendAsync()
     {
         var text = Draft?.Trim() ?? string.Empty;
@@ -208,6 +281,13 @@ public partial class ThinkingViewModel : ObservableObject
             return;
         }
 
+        var generation = Interlocked.Increment(ref _conversationGeneration);
+        var cts = ResetCts(ref _operationCts);
+        var ct = cts.Token;
+        var selectedModelId = ResolveSelectedModelId();
+
+        bool IsCurrent() => !ct.IsCancellationRequested && generation == Volatile.Read(ref _conversationGeneration);
+
         try
         {
             IsSending = true;
@@ -222,8 +302,9 @@ public partial class ThinkingViewModel : ObservableObject
             });
             Draft = string.Empty;
 
+            var conversationId = _conversationId;
             // Ensure conversation (only create once)
-            if (string.IsNullOrWhiteSpace(_conversationId))
+            if (string.IsNullOrWhiteSpace(conversationId))
             {
                 StatusText = "创建会话…";
                 var title = text.Split('\n')[0];
@@ -236,24 +317,37 @@ public partial class ThinkingViewModel : ObservableObject
                 {
                     AgentId = agentId,
                     Title = title,
-                }).ConfigureAwait(true);
-                _conversationId = conv.Id;
+                }, ct).ConfigureAwait(true);
+
+                if (!IsCurrent())
+                {
+                    return;
+                }
+
+                conversationId = conv.Id;
+                _conversationId = conversationId;
                 ConversationTitle = conv.DisplayTitle;
             }
 
             // Solian official: only POST /runs with message (do NOT also POST /messages first —
             // that can confuse some agents / duplicate user turns).
             StatusText = "机器人思考中…";
-            var run = await _api.RunThoughtAsync(_conversationId!, new ThoughtRunRequest
+            var run = await _api.RunThoughtAsync(conversationId!, new ThoughtRunRequest
             {
                 Message = text,
                 Stream = true,
-                Model = ResolveSelectedModelId(),
-            }).ConfigureAwait(true);
+                Model = selectedModelId,
+            }, ct).ConfigureAwait(true);
+
+            if (!IsCurrent())
+            {
+                return;
+            }
 
             if (!string.IsNullOrWhiteSpace(run.ConversationId))
             {
-                _conversationId = run.ConversationId;
+                conversationId = run.ConversationId;
+                _conversationId = conversationId;
             }
 
             if (!string.IsNullOrWhiteSpace(run.ConversationTitle))
@@ -266,7 +360,7 @@ public partial class ThinkingViewModel : ObservableObject
             // If stream/json returned empty, reload server messages (assistant may already be stored).
             if (string.IsNullOrWhiteSpace(reply))
             {
-                reply = await ReloadAndFindAssistantReplyAsync(text).ConfigureAwait(true);
+                reply = await ReloadAndFindAssistantReplyAsync(conversationId, text, ct).ConfigureAwait(true);
             }
 
             if (string.IsNullOrWhiteSpace(reply))
@@ -274,9 +368,19 @@ public partial class ThinkingViewModel : ObservableObject
                 // One short poll: run may finish async after headers
                 for (var i = 0; i < 4 && string.IsNullOrWhiteSpace(reply); i++)
                 {
-                    await Task.Delay(800).ConfigureAwait(true);
-                    reply = await ReloadAndFindAssistantReplyAsync(text).ConfigureAwait(true);
+                    await Task.Delay(800, ct).ConfigureAwait(true);
+                    if (!IsCurrent())
+                    {
+                        return;
+                    }
+
+                    reply = await ReloadAndFindAssistantReplyAsync(conversationId, text, ct).ConfigureAwait(true);
                 }
+            }
+
+            if (!IsCurrent())
+            {
+                return;
             }
 
             if (string.IsNullOrWhiteSpace(reply))
@@ -297,32 +401,50 @@ public partial class ThinkingViewModel : ObservableObject
                 Role = "assistant",
                 Content = reply,
                 TimeText = DateTimeOffset.Now.ToString("HH:mm"),
-                ModelHint = run.Model ?? ResolveSelectedModelId(),
+                ModelHint = run.Model ?? selectedModelId,
             });
             StatusText = "就绪";
         }
+        catch (OperationCanceledException)
+        {
+            if (generation == Volatile.Read(ref _conversationGeneration))
+            {
+                StatusText = "已取消";
+            }
+        }
         catch (SolarApiException ex)
         {
-            ErrorMessage = ex.ApiMessage ?? ex.Message;
-            StatusText = "发送失败";
-            Messages.Add(new ThoughtBubbleItem
+            if (IsCurrent())
             {
-                Role = "assistant",
-                Content = "错误：" + ErrorMessage,
-                TimeText = DateTimeOffset.Now.ToString("HH:mm"),
-                IsError = true,
-            });
-            _toast.Error(ErrorMessage);
+                ErrorMessage = ex.ApiMessage ?? ex.Message;
+                StatusText = "发送失败";
+                Messages.Add(new ThoughtBubbleItem
+                {
+                    Role = "assistant",
+                    Content = "错误：" + ErrorMessage,
+                    TimeText = DateTimeOffset.Now.ToString("HH:mm"),
+                    IsError = true,
+                });
+                _toast.Error(ErrorMessage);
+            }
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
-            StatusText = "发送失败";
-            _toast.Error(ex.Message);
+            if (IsCurrent())
+            {
+                ErrorMessage = ex.Message;
+                StatusText = "发送失败";
+                _toast.Error(ex.Message);
+            }
         }
         finally
         {
-            IsSending = false;
+            if (generation == Volatile.Read(ref _conversationGeneration))
+            {
+                IsSending = false;
+                OnPropertyChanged(nameof(CanSend));
+                SendCommand.NotifyCanExecuteChanged();
+            }
         }
     }
 
@@ -330,16 +452,20 @@ public partial class ThinkingViewModel : ObservableObject
     /// Reload conversation messages and pick the latest assistant reply
     /// (optionally after the given user text).
     /// </summary>
-    private async Task<string> ReloadAndFindAssistantReplyAsync(string userText)
+    private async Task<string> ReloadAndFindAssistantReplyAsync(
+        string? conversationId,
+        string userText,
+        CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(_conversationId))
+        if (string.IsNullOrWhiteSpace(conversationId))
         {
             return string.Empty;
         }
 
         try
         {
-            var msgs = await _api.GetThoughtMessagesAsync(_conversationId).ConfigureAwait(true);
+            var msgs = await _api.GetThoughtMessagesAsync(conversationId, cancellationToken: cancellationToken)
+                .ConfigureAwait(true);
             if (msgs.Count == 0)
             {
                 return string.Empty;
@@ -370,19 +496,34 @@ public partial class ThinkingViewModel : ObservableObject
             var lastAssist = msgs.LastOrDefault(m => m.IsAssistant && !string.IsNullOrWhiteSpace(m.Content));
             return lastAssist?.Content?.Trim() ?? string.Empty;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch
         {
             return string.Empty;
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(FlowExceptionsToTaskScheduler = true)]
     private async Task LoadHistoryAsync()
     {
+        var generation = Interlocked.Increment(ref _conversationGeneration);
+        var cts = ResetCts(ref _operationCts);
+        var ct = cts.Token;
+        IsSending = false;
+
         try
         {
             IsBusy = true;
-            var list = await _api.GetThoughtConversationsAsync(take: 10).ConfigureAwait(true);
+            var list = await _api.GetThoughtConversationsAsync(take: 10, cancellationToken: ct).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            if (generation != Volatile.Read(ref _conversationGeneration))
+            {
+                return;
+            }
+
             if (list.Count == 0)
             {
                 _toast.Show("没有历史对话");
@@ -390,21 +531,33 @@ public partial class ThinkingViewModel : ObservableObject
             }
 
             var latest = list.OrderByDescending(c => c.UpdatedAt ?? c.CreatedAt).First();
+            var msgs = await _api.GetThoughtMessagesAsync(latest.Id, cancellationToken: ct).ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
+            if (generation != Volatile.Read(ref _conversationGeneration))
+            {
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(latest.AgentId))
             {
                 var idx = _agents.FindIndex(a =>
                     string.Equals(a.Id, latest.AgentId, StringComparison.OrdinalIgnoreCase));
-                if (idx >= 0)
+                if (idx >= 0 && SelectedAgentIndex != idx)
                 {
-                    SelectedAgentIndex = idx;
+                    _suppressAgentChangeReset = true;
+                    try
+                    {
+                        SelectedAgentIndex = idx;
+                    }
+                    finally
+                    {
+                        _suppressAgentChangeReset = false;
+                    }
                 }
             }
 
-            // Selecting the history conversation's agent can clear a draft conversation.
-            // Restore the loaded ID after that callback so the next send stays in history.
             _conversationId = latest.Id;
             ConversationTitle = latest.DisplayTitle;
-            var msgs = await _api.GetThoughtMessagesAsync(latest.Id).ConfigureAwait(true);
             Messages.Clear();
             foreach (var m in msgs)
             {
@@ -413,13 +566,29 @@ public partial class ThinkingViewModel : ObservableObject
 
             StatusText = $"已加载：{ConversationTitle}";
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (SolarApiException ex)
         {
-            _toast.Error(ex.ApiMessage ?? ex.Message);
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _conversationGeneration))
+            {
+                _toast.Error(ex.ApiMessage ?? ex.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested && generation == Volatile.Read(ref _conversationGeneration))
+            {
+                _toast.Error(ex.Message);
+            }
         }
         finally
         {
-            IsBusy = false;
+            if (generation == Volatile.Read(ref _conversationGeneration))
+            {
+                IsBusy = false;
+            }
         }
     }
 }

@@ -8,6 +8,17 @@ namespace SolarWin.Helpers;
 /// </summary>
 internal static class PostWindowDiff
 {
+    /// <summary>
+    /// Runs a full in-place reconciliation pass synchronously without yielding between steps.
+    /// </summary>
+    internal static void ApplyImmediate<T>(ObservableCollection<T> items, IReadOnlyList<T> next,
+        Func<T, Guid> id) where T : class
+    {
+        foreach (var _ in Apply(items, next, id))
+        {
+        }
+    }
+
     internal static IEnumerable<int> Apply<T>(ObservableCollection<T> items, IReadOnlyList<T> next,
         Func<T, Guid> id) where T : class
     {

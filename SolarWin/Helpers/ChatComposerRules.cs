@@ -53,7 +53,7 @@ public static class ChatComposerRules
         var isBusyOrCustom = status.Type != StatusType.None || status.IsCustomized || hasCustomLabel;
         var isIdle = status.IsIdle || status.Attitude == StatusAttitude.Idle;
 
-        if (!hasCustomLabel && !isDnd && !isBusyOrCustom)
+        if (!hasCustomLabel && !isDnd && !isIdle && !isBusyOrCustom)
         {
             return default;
         }
@@ -129,9 +129,21 @@ public static class ChatComposerRules
     }
 
     public static string FormatPointWkt(double latitude, double longitude)
-        => string.Create(
+    {
+        if (!double.IsFinite(latitude) || latitude is < -90 or > 90)
+        {
+            throw new ArgumentOutOfRangeException(nameof(latitude), "Latitude must be a finite number in [-90, 90].");
+        }
+
+        if (!double.IsFinite(longitude) || longitude is < -180 or > 180)
+        {
+            throw new ArgumentOutOfRangeException(nameof(longitude), "Longitude must be a finite number in [-180, 180].");
+        }
+
+        return string.Create(
             CultureInfo.InvariantCulture,
             $"POINT ({longitude:0.######} {latitude:0.######})");
+    }
 
     public static bool TryParsePointWkt(string? wkt, out double latitude, out double longitude)
     {
@@ -170,7 +182,8 @@ public static class ChatComposerRules
             return false;
         }
 
-        if (lat is < -90 or > 90 || lon is < -180 or > 180)
+        if (!double.IsFinite(lat) || !double.IsFinite(lon)
+            || lat is < -90 or > 90 || lon is < -180 or > 180)
         {
             return false;
         }
@@ -313,8 +326,8 @@ public static class ChatComposerRules
         var statusLabel = GetPulsarStatusLabel(cleanStatus);
         var parts = new List<string> { GetPulsarDomainLabel(cleanDomain) };
         if (!string.IsNullOrEmpty(statusLabel)) parts.Add(statusLabel);
-        if (rating is > 0) parts.Add($"★ {Math.Clamp(rating.Value, 1, 10)}/10");
-        if (progress is >= 0) parts.Add($"进度 {progress.Value}");
+        if (rating is > 0) parts.Add(string.Create(CultureInfo.InvariantCulture, $"★ {Math.Clamp(rating.Value, 1, 10)}/10"));
+        if (progress is >= 0) parts.Add(string.Create(CultureInfo.InvariantCulture, $"进度 {progress.Value}"));
 
         return new ChatComposeEmbed
         {
@@ -379,7 +392,7 @@ public static class ChatComposerRules
         return new ChatComposeEmbed
         {
             Type = "fund",
-            DisplayTitle = $"{fund.TotalAmount:0.##} {fund.CurrencyDisplay}",
+            DisplayTitle = string.Create(CultureInfo.InvariantCulture, $"{fund.TotalAmount:0.##} {fund.CurrencyDisplay}"),
             DisplaySubtitle = string.IsNullOrWhiteSpace(fund.Message)
                 ? $"支票 · {fund.SplitTypeDisplay}"
                 : $"支票 · {fund.Message!.Trim()}",
@@ -425,7 +438,7 @@ public static class ChatComposerRules
     public static ChatComposeEmbed BuildCalendarEventEmbed(SnUserCalendarEvent ev)
     {
         var title = string.IsNullOrWhiteSpace(ev.Title) ? "日程事件" : ev.Title!.Trim();
-        var timeText = ev.StartTime?.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+        var timeText = ev.StartTime?.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
         var wire = new Dictionary<string, object?>
         {
             ["type"] = "calendar_event",
@@ -557,7 +570,7 @@ public static class ChatComposerRules
                 string title;
                 if (obj.TryGetProperty("total_amount", out var amtEl) && amtEl.TryGetDecimal(out var amt) && amt > 0)
                 {
-                    title = $"{amt:0.##} {currency}";
+                    title = string.Create(CultureInfo.InvariantCulture, $"{amt:0.##} {currency}");
                 }
                 else
                 {
@@ -628,18 +641,18 @@ public static class ChatComposerRules
                 if (!string.IsNullOrEmpty(status)) chips.Add(status);
                 if (obj.TryGetProperty("rating", out var rEl) && rEl.TryGetInt32(out var rating) && rating > 0)
                 {
-                    chips.Add($"★ {rating}/10");
+                    chips.Add(string.Create(CultureInfo.InvariantCulture, $"★ {rating}/10"));
                 }
 
                 if (obj.TryGetProperty("progress", out var pEl) && pEl.TryGetInt32(out var progress) && progress >= 0)
                 {
                     if (obj.TryGetProperty("volume_progress", out var vEl) && vEl.TryGetInt32(out var vol) && vol > 0)
                     {
-                        chips.Add($"{vol} 卷 · 进度 {progress}");
+                        chips.Add(string.Create(CultureInfo.InvariantCulture, $"{vol} 卷 · 进度 {progress}"));
                     }
                     else
                     {
-                        chips.Add($"进度 {progress}");
+                        chips.Add(string.Create(CultureInfo.InvariantCulture, $"进度 {progress}"));
                     }
                 }
 

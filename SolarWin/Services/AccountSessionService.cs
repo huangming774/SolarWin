@@ -16,25 +16,39 @@ public sealed class AccountSessionService : IAccountSessionService
     private readonly IChatWritePump _writePump;
     private readonly IChatDataCache _chatCache;
     private readonly IServiceProvider _services;
+    private readonly AuthSessionGate _sessionGate;
     private readonly object _sync = new();
+    private readonly HashSet<Guid> _removedAccountIds = [];
     private List<SavedAccountProfile>? _profiles;
+    private Func<Guid, bool>? _isCurrentAuthAccount;
+    private Func<CancellationToken, Task<Func<Task>?>>? _onActiveAccountRemovingUnderLockAsync;
 
     public AccountSessionService(
         ITokenStorage tokens,
         IAccountDbContextFactory accountDb,
         IChatWritePump writePump,
         IChatDataCache chatCache,
-        IServiceProvider services)
+        IServiceProvider services,
+        AuthSessionGate? sessionGate = null)
     {
         _tokens = tokens;
         _accountDb = accountDb;
         _writePump = writePump;
         _chatCache = chatCache;
         _services = services;
+        _sessionGate = sessionGate ?? services.GetService<AuthSessionGate>() ?? new AuthSessionGate();
         if (Guid.TryParse(SettingsStore.GetString(ActiveIdKey), out var id))
         {
             ActiveAccountId = id;
         }
+    }
+
+    internal void RegisterActiveSessionCallbacks(
+        Func<Guid, bool> isCurrentAuthAccount,
+        Func<CancellationToken, Task<Func<Task>?>> onActiveAccountRemovingUnderLockAsync)
+    {
+        _isCurrentAuthAccount = isCurrentAuthAccount;
+        _onActiveAccountRemovingUnderLockAsync = onActiveAccountRemovingUnderLockAsync;
     }
 
     public Guid? ActiveAccountId { get; private set; }
@@ -49,49 +63,103 @@ public sealed class AccountSessionService : IAccountSessionService
         }
     }
 
-    public async Task RememberProfileAsync(SnAccount account, CancellationToken cancellationToken = default)
+    public Task RememberProfileAsync(SnAccount account, CancellationToken cancellationToken = default)
+        => RememberProfileVersionedAsync(
+            account,
+            _sessionGate.Version,
+            requireActiveMatch: false,
+            onCommittedUnderLock: null,
+            cancellationToken);
+
+    internal async Task<bool> RememberProfileVersionedAsync(
+        SnAccount account,
+        long expectedVersion,
+        bool requireActiveMatch,
+        Action? onCommittedUnderLock,
+        CancellationToken cancellationToken = default)
     {
         if (account.Id == Guid.Empty)
         {
-            return;
+            return false;
         }
 
-        if (_accountDb.BoundAccountId != account.Id)
-            await _writePump.CompleteAndDrainAsync(cancellationToken).ConfigureAwait(false);
-
-        // Move current active tokens into per-account vault slot.
-        if (_tokens is IMultiAccountTokenStorage multi)
+        await _sessionGate.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            await multi.SaveActiveSlotToAccountAsync(account.Id, cancellationToken).ConfigureAwait(false);
-            await multi.SetActiveAccountAsync(account.Id, cancellationToken).ConfigureAwait(false);
-        }
+            _sessionGate.ThrowIfChanged(expectedVersion);
 
-        ActiveAccountId = account.Id;
-        SettingsStore.SetString(ActiveIdKey, account.Id.ToString("D"));
-
-        lock (_sync)
-        {
-            var profiles = EnsureProfilesLoaded_NoLock();
-            var existing = profiles.FirstOrDefault(p => p.AccountId == account.Id);
-            if (existing is null)
+            if (requireActiveMatch)
             {
-                existing = new SavedAccountProfile { AccountId = account.Id };
-                profiles.Add(existing);
+                if (ActiveAccountId != account.Id)
+                {
+                    return false;
+                }
+
+                lock (_sync)
+                {
+                    if (_removedAccountIds.Contains(account.Id))
+                    {
+                        return false;
+                    }
+                }
             }
 
-            existing.Name = account.Name;
-            existing.Nick = account.Nick;
-            existing.LastUsedAt = DateTimeOffset.UtcNow;
-            PersistProfiles_NoLock();
+            var activeAccess = await _tokens.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(activeAccess))
+            {
+                return false;
+            }
+
+            if (_accountDb.BoundAccountId != account.Id)
+            {
+                await _writePump.CompleteAndDrainAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            // Move current active tokens into per-account vault slot.
+            if (_tokens is IMultiAccountTokenStorage multi)
+            {
+                await multi.SaveActiveSlotToAccountAsync(account.Id, cancellationToken).ConfigureAwait(false);
+                await multi.SetActiveAccountAsync(account.Id, cancellationToken).ConfigureAwait(false);
+            }
+
+            ActiveAccountId = account.Id;
+            SettingsStore.SetString(ActiveIdKey, account.Id.ToString("D"));
+
+            lock (_sync)
+            {
+                if (!requireActiveMatch)
+                {
+                    _removedAccountIds.Remove(account.Id);
+                }
+
+                var profiles = EnsureProfilesLoaded_NoLock();
+                var existing = profiles.FirstOrDefault(p => p.AccountId == account.Id);
+                if (existing is null)
+                {
+                    existing = new SavedAccountProfile { AccountId = account.Id };
+                    profiles.Add(existing);
+                }
+
+                existing.Name = account.Name;
+                existing.Nick = account.Nick;
+                existing.LastUsedAt = DateTimeOffset.UtcNow;
+                PersistProfiles_NoLock();
+            }
+
+            // Offline cache me (offload NTFS write off UI/sign-in critical path).
+            OfflineCache.SetJsonInBackground($"account_me_{account.Id:N}", account, TimeSpan.FromDays(14));
+
+            // Local SQLite bind + background migrate; start write pump (Phase 1–2).
+            _accountDb.Bind(account.Id);
+            _chatCache.BindAccount(account.Id);
+            _writePump.EnsureRunning();
+            onCommittedUnderLock?.Invoke();
+            return true;
         }
-
-        // Offline cache me (offload NTFS write off UI/sign-in critical path).
-        OfflineCache.SetJsonInBackground($"account_me_{account.Id:N}", account, TimeSpan.FromDays(14));
-
-        // Local SQLite bind + background migrate; start write pump (Phase 1–2).
-        _accountDb.Bind(account.Id);
-        _chatCache.BindAccount(account.Id);
-        _writePump.EnsureRunning();
+        finally
+        {
+            _sessionGate.Mutex.Release();
+        }
     }
 
     public async Task SwitchToAsync(Guid accountId, CancellationToken cancellationToken = default)
@@ -125,6 +193,7 @@ public sealed class AccountSessionService : IAccountSessionService
 
         lock (_sync)
         {
+            _removedAccountIds.Remove(accountId);
             var p = EnsureProfilesLoaded_NoLock().FirstOrDefault(x => x.AccountId == accountId);
             if (p is not null)
             {
@@ -140,15 +209,61 @@ public sealed class AccountSessionService : IAccountSessionService
 
     public async Task RemoveAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
+        if (accountId == Guid.Empty)
+        {
+            return;
+        }
+
+        Func<Task>? postReleaseNotify = null;
+        await _sessionGate.Mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var transitioning = false;
+        try
+        {
+            var isActive = ActiveAccountId == accountId
+                           || (_isCurrentAuthAccount?.Invoke(accountId) ?? false);
+            if (isActive)
+            {
+                transitioning = true;
+                _sessionGate.BeginTransition();
+            }
+
+            await RemoveCoreUnderLockAsync(accountId, isActive, cancellationToken).ConfigureAwait(false);
+
+            if (isActive && _onActiveAccountRemovingUnderLockAsync is not null)
+            {
+                postReleaseNotify = await _onActiveAccountRemovingUnderLockAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (transitioning)
+            {
+                _sessionGate.EndTransition();
+            }
+
+            _sessionGate.Mutex.Release();
+        }
+
+        if (postReleaseNotify is not null)
+        {
+            await postReleaseNotify().ConfigureAwait(false);
+        }
+    }
+
+    private async Task RemoveCoreUnderLockAsync(Guid accountId, bool clearActiveSession, CancellationToken cancellationToken)
+    {
         if (_tokens is IMultiAccountTokenStorage multi)
         {
             await multi.ClearAccountAsync(accountId, cancellationToken).ConfigureAwait(false);
         }
 
         OfflineCache.Remove($"account_me_{accountId:N}");
+        OfflineCache.Remove($"shell_profile_{accountId:N}");
         OfflineCache.Remove($"chat_rooms_{accountId:N}");
         OfflineCache.Remove($"daily_check_in_v1_{accountId:N}");
+        OfflineCache.Remove($"ai_conversation_v1_{accountId:N}");
         HomeCacheKeys.RemoveAll(accountId);
+        LuckinTokenStore.DeleteAccountTokenFile(accountId);
 
         // Stop writing into the file we are about to delete.
         if (_accountDb.BoundAccountId == accountId)
@@ -162,15 +277,17 @@ public sealed class AccountSessionService : IAccountSessionService
 
         lock (_sync)
         {
+            _removedAccountIds.Add(accountId);
             EnsureProfilesLoaded_NoLock().RemoveAll(p => p.AccountId == accountId);
             PersistProfiles_NoLock();
         }
 
-        if (ActiveAccountId == accountId)
+        if (clearActiveSession || ActiveAccountId == accountId)
         {
             ActiveAccountId = null;
             SettingsStore.SetString(ActiveIdKey, string.Empty);
             await _tokens.ClearAsync(cancellationToken).ConfigureAwait(false);
+            ClearImageCaches();
         }
     }
 
@@ -187,7 +304,7 @@ public sealed class AccountSessionService : IAccountSessionService
 
         if (removeProfile && id is { } rid)
         {
-            await RemoveAsync(rid, cancellationToken).ConfigureAwait(false);
+            await RemoveCoreUnderLockAsync(rid, clearActiveSession: true, cancellationToken).ConfigureAwait(false);
         }
 
         ActiveAccountId = null;
