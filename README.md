@@ -55,7 +55,7 @@
 
 ### 3. RFC 9420 MLS 端到端加密（Rust 原生引擎）
 - **Rust OpenMLS v0.8.1 原生桥接（`SolarWin.Mls.Native`）**：全部密码学运算在 Rust 原生库内执行，密码套件为 `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`。
-- **纵深防御存储**：每账号独立 **SQLCipher** 加密数据库，数据库密钥与 Ed25519 私钥由 **Windows DPAPI** 按当前 Windows 用户加密保护；密文以 `chat.mls.v2` 传输，解密失败绝不回退明文，非 x64 平台严格 fail-closed。详见 [`docs/mls-integration.md`](docs/mls-integration.md)。
+- **纵深防御存储**：每账号独立 **SQLCipher** 加密数据库，数据库密钥与 Ed25519 私钥由 **Windows DPAPI** 按当前 Windows 用户加密保护；密文以 `chat.mls.v2` 传输，解密失败绝不回退明文，非 x64 平台严格 fail-closed。详见 [Wiki · MLS 端到端加密](https://github.com/huangming774/SolarWin/wiki/MLS-Encryption)。
 
 ### 4. 本地持久化与全文检索
 - **EF Core SQLite（WAL 模式 + 单写入泵 `ChatWritePump`）**：所有聊天记录本地离线持久化，串行化写入避免锁冲突，UI 线程零同步等待。
@@ -162,7 +162,7 @@ flowchart TB
 │   └── Assets/                       # 图标、磁贴资源、停用词表
 ├── SolarWin.Native/                  # C++ 原生库（Media Foundation 视频缩略图）
 ├── SolarWin.Mls.Native/              # Rust OpenMLS 原生加密引擎（x64）
-└── SolarWin.Tests/                   # xUnit 单元测试（350+ 用例，含 MLS 与 SQLite 契约测试）
+└── SolarWin.Tests/                   # xUnit 单元测试（733 项用例，含 MLS 与 SQLite 契约测试）
 ```
 
 ---

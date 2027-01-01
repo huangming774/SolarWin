@@ -183,5 +183,27 @@
     <PublishSingleFile>true</PublishSingleFile>
     <!-- LiveKit FFI native (livekit_ffi.dll) must extract at runtime for voice/video. -->
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- Keep symbols out of Release publish folders/packages (saves ~243 MB of third-party SkiaSharp/ANGLE PDBs). -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
   </PropertyGroup>
+
+  <!-- Strip both managed and third-party native .pdb files (e.g. SkiaSharp/ANGLE/HarfBuzz) from Release publish & MSIX payloads. -->
+  <Target Name="ExcludePdbsFromReleasePublish"
+          AfterTargets="ComputeFilesToPublish"
+          BeforeTargets="CopyFilesToPublishDirectory;GenerateSingleFileBundle"
+          Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="ExcludePdbsFromReleaseMsix"
+          AfterTargets="_ComputeAppxPackagePayload"
+          Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <AppxPackagePayload Remove="@(AppxPackagePayload)"
+                          Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
 </Project>

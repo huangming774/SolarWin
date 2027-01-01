@@ -1,0 +1,1 @@
+SolarWin · Native Windows Desktop Client for Solar Network · AGPL-3.0 · [GitHub](https://github.com/huangming774/SolarWin) · [Releases](https://github.com/huangming774/SolarWin/releases) · [Privacy Policy](https://github.com/huangming774/SolarWin/blob/master/PRIVACY.md)

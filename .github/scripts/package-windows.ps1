@@ -46,6 +46,8 @@ try {
     foreach ($file in $required) {
         if (!(Test-Path -LiteralPath "$portable/$file")) { throw "Portable $rid missing $file." }
     }
+    # Strip any stray debug symbol files (.pdb) before zipping the portable package.
+    Get-ChildItem -LiteralPath $portable -Filter '*.pdb' -Recurse -File | Remove-Item -Force
     $base = "SolarWin-$version-$rid"
     [IO.Compression.ZipFile]::CreateFromDirectory($portable, "$dist/$base-portable.zip")
 
@@ -62,6 +64,10 @@ try {
         }
         foreach ($file in $required) {
             if (!$zip.GetEntry($file)) { throw "MSIX $rid missing $file." }
+        }
+        $packedPdbs = @($zip.Entries | Where-Object { $_.FullName -like '*.pdb' })
+        if ($packedPdbs.Count -gt 0) {
+            throw "MSIX $rid unexpectedly contains debug symbols: $($packedPdbs.FullName -join ', ')."
         }
     } finally { $zip.Dispose() }
     Copy-Item $matchesFound[0].FullName "$dist/$base-unsigned.msix"
